@@ -94,4 +94,4 @@
 - New constants exported in `src/constants.js` and mirrored in
   `public/js/constants.js`: `RECOIL_PUSH_PX`, `KNOCKBACK_PUSH_PX`.
 - Crasher contact knockback (already at `SHAPE_CRASHER_KNOCKBACK=30` in
-  `shapes.js`) is unchanged and stays on its own scale. `<hash>`
+  `shapes.js`) is unchanged and stays on its own scale.
