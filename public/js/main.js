@@ -3,7 +3,8 @@ import { Net } from './net.js';
 import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { HUD } from './hud.js';
-import { OP, BUILD, EV } from './constants.js';
+import { audio } from './audio.js';
+import { OP, BUILD, EV, INPUT } from './constants.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -93,7 +94,15 @@ net.on('snapshot', (msg) => {
 });
 
 net.on('event', (msg) => {
-  for (const ev of msg.ev || []) hud.onEvent(ev);
+  for (const ev of msg.ev || []) {
+    hud.onEvent(ev);
+    // Audio: only when local player is involved (avoid 100-player audio chaos).
+    const me = state.myId;
+    if (me == null) continue;
+    if (ev.t === EV.HIT && (ev.by === me || ev.on === me)) audio.playHit();
+    else if (ev.t === EV.KILL && (ev.by === me || ev.on === me)) audio.playKill();
+    else if (ev.t === EV.PICKUP && ev.id === me) audio.playPickup();
+  }
 });
 
 net.on('full', () => {
@@ -124,6 +133,8 @@ function inputLoop() {
       });
       me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
     }
+    // Local shot SFX (throttled inside playShot to match server 8/s fire rate).
+    if (flags & INPUT.FIRE) audio.playShot();
   }
   // Respawn button
   const overlay = $('death-overlay');
@@ -165,5 +176,17 @@ requestAnimationFrame(renderLoop);
 
 // periodic ping
 setInterval(() => net.send({ op: OP.PONG, st: Date.now() }), 5000);
+
+// Mute toggle (top-right button)
+const muteBtn = $('mute-btn');
+function syncMuteBtn() {
+  if (!muteBtn) return;
+  muteBtn.textContent = audio.isMuted() ? '🔇' : '🔊';
+  muteBtn.classList.toggle('muted', audio.isMuted());
+}
+if (muteBtn) {
+  syncMuteBtn();
+  muteBtn.addEventListener('click', () => { audio.toggleMute(); syncMuteBtn(); });
+}
 
 startLogin();
