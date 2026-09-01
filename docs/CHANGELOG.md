@@ -68,3 +68,30 @@
   an `⚡ AUTO` indicator. PROTOCOL_VERSION stays `1` — purely additive. Client
   flushes an immediate INPUT frame on toggle so the server sees the change
   within one RAF (~16 ms). `8d3e454`
+
+## v0.1.3 — 2026-09-02 (recoil & knockback)
+
+### Added
+- **Recoil (shooter pushed back per shot)** — `RECOIL_PUSH_PX = 3.5` px applied
+  in `game.tryFire` immediately after the bullet is created. The shooter is
+  pushed in the direction opposite to their turret aim
+  (`x -= cos(turret) * RECOIL_PUSH_PX; y -= sin(turret) * RECOIL_PUSH_PX`),
+  then clamped to map bounds. Same code path serves manual LMB and auto-fire
+  (E). At `FIRE_RATE_HZ=8` continuous fire yields a max back-pressure of
+  28 px/s — ~20% of `TANK_BASE_SPEED=140` — noticeable but not crippling.
+- **Knockback (victim pushed on hit)** — `KNOCKBACK_PUSH_PX = 2.5` px applied
+  to the victim in `bulletsVsPlayers` along the bullet's velocity direction
+  and in `tickMines` radially outward from the mine center. Both branches
+  clamp the result to map bounds. Scale is per-bullet / per-victim, so a
+  multi-bullet burst can chain pushes.
+- **Server-authoritative, no wire-format change** — clients simply see the
+  new `x` / `y` in the next `SNAPSHOT (op:2)`. `PROTOCOL_VERSION` stays `1`
+  — purely additive on the server, no payload additions.
+- `clampToMap` helper in `src/systems/combat.js` keeps pushes inside
+  `TILE..WORLD_W-TILE, TILE..WORLD_H-TILE` (reused for bullet and mine
+  knockback). Recoil has its own inline clamp in `game.tryFire` for symmetry
+  with the existing motion clamp.
+- New constants exported in `src/constants.js` and mirrored in
+  `public/js/constants.js`: `RECOIL_PUSH_PX`, `KNOCKBACK_PUSH_PX`.
+- Crasher contact knockback (already at `SHAPE_CRASHER_KNOCKBACK=30` in
+  `shapes.js`) is unchanged and stays on its own scale. `<hash>`

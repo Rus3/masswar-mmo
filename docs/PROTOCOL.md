@@ -241,6 +241,47 @@ Each entry in `SNAPSHOT.players` now carries:
   field (extra unknown field on a JSON object).
 - `PROTOCOL_VERSION` remains `1` — this is an additive change.
 
+## Recoil & Knockback
+
+Two server-authoritative positional impulses give the game physical feel:
+
+- **Recoil** — when a player successfully fires a bullet (after the
+  `FIRE_RATE_HZ` cooldown + `FIRE_COST_MASS + 30` mass gate, in
+  `game.tryFire`), the server pushes the shooter
+  `RECOIL_PUSH_PX = 3.5` px in the direction **opposite** to the
+  turret aim: `x -= cos(turret) * RECOIL_PUSH_PX; y -= sin(turret) * RECOIL_PUSH_PX`.
+  Applies to both manual LMB and auto-fire (E) — same code path.
+- **Knockback** — when a player takes damage from a bullet
+  (`bulletsVsPlayers`) or from a mine (`tickMines`), the server pushes
+  the victim `KNOCKBACK_PUSH_PX = 2.5` px along the impact direction:
+  - **Bullet**: along bullet velocity (`vx, vy`).
+  - **Mine**: radially outward from the mine center.
+  After every push the position is clamped to the map bounds
+  (`TILE..WORLD_W-TILE`, `TILE..WORLD_H-TILE`).
+
+### Constants
+
+| name | value | where |
+|---|---|---|
+| `RECOIL_PUSH_PX`    | 3.5 | `src/constants.js` |
+| `KNOCKBACK_PUSH_PX` | 2.5 | `src/constants.js` |
+
+### Wire format
+
+- **No new opcode or field** — clients just observe the new `x/y` in the
+  next `SNAPSHOT (op:2)`. The existing interpolation in
+  `public/js/main.js` smooths the visual transition automatically.
+- `PROTOCOL_VERSION` remains `1` — this is purely additive on the
+  server; no payload changes.
+
+### Backward compatibility
+
+- Old clients see no new fields; the new positional deltas arrive as
+  the regular `players[].x` / `players[].y` update in the next snapshot.
+- Crashing or paused clients just rejoin to the corrected position
+  (server is authoritative on `x/y`).
+- `PROTOCOL_VERSION` remains `1`.
+
 ## Shapes (diep.io port)
 
 Static food (600 green dots) was replaced by five server-driven shape kinds.
