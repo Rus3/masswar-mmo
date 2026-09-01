@@ -15,7 +15,7 @@
 - [x] Zone red overlay: only show when player is in danger (current red fill is confusing) — `b12fdee`
 - [x] Damage numbers floating up on hit — `c87e2fe`
 - [x] Spectator mode for dead players (camera follows killer) — `54906b3`
-- Reconnect slot (30s grace, keep state)
+- [x] Reconnect slot (30s grace, keep state) — `3788e0a`
 
 **Diep.io core port (gameplay depth):**
 - **Shapes вместо food** — квадраты (1-2 mass), треугольники (3-5 mass), crashers (агрессивные, 4-6 mass, гонятся за игроком), пентагоны (8-12 mass, центр карты, стационарные, агрессивные в радиусе 200px), alpha pentagon (босс, 60-80 mass, респаун 5 мин)
