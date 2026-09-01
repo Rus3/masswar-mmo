@@ -1,0 +1,105 @@
+// MassWar — input handler (mouse + keyboard)
+import { INPUT, BUILD } from './constants.js';
+
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.mouseX = 0; this.mouseY = 0;
+    this.mouseDown = false;
+    this.buildMode = BUILD.DRIVE;
+    this.enabled = false;
+    this._bound = {
+      keydown: this._onKeyDown.bind(this),
+      keyup: this._onKeyUp.bind(this),
+      mousemove: this._onMouseMove.bind(this),
+      mousedown: this._onMouseDown.bind(this),
+      mouseup: this._onMouseUp.bind(this),
+      blur: () => this.keys.clear(),
+      contextmenu: (e) => e.preventDefault(),
+    };
+  }
+  attach() {
+    this.enabled = true;
+    window.addEventListener('keydown', this._bound.keydown);
+    window.addEventListener('keyup', this._bound.keyup);
+    this.canvas.addEventListener('mousemove', this._bound.mousemove);
+    this.canvas.addEventListener('mousedown', this._bound.mousedown);
+    this.canvas.addEventListener('mouseup', this._bound.mouseup);
+    window.addEventListener('blur', this._bound.blur);
+    this.canvas.addEventListener('contextmenu', this._bound.contextmenu);
+  }
+  detach() {
+    this.enabled = false;
+    window.removeEventListener('keydown', this._bound.keydown);
+    window.removeEventListener('keyup', this._bound.keyup);
+    this.canvas.removeEventListener('mousemove', this._bound.mousemove);
+    this.canvas.removeEventListener('mousedown', this._bound.mousedown);
+    this.canvas.removeEventListener('mouseup', this._bound.mouseup);
+  }
+  _onKeyDown(e) {
+    if (!this.enabled) return;
+    if (e.repeat) return;
+    const k = e.code;
+    this.keys.add(k);
+    // chat
+    if (k === 'KeyT') {
+      e.preventDefault();
+      const inp = document.getElementById('chat-input');
+      inp.classList.add('active');
+      inp.focus();
+      this.enabled = false;
+      return;
+    }
+    // build mode toggle (Tab)
+    if (k === 'Tab') {
+      e.preventDefault();
+      this.buildMode = this.buildMode === BUILD.DRIVE ? BUILD.WALL_BRICK : BUILD.DRIVE;
+      const menu = document.getElementById('build-menu');
+      if (this.buildMode !== BUILD.DRIVE) {
+        menu.classList.remove('hidden');
+      } else {
+        menu.classList.add('hidden');
+      }
+      return;
+    }
+    if (k === 'Digit1') { this.buildMode = BUILD.DRIVE; }
+    if (k === 'Digit2') { this.buildMode = BUILD.WALL_BRICK; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Digit3') { this.buildMode = BUILD.WALL_STEEL; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Digit4') { this.buildMode = BUILD.MINE; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'KeyB') { this.buildMode = BUILD.WALL_BRICK; }
+    if (k === 'KeyN') { this.buildMode = BUILD.WALL_STEEL; }
+    if (k === 'KeyM') { this.buildMode = BUILD.MINE; }
+    if (k === 'KeyV') { this.buildMode = BUILD.DRIVE; }
+  }
+  _onKeyUp(e) {
+    this.keys.delete(e.code);
+  }
+  _onMouseMove(e) {
+    const r = this.canvas.getBoundingClientRect();
+    this.mouseX = e.clientX - r.left;
+    this.mouseY = e.clientY - r.top;
+  }
+  _onMouseDown(e) {
+    if (e.button === 0) this.mouseDown = true;
+  }
+  _onMouseUp(e) {
+    if (e.button === 0) this.mouseDown = false;
+  }
+  flags() {
+    let f = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f |= INPUT.UP;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f |= INPUT.DOWN;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) f |= INPUT.LEFT;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) f |= INPUT.RIGHT;
+    if (this.mouseDown) f |= INPUT.FIRE;
+    if (this.mouseDown && this.buildMode !== BUILD.DRIVE) f |= INPUT.BUILD;
+    return f;
+  }
+  mouse() {
+    // mouse position in world coords (camera applied by server? we send screen)
+    // We'll send screen and let server convert — but we don't know camera here.
+    // Easier: render sends world mouse position; for now send screen.
+    return { x: this.mouseX, y: this.mouseY };
+  }
+}

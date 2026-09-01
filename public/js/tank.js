@@ -1,0 +1,113 @@
+// MassWar — render tanks
+import { radiusForMass } from './constants.js';
+
+export function drawTanks(ctx, camera, state, dt) {
+  // sort by y for fake depth
+  const list = [...state.players.values()].sort((a, b) => a.y - b.y);
+  const me = state.me();
+  for (const p of list) {
+    if (!p.alive) continue;
+    const sx = p.x - camera.x, sy = p.y - camera.y;
+    if (sx < -60 || sy < -60 || sx > camera.viewW + 60 || sy > camera.viewH + 60) continue;
+    const r = radiusForMass(p.mass);
+
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + r * 0.4, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // body
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = p.color || '#888';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1.5;
+
+    // hull (rounded square)
+    const w = r * 1.6, h = r * 1.6;
+    roundRect(ctx, -w/2, -h/2, w, h, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // treads
+    ctx.fillStyle = '#222';
+    ctx.fillRect(-w/2 - 2, -h/2 - 2, w + 4, 4);
+    ctx.fillRect(-w/2 - 2, h/2 - 2, w + 4, 4);
+
+    // turret base
+    ctx.fillStyle = shadeColor(p.color, -25);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // barrel
+    ctx.save();
+    ctx.rotate(p.turret);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5);
+    ctx.strokeRect(r * 0.5, -2.5, r * 1.05, 5);
+    ctx.restore();
+
+    // name + bar
+    ctx.fillStyle = p === me ? '#ffeb3b' : '#fff';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(p.name, 0, -h/2 - 14);
+
+    // HP bar
+    const hpRatio = Math.max(0, Math.min(1, p.hp / 200));
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(-r, -h/2 - 8, r * 2, 4);
+    ctx.fillStyle = hpRatio > 0.5 ? '#66bb6a' : (hpRatio > 0.25 ? '#ff9800' : '#ff5252');
+    ctx.fillRect(-r, -h/2 - 8, r * 2 * hpRatio, 4);
+
+    // invul shield
+    if (p.invul > 0) {
+      ctx.strokeStyle = `rgba(255,235,59,${0.5 + 0.3 * Math.sin(Date.now() * 0.01)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // powerup icons (small)
+    let px = -r; const py = -h/2 - 24;
+    for (const k of Object.keys(p.effects || {})) {
+      ctx.fillStyle = '#ffeb3b';
+      ctx.beginPath();
+      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 7px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(k[0].toUpperCase(), px, py + 2);
+      px += 10;
+    }
+
+    ctx.restore();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function shadeColor(hex, percent) {
+  if (!hex || hex[0] !== '#') return hex;
+  let num = parseInt(hex.slice(1), 16);
+  let r = (num >> 16) + percent;
+  let g = ((num >> 8) & 0xff) + percent;
+  let b = (num & 0xff) + percent;
+  r = Math.max(0, Math.min(255, r));
+  g = Math.max(0, Math.min(255, g));
+  b = Math.max(0, Math.min(255, b));
+  return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0');
+}

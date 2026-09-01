@@ -1,0 +1,75 @@
+/* MassWar — UI styles */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #eaeaea;
+  font-family: 'Segoe UI', Tahoma, sans-serif; user-select: none; }
+#root { position: relative; width: 100vw; height: 100vh; }
+canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outline: none; }
+#hud { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+#hp-bar, #mass-bar {
+  position: relative; width: 240px; height: 16px; background: rgba(0,0,0,0.55);
+  border: 1px solid rgba(255,255,255,0.18); border-radius: 3px; overflow: hidden;
+}
+#hp-fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg,#ff5252,#ff9800); width: 100%; transition: width 0.1s; }
+#mass-fill { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg,#26a69a,#66bb6a); width: 50%; transition: width 0.1s; }
+#hp-text, #mass-text { position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+  text-align: center; line-height: 16px; font-size: 11px; font-weight: 600; text-shadow: 0 1px 2px #000; }
+#stats { font-size: 13px; color: #fff; text-shadow: 0 1px 2px #000; font-weight: 600; }
+#build-status {
+  font-size: 12px; color: #ffeb3b; text-shadow: 0 1px 2px #000;
+  background: rgba(0,0,0,0.45); padding: 4px 8px; border-radius: 3px;
+}
+#leaderboard { position: absolute; right: 12px; top: 12px; width: 200px;
+  background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 4px;
+  padding: 8px; pointer-events: none;
+}
+#leaderboard h3 { font-size: 12px; color: #ffeb3b; margin-bottom: 6px; letter-spacing: 1px; }
+#leaderboard ol { list-style: none; font-size: 12px; }
+#leaderboard li { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+#leaderboard li.me { color: #ffeb3b; font-weight: 700; }
+#minimap { position: absolute; right: 12px; bottom: 12px; background: rgba(0,0,0,0.55);
+  border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; padding: 4px; }
+#minimap canvas { display: block; background: #1a1a1a; }
+#events { position: absolute; left: 50%; top: 16px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 2px; align-items: center; pointer-events: none; }
+#events .ev { font-size: 13px; padding: 3px 10px; border-radius: 3px; background: rgba(0,0,0,0.5);
+  color: #fff; text-shadow: 0 1px 2px #000; animation: fadeUp 1.6s ease-out forwards; }
+@keyframes fadeUp { 0% { opacity: 0; transform: translateY(8px); }
+  20% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-12px); } }
+#chat-box { position: absolute; left: 12px; top: 12px; width: 280px; pointer-events: none; }
+#chat-log { font-size: 12px; max-height: 160px; overflow: hidden; }
+#chat-log .msg { background: rgba(0,0,0,0.45); padding: 2px 6px; margin-bottom: 2px; border-radius: 2px; }
+#chat-log .msg b { font-weight: 700; }
+#chat-input { display: none; width: 280px; padding: 4px 6px; background: rgba(0,0,0,0.7);
+  border: 1px solid rgba(255,255,255,0.2); color: #fff; font-size: 12px; border-radius: 2px;
+  pointer-events: auto; outline: none; }
+#chat-input.active { display: block; }
+#death-overlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  background: rgba(120,0,0,0.85); padding: 24px 32px; border-radius: 8px; text-align: center;
+  border: 2px solid #ff5252; }
+#death-overlay h2 { color: #fff; font-size: 24px; letter-spacing: 4px; margin-bottom: 8px; }
+#death-overlay p { color: #ffcdd2; margin-bottom: 12px; }
+#death-overlay button { padding: 8px 16px; background: #ff5252; color: #fff; border: none;
+  border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 600; }
+#death-overlay.hidden { display: none; }
+#build-menu { position: absolute; left: 50%; top: 60px; transform: translateX(-50%);
+  background: rgba(0,0,0,0.7); padding: 12px 16px; border-radius: 4px; min-width: 200px; pointer-events: auto; }
+#build-menu.hidden { display: none; }
+#build-menu .row { display: flex; justify-content: space-between; padding: 4px 0; cursor: pointer; }
+#build-menu .row:hover { color: #ffeb3b; }
+#build-menu .row.active { color: #ffeb3b; font-weight: 700; }
+#build-menu p { font-size: 11px; color: #999; margin-top: 6px; }
+#login { position: absolute; inset: 0; background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; }
+#login.hidden { display: none; }
+#login h1 { font-size: 56px; letter-spacing: 8px; color: #26a69a; }
+#login p { color: #888; }
+#login input { width: 280px; padding: 8px; background: #1a1a1a; color: #fff; border: 1px solid #333; font-size: 14px; }
+#login button { padding: 10px 24px; background: #26a69a; color: #000; border: none; border-radius: 4px;
+  font-size: 16px; font-weight: 700; cursor: pointer; }
+#login button:hover { background: #66bb6a; }
+#login-info { color: #999; font-size: 12px; }
+#login-controls { margin-top: 24px; max-width: 360px; color: #aaa; font-size: 12px; }
+#login-controls ul { list-style: none; margin-top: 6px; }
+#login-controls li { padding: 2px 0; }
+#login-controls b { color: #ffeb3b; }

@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+package-lock.json
+
+# logs
+*.log
+npm-debug.log*
+data/server.log
+data/server.err.log
+
+# runtime
+data/players.json
+data/world.bak.json
+
+# env
+.env
+.env.local
+
+# os
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# tmp
+*.tmp
+*.bak

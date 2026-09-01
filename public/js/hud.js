@@ -1,0 +1,118 @@
+// MassWar — HUD + events
+import { EV, BUILD } from './constants.js';
+import { spawnParticles } from './particle.js';
+
+const $ = (id) => document.getElementById(id);
+
+export class HUD {
+  constructor(state) {
+    this.state = state;
+    this.events = []; // [{ text, t, color }]
+  }
+  show() {
+    // nothing to show globally; subclasses handle per-state
+  }
+  update() {
+    const me = this.state.me();
+    if (!me) return;
+    $('hp-text').textContent = `${Math.round(me.hp)}/${Math.round(Math.min(200, 100 + me.mass * 0.05))}`;
+    $('hp-fill').style.width = Math.max(0, Math.min(100, me.hp)) + '%';
+    $('mass-text').textContent = Math.round(me.mass);
+    $('mass-fill').style.width = Math.max(0, Math.min(100, (me.mass / 200) * 100)) + '%';
+    $('kills').textContent = me.kills;
+    $('deaths').textContent = me.deaths;
+    $('score').textContent = me.score;
+
+    // build status
+    const bs = $('build-status');
+    if (me.buildMode !== BUILD.DRIVE) {
+      const names = ['', 'КИРПИЧ', 'СТАЛЬ', 'МИНА'];
+      bs.textContent = `[${names[me.buildMode]}] стоит: ${me.buildSlots}/${me.maxWalls}`;
+    } else {
+      bs.textContent = '';
+    }
+
+    // leaderboard
+    const lb = [...this.state.players.values()].sort((a, b) => b.score - a.score).slice(0, 10);
+    const meId = this.state.myId;
+    $('lb-list').innerHTML = lb.map(p => {
+      const cls = p.id === meId ? 'me' : '';
+      return `<li class="${cls}"><span style="color:${p.color}">${escape(p.name)}</span><span>${p.score}</span></li>`;
+    }).join('');
+
+    // minimap
+    drawMinimap(this.state);
+  }
+  onEvent(ev) {
+    const me = this.state.me();
+    if (!me) return;
+    const log = $('events');
+    const c = log || { appendChild: () => {} };
+    let text = '';
+    if (ev.t === EV.KILL) {
+      const killer = this.state.players.get(ev.by);
+      const victim = this.state.players.get(ev.on);
+      text = killer && victim ? `${killer.name} ☠ ${victim.name}` : `${ev.on ? 'кто-то' : 'никого'} ☠`;
+    } else if (ev.t === EV.HIT) {
+      // suppressed
+    } else if (ev.t === EV.PICKUP) {
+      // suppressed
+    } else if (ev.t === EV.POWERUP) {
+      const who = this.state.players.get(ev.id);
+      text = `${who ? who.name : '?'} подобрал ${ev.type}`;
+    } else if (ev.t === EV.DAMAGE) {
+      // particles
+      // (camera transform happens in main, so we need world coords → screen)
+      // Simpler: call spawnParticles with world coords and let main pass camera each frame.
+      // For now, skip — particles drawn in world space by render.js would need camera.
+    } else if (ev.t === EV.CHAT) {
+      const cl = $('chat-log');
+      const div = document.createElement('div');
+      div.className = 'msg';
+      div.innerHTML = `<b style="color:${ev.color || '#fff'}">${escape(ev.name)}</b>: ${escape(ev.text)}`;
+      cl.appendChild(div);
+      while (cl.children.length > 30) cl.removeChild(cl.firstChild);
+      setTimeout(() => div.remove(), 12000);
+      return;
+    } else if (ev.t === EV.PLACE) {
+      // suppressed
+    }
+    if (!text) return;
+    const div = document.createElement('div');
+    div.className = 'ev';
+    div.textContent = text;
+    c.appendChild(div);
+    setTimeout(() => div.remove(), 1800);
+  }
+}
+
+function escape(s) {
+  return String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+}
+
+function drawMinimap(state) {
+  const c = document.getElementById('mm');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  const worldW = 4000, worldH = 3000;
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, w, h);
+  // players
+  const me = state.me();
+  for (const p of state.players.values()) {
+    if (!p.alive) continue;
+    ctx.fillStyle = p === me ? '#ffeb3b' : (p.color || '#888');
+    ctx.beginPath();
+    ctx.arc(p.x / worldW * w, p.y / worldH * h, p === me ? 3 : 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // zone
+  if (state.zone) {
+    ctx.strokeStyle = 'rgba(255,80,80,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(state.zone.cx / worldW * w, state.zone.cy / worldH * h, state.zone.r / worldW * w, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}

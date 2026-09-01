@@ -1,0 +1,145 @@
+// MassWar — render map tiles
+// We get tiles from server snapshot (or we compute on first welcome from a generated seed).
+// For simplicity: build tiles locally on welcome with same seed.
+
+const TILE = 32;
+
+// Deterministic tile generator (mirrors server world.js)
+function rng(seed) {
+  let s = seed | 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return ((s >>> 0) / 0xffffffff);
+  };
+}
+
+export function buildLocalMap(seed = 42) {
+  const r = rng(seed);
+  // server world is 4000x3000 / 32 = 125 x 93
+  const tilesX = 125, tilesY = 93;
+  const tiles = new Uint8Array(tilesX * tilesY);
+  const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) tiles[y * tilesX + x] = v; };
+  for (let x = 0; x < tilesX; x++) { set(x, 0, 1); set(x, tilesY - 1, 1); }
+  for (let y = 0; y < tilesY; y++) { set(0, y, 1); set(tilesX - 1, y, 1); }
+  for (let c = 0; c < 80; c++) {
+    const cx = 2 + Math.floor(r() * (tilesX - 4));
+    const cy = 2 + Math.floor(r() * (tilesY - 4));
+    const len = 3 + Math.floor(r() * 4);
+    const dir = r() < 0.5 ? 0 : 1;
+    for (let i = 0; i < len; i++) {
+      if (dir === 0) set(cx + i, cy, 1); else set(cx, cy + i, 1);
+    }
+  }
+  for (let c = 0; c < 12; c++) {
+    const cx = 3 + Math.floor(r() * (tilesX - 6));
+    const cy = 3 + Math.floor(r() * (tilesY - 6));
+    set(cx, cy, 2);
+  }
+  for (let c = 0; c < 10; c++) {
+    const cx = 3 + Math.floor(r() * (tilesX - 6));
+    const cy = 3 + Math.floor(r() * (tilesY - 6));
+    set(cx, cy, 3); set(cx+1, cy, 3); set(cx, cy+1, 3); set(cx+1, cy+1, 3);
+  }
+  for (let c = 0; c < 60; c++) {
+    const cx = 2 + Math.floor(r() * (tilesX - 4));
+    const cy = 2 + Math.floor(r() * (tilesY - 4));
+    if (tiles[cy * tilesX + cx] === 0) set(cx, cy, 4);
+  }
+  const bases = [
+    { x: 2 * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: (tilesX - 14) * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: 2 * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: (tilesX - 14) * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+  ];
+  // bases borders = brick
+  for (const b of bases) {
+    const bx = b.x / TILE, by = b.y / TILE;
+    for (let y = by; y < by + 12; y++)
+      for (let x = bx; x < bx + 12; x++)
+        if (x === bx || x === bx + 11 || y === by || y === by + 11) set(x, y, 1);
+  }
+  return { tiles, tilesX, tilesY, bases };
+}
+
+let _map = null;
+export function getMap(seed) {
+  if (!_map || _map.seed !== seed) _map = { ...buildLocalMap(seed), seed };
+  return _map;
+}
+
+const TILE_COLORS = {
+  0: null,           // empty
+  1: '#a0522d',      // brick
+  2: '#5a5a5a',      // steel
+  3: '#1976d2',      // water
+  4: '#2e7d32',      // tree (visual cover)
+};
+
+export function drawWorld(ctx, camera, state) {
+  const m = getMap(state.worldSeed || 42);
+  const minTx = Math.max(0, Math.floor(camera.x / TILE) - 1);
+  const maxTx = Math.min(m.tilesX - 1, Math.ceil((camera.x + camera.viewW) / TILE) + 1);
+  const minTy = Math.max(0, Math.floor(camera.y / TILE) - 1);
+  const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const t = m.tiles[ty * m.tilesX + tx];
+      if (!t) continue;
+      const color = TILE_COLORS[t];
+      if (!color) continue;
+      const sx = tx * TILE - camera.x;
+      const sy = ty * TILE - camera.y;
+      ctx.fillStyle = color;
+      ctx.fillRect(sx, sy, TILE, TILE);
+      // brick detail
+      if (t === 1) {
+        ctx.strokeStyle = '#6b3a1f';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + TILE / 2); ctx.lineTo(sx + TILE, sy + TILE / 2);
+        ctx.moveTo(sx + TILE / 2, sy); ctx.lineTo(sx + TILE / 2, sy + TILE / 2);
+        ctx.stroke();
+      } else if (t === 2) {
+        // steel cross
+        ctx.strokeStyle = '#888';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx + 4, sy + 4); ctx.lineTo(sx + TILE - 4, sy + TILE - 4);
+        ctx.moveTo(sx + TILE - 4, sy + 4); ctx.lineTo(sx + 4, sy + TILE - 4);
+        ctx.stroke();
+      } else if (t === 3) {
+        // water ripple
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(sx, sy, TILE, 4);
+      } else if (t === 4) {
+        // tree: bush cluster
+        ctx.fillStyle = '#388e3c';
+        ctx.beginPath();
+        ctx.arc(sx + 8, sy + 12, 7, 0, Math.PI * 2);
+        ctx.arc(sx + 22, sy + 14, 8, 0, Math.PI * 2);
+        ctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  // bases
+  for (const b of m.bases) {
+    const sx = b.x - camera.x;
+    const sy = b.y - camera.y;
+    if (sx + b.w < 0 || sy + b.h < 0 || sx > camera.viewW || sy > camera.viewH) continue;
+    // base outline
+    ctx.strokeStyle = '#ffeb3b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx, sy, b.w, b.h);
+    // flag
+    ctx.fillStyle = '#ff5252';
+    ctx.beginPath();
+    ctx.moveTo(sx + b.w/2, sy + b.h/2 - 12);
+    ctx.lineTo(sx + b.w/2 + 14, sy + b.h/2 - 6);
+    ctx.lineTo(sx + b.w/2, sy + b.h/2);
+    ctx.fill();
+    ctx.fillStyle = '#5d4037';
+    ctx.fillRect(sx + b.w/2 - 1, sy + b.h/2 - 12, 2, 24);
+  }
+}

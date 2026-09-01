@@ -1,0 +1,93 @@
+// MassWar — smoke test: start server, hit /api/health, open/close ws, exit
+const http = require('http');
+const WebSocket = require('ws');
+
+const PORT = 8090; // separate from main port
+
+process.env.PORT = String(PORT);
+
+const path = require('path');
+const child = require('child_process');
+const srv = child.spawn('node', [path.join(__dirname, '..', 'server.js')], {
+  env: { ...process.env, PORT: String(PORT) },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let out = '', err = '';
+srv.stdout.on('data', (d) => { out += d; process.stdout.write(d); });
+srv.stderr.on('data', (d) => { err += d; process.stderr.write(d); });
+
+let exitCode = 0;
+const cleanup = (code) => {
+  exitCode = code;
+  try { srv.kill('SIGTERM'); } catch {}
+  setTimeout(() => process.exit(exitCode), 200);
+};
+
+async function waitForServer(port, maxMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/api/info`, { signal: AbortSignal.timeout(800) });
+      if (r.ok) return true;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+setTimeout(async () => {
+  try {
+    if (!(await waitForServer(PORT))) throw new Error('server did not become ready');
+
+    // 1. /api/info
+    const info = await fetch(`http://127.0.0.1:${PORT}/api/info`).then(r => r.json());
+    console.log('INFO:', JSON.stringify(info));
+    if (info.players !== 0) throw new Error('expected 0 players');
+
+    // 2. /api/health
+    const health = await fetch(`http://127.0.0.1:${PORT}/api/health`).then(r => r.json());
+    console.log('HEALTH:', JSON.stringify(health));
+    if (!health.ok) throw new Error('health not ok');
+
+    // 3. WS connect + join + receive welcome + receive 1 snapshot
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    const got = { welcome: false, snapshot: 0, full: false, closed: false };
+    await new Promise((resolve, reject) => {
+      const tmo = setTimeout(() => reject(new Error('timeout')), 8000);
+      ws.on('open', () => {
+        ws.send(JSON.stringify({ op: 'join', name: 'TestUser' }));
+      });
+      ws.on('message', (raw) => {
+        const m = JSON.parse(raw);
+        if (m.op === 1) got.welcome = true;
+        if (m.op === 2) got.snapshot++;
+        if (m.op === 6) got.full = true;
+        if (got.welcome && got.snapshot >= 1) {
+          clearTimeout(tmo);
+          ws.close();
+        }
+      });
+      ws.on('close', () => { got.closed = true; resolve(); });
+      ws.on('error', (e) => { clearTimeout(tmo); reject(e); });
+    });
+
+    console.log('WS:', JSON.stringify(got));
+    if (!got.welcome) throw new Error('no welcome');
+    if (got.snapshot < 1) throw new Error('no snapshot');
+    if (!got.closed) throw new Error('no close');
+    console.log('SMOKE OK');
+    cleanup(0);
+  } catch (e) {
+    console.error('SMOKE FAIL:', e.message);
+    console.error('server stdout:', out);
+    console.error('server stderr:', err);
+    cleanup(1);
+  }
+}, 200);
+
+srv.on('exit', (code) => {
+  if (code !== 0 && code !== null) {
+    console.error('server exited with', code);
+    process.exit(1);
+  }
+});

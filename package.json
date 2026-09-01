@@ -1,0 +1,21 @@
+{
+  "name": "masswar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mass-War — multiplayer tank battle royale with mass mechanic + buildable brick walls (agar.io + battle city)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "smoke": "node tests/smoke.js",
+    "stress": "node tests/stress.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "license": "MIT"
+}

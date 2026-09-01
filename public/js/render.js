@@ -1,0 +1,48 @@
+// MassWar — main renderer (camera + draw order)
+import { Camera } from './camera.js';
+import { drawWorld } from './world.js';
+import { drawWalls, drawMines } from './wall.js';
+import { drawTanks } from './tank.js';
+import { drawBullets } from './bullet.js';
+import { drawItems } from './items.js';
+import { drawZone } from './zone.js';
+import { drawParticles, particles } from './particle.js';
+
+export class Renderer {
+  constructor(ctx, state) {
+    this.ctx = ctx;
+    this.state = state;
+    this.camera = new Camera();
+    this.lastT = performance.now();
+    this.viewW = 0; this.viewH = 0;
+  }
+  resize() {
+    this.viewW = window.innerWidth;
+    this.viewH = window.innerHeight;
+  }
+  draw() {
+    const t = performance.now();
+    const dt = Math.min(0.1, (t - this.lastT) / 1000);
+    this.lastT = t;
+    const ctx = this.ctx;
+    this.viewW = window.innerWidth; this.viewH = window.innerHeight;
+
+    const me = this.state.me();
+    if (me) this.camera.follow(me.x, me.y, this.viewW, this.viewH);
+    this.camera.resize(this.viewW, this.viewH);
+
+    // background
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    // world
+    drawWorld(ctx, this.camera, this.state);
+    drawWalls(ctx, this.camera, this.state);
+    drawMines(ctx, this.camera, this.state);
+    drawItems(ctx, this.camera, this.state);
+    drawZone(ctx, this.camera, this.state);
+    drawTanks(ctx, this.camera, this.state, dt);
+    drawBullets(ctx, this.camera, this.state);
+    drawParticles(ctx, dt);
+  }
+}
