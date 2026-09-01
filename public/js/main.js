@@ -222,6 +222,15 @@ net.on('event', (msg) => {
         else if (ev.on === me) color = '#ff5252'; // I took this damage
         spawnDmgFloat(ev.x, ev.y, String(ev.dmg), color);
       }
+    } else if (ev.t === EV.KILL && ev.on === -1) {
+      // Alpha pentagon kill — on: -1 means world entity, not a player.
+      // Big particle burst at the alpha's last known position. We don't
+      // store alpha x/y in events; the alpha is at the world center.
+      explosion(2000, 1500, '#ffeb3b');
+      if (ev.by === me) {
+        // Personal reward: bright sparkle at center.
+        pickupBurst(2000, 1500, '#ffeb3b');
+      }
     } else if (ev.t === EV.KILL && ev.on === me) {
       // Self-detonation when the local player dies.
       const m = state.me();

@@ -9,6 +9,11 @@ const {
   BUILD_COST_BRICK, BUILD_COST_STEEL, BUILD_COST_MINE,
   MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER,
+  // Shapes (diep.io port)
+  SHAPE_CRASHER_SPEED, SHAPE_CRASHER_TURN, SHAPE_CRASHER_VIEW, SHAPE_CRASHER_DMG, SHAPE_CRASHER_KNOCKBACK,
+  SHAPE_PENTAGON_RANGE, SHAPE_PENTAGON_FIRE_HZ, SHAPE_PENTAGON_DMG,
+  SHAPE_ALPHA_RANGE, SHAPE_ALPHA_FIRE_HZ, SHAPE_ALPHA_DMG, SHAPE_ALPHA_BULLETS, SHAPE_ALPHA_SPREAD,
+  SHAPE_ALPHA_RESPAWN_MS,
   INPUT, BUILD, EV, OP,
   START_HP, RESPAWN_MASS,
   RECONNECT_GRACE_MS,
@@ -16,7 +21,12 @@ const {
 const { makePlayer, radiusForMass, maxHpForMass, effectiveSpeed, applyDamage, addMass, respawn } = require('./player');
 const { makeWall, buildGrid, collideCircleWalls, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, stepBullet, damageFromMass } = require('./bullet');
-const { makeFood, makeAid, makePowerup, makeDeathFood, maybeRespawn, KIND_FOOD, KIND_AID, KIND_POWERUP, applyPowerup } = require('./powerup');
+const {
+  makeSquare, makeTriangle, makeCrasher, makePentagon, makeAlpha,
+  makeAid, makePowerup, makeDeathSquares, maybeRespawn,
+  KIND_SQUARE, KIND_TRIANGLE, KIND_CRASHER, KIND_PENTAGON, KIND_ALPHA,
+  KIND_AID, KIND_POWERUP, applyPowerup,
+} = require('./powerup');
 const { buildInitialMap, isSolid, isWater, damageTile, makeZone, updateZone, outsideZone, zoneDamageAt } = require('./world');
 
 class Game {
@@ -187,6 +197,9 @@ class Game {
       this.updatePlayer(p, dt, now);
     }
 
+    // Update shape AI (crashers chase, pentagons/alpha fire).
+    this.updateShapes(this.items, this.players, this.bullets, dt, now);
+
     // Update bullets
     for (const b of this.bullets) stepBullet(b, dt);
     // Cull out-of-bounds bullets
@@ -259,11 +272,30 @@ class Game {
         const it = this.items[i];
         const dx = p.x - it.x, dy = p.y - it.y;
         if (dx*dx + dy*dy < (r + it.radius) * (r + it.radius)) {
-          if (it.kind === KIND_FOOD) {
+          if (it.kind === KIND_SQUARE || it.kind === KIND_TRIANGLE || it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON) {
             addMass(p, it.mass);
-            this.emitEvent({ t: EV.PICKUP, id: p.id, kind: 'food', mass: it.mass, x: it.x, y: it.y });
+            // Crasher/pentagon have AI state — mark consumed but don't repopulate
+            // (crashers aren't in maybeRespawn; pentagons are static, eat = gone).
+            if (it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON) {
+              it.consumedAt = Date.now();
+            }
+            this.emitEvent({ t: EV.PICKUP, id: p.id, kind: it.kind, mass: Math.round(it.mass), x: it.x, y: it.y });
             this.items.splice(i, 1);
-          } else if (it.kind === KIND_AID) {
+            continue;
+          }
+          if (it.kind === KIND_ALPHA) {
+            // Alpha is normally killed by bullets; this is the "tank bumps alpha"
+            // edge case — eating it alive isn't intended, but if a player
+            // happens to overlap, treat it as a kill for the scoreboard and
+            // dump the full mass on the eater.
+            addMass(p, it.mass);
+            this.emitEvent({ t: EV.KILL, by: p.id, on: -1, mass: Math.round(it.mass) });
+            p.kills += 0; // don't count alpha as a kill
+            it.consumedAt = Date.now();
+            this.items.splice(i, 1);
+            continue;
+          }
+          if (it.kind === KIND_AID) {
             p.hp = Math.min(maxHpForMass(p.mass), p.hp + it.hp);
             it.consumedAt = Date.now();
             // re-place
@@ -410,6 +442,175 @@ class Game {
     return true;
   }
 
+  // ─── Shape AI (diep.io port) ──────────────────────────────────────────
+  // Crashers: homing toward nearest player in SHAPE_CRASHER_VIEW, turn at
+  //   SHAPE_CRASHER_TURN rad/s, move at SHAPE_CRASHER_SPEED, deal contact dmg.
+  // Pentagons: stationary, fire a single bullet at nearest player in range.
+  // Alpha: stationary, fires SHAPE_ALPHA_BULLETS-bullet spread at nearest
+  //   player in range, has HP — can be shot. Respawns after kill.
+  // Bullets fired by shapes are added to this.bullets with owner = -1 (no
+  // friendly-fire on the shooter since pentagon/alpha don't shoot themselves).
+  updateShapes(items, players, bullets, dt, now) {
+    // Pre-build player list for distance scans
+    const playerArr = [];
+    for (const p of players.values()) {
+      if (p.alive) playerArr.push(p);
+    }
+    const noPlayers = playerArr.length === 0;
+
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === KIND_CRASHER) {
+        if (noPlayers) {
+          // Idle slow rotate
+          it.angle += 0.5 * dt;
+          continue;
+        }
+        // Find nearest player within view
+        let best = null, bestD2 = SHAPE_CRASHER_VIEW * SHAPE_CRASHER_VIEW;
+        for (const p of playerArr) {
+          const dx = p.x - it.x, dy = p.y - it.y;
+          const d2 = dx*dx + dy*dy;
+          if (d2 < bestD2) { bestD2 = d2; best = p; }
+        }
+        if (best) {
+          const targetAngle = Math.atan2(best.y - it.y, best.x - it.x);
+          // turn toward target at SHAPE_CRASHER_TURN rad/s
+          let diff = targetAngle - it.angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const maxStep = SHAPE_CRASHER_TURN * dt;
+          if (Math.abs(diff) <= maxStep) it.angle = targetAngle;
+          else it.angle += Math.sign(diff) * maxStep;
+          // Move forward
+          it.x += Math.cos(it.angle) * SHAPE_CRASHER_SPEED * dt;
+          it.y += Math.sin(it.angle) * SHAPE_CRASHER_SPEED * dt;
+          // Contact damage (one hit per tick max)
+          const pr = radiusForMass(best.mass);
+          const cdx = best.x - it.x, cdy = best.y - it.y;
+          if (cdx*cdx + cdy*cdy < (it.radius + pr) * (it.radius + pr)) {
+            applyDamage(best, SHAPE_CRASHER_DMG);
+            this.emitEvent({ t: EV.HIT, x: it.x, y: it.y, by: 0, on: best.id, dmg: SHAPE_CRASHER_DMG });
+            // Knockback the crasher
+            const kAngle = Math.atan2(cdy, cdx);
+            it.x -= Math.cos(kAngle) * SHAPE_CRASHER_KNOCKBACK;
+            it.y -= Math.sin(kAngle) * SHAPE_CRASHER_KNOCKBACK;
+            if (best.hp <= 0) this.killPlayer(best, null, null, 'crasher');
+          }
+        } else {
+          // No target: slow idle rotate
+          it.angle += 0.5 * dt;
+        }
+        // Clamp to world
+        it.x = Math.max(TILE, Math.min(WORLD_W - TILE, it.x));
+        it.y = Math.max(TILE, Math.min(WORLD_H - TILE, it.y));
+      } else if (it.kind === KIND_PENTAGON) {
+        if (noPlayers) continue;
+        let best = null, bestD2 = SHAPE_PENTAGON_RANGE * SHAPE_PENTAGON_RANGE;
+        for (const p of playerArr) {
+          const dx = p.x - it.x, dy = p.y - it.y;
+          const d2 = dx*dx + dy*dy;
+          if (d2 < bestD2) { bestD2 = d2; best = p; }
+        }
+        if (best) {
+          it.angle = Math.atan2(best.y - it.y, best.x - it.x);
+          const interval = 1000 / SHAPE_PENTAGON_FIRE_HZ;
+          if (now - it.lastFireAt >= interval) {
+            it.lastFireAt = now;
+            this._fireShapeBullet(it, it.angle, SHAPE_PENTAGON_DMG);
+          }
+        }
+      } else if (it.kind === KIND_ALPHA) {
+        if (it.consumedAt && now - it.consumedAt >= SHAPE_ALPHA_RESPAWN_MS) {
+          // Respawn at map center with full HP
+          it.x = WORLD_W / 2;
+          it.y = WORLD_H / 2;
+          it.hp = require('./constants').SHAPE_ALPHA_HP;
+          it.consumedAt = 0;
+        }
+        if (it.consumedAt) continue; // dead, waiting for respawn
+        if (noPlayers) continue;
+        let best = null, bestD2 = SHAPE_ALPHA_RANGE * SHAPE_ALPHA_RANGE;
+        for (const p of playerArr) {
+          const dx = p.x - it.x, dy = p.y - it.y;
+          const d2 = dx*dx + dy*dy;
+          if (d2 < bestD2) { bestD2 = d2; best = p; }
+        }
+        if (best) {
+          it.angle = Math.atan2(best.y - it.y, best.x - it.x);
+          const interval = 1000 / SHAPE_ALPHA_FIRE_HZ;
+          if (now - it.lastFireAt >= interval) {
+            it.lastFireAt = now;
+            // 3-bullet spread: -SPREAD, 0, +SPREAD
+            const n = require('./constants').SHAPE_ALPHA_BULLETS;
+            const spread = require('./constants').SHAPE_ALPHA_SPREAD;
+            for (let b = 0; b < n; b++) {
+              const t01 = n === 1 ? 0.5 : b / (n - 1);
+              const ang = it.angle + (t01 - 0.5) * 2 * spread;
+              this._fireShapeBullet(it, ang, SHAPE_ALPHA_DMG);
+            }
+          }
+        }
+      }
+    }
+
+    // Bullet vs alpha (server-side HP tracking).
+    // We only need to check non-shape bullets — shape bullets are owner = -1.
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      if (b.owner === -1) continue; // shape-fired
+      for (let j = items.length - 1; j >= 0; j--) {
+        const it = items[j];
+        if (it.kind !== KIND_ALPHA || it.consumedAt) continue;
+        const dx = it.x - b.x, dy = it.y - b.y;
+        if (dx*dx + dy*dy < (it.radius + BULLET_RADIUS) * (it.radius + BULLET_RADIUS)) {
+          it.hp -= b.dmg;
+          bullets.splice(i, 1);
+          if (it.hp <= 0) {
+            // Alpha killed — emit KILL with on: -1 (the world entity).
+            const shooter = players.get(b.owner);
+            const reward = it.mass;
+            if (shooter) {
+              addMass(shooter, reward);
+              shooter.score += 200;
+            }
+            it.consumedAt = Date.now();
+            this.emitEvent({
+              t: EV.KILL, by: b.owner || 0, on: -1, mass: Math.round(reward), kind: KIND_ALPHA,
+            });
+            // Find another alpha (if any) — in practice there's at most one.
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Fire a bullet on behalf of a shape (pentagon / alpha).
+  // owner = -1 marks the bullet as "shape-fired" so it doesn't damage the
+  // shape itself and so the snapshot can colour it neutrally.
+  _fireShapeBullet(shape, angle, dmg) {
+    const r = shape.radius + 4;
+    const x = shape.x + Math.cos(angle) * r;
+    const y = shape.y + Math.sin(angle) * r;
+    this.bullets.push({
+      id: this._nextBulletId(),
+      owner: -1,
+      ownerColor: '#c33',
+      x, y,
+      vx: Math.cos(angle) * BULLET_SPEED,
+      vy: Math.sin(angle) * BULLET_SPEED,
+      dmg,
+      bornAt: Date.now(),
+      dead: false,
+    });
+  }
+
+  _nextBulletId() {
+    this._bulletId = (this._bulletId || 0) + 1;
+    return this._bulletId;
+  }
+
   killPlayer(p, killer, bullet) {
     if (!p.alive) return;
     p.alive = false;
@@ -426,10 +627,12 @@ class Game {
       this.emitEvent({ t: EV.KILL, on: p.id, mass: Math.round(p.mass) });
     }
     this.stats.kills++;
-    // scatter mass as food
+    // Scatter mass as squares (diep.io style death drop). Squares are the
+    // simplest shape — they don't crash, shoot, or have HP — and they can be
+    // safely dropped on top of alpha without affecting its HP.
     const drop = p.mass * DEATH_FOOD_SCATTER;
-    const food = makeDeathFood(p.x, p.y, drop, 10);
-    for (const f of food) this.items.push(f);
+    const squares = makeDeathSquares(p.x, p.y, drop, 10);
+    for (const s of squares) this.items.push(s);
     // remove all walls owned by this player? keep them (they become neutral)
   }
 
@@ -481,16 +684,22 @@ class Game {
       });
     }
     // Don't send every food: send only visible-to-camera (skip — let client filter by camera)
-    const items = this.items.map(it => ({
-      id: it.id,
-      k: it.kind,
-      x: Math.round(it.x),
-      y: Math.round(it.y),
-      r: it.radius,
-      m: it.mass || 0,
-      hp: it.hp || 0,
-      t: it.type,
-    }));
+    const items = this.items.map(it => {
+      // Hide dead alpha (consumedAt set, waiting for respawn)
+      if (it.kind === KIND_ALPHA && it.consumedAt) return null;
+      const out = {
+        id: it.id,
+        k: it.kind,
+        x: Math.round(it.x),
+        y: Math.round(it.y),
+        r: it.radius,
+        m: it.mass || 0,
+        hp: it.hp || 0,
+        t: it.type,
+      };
+      if (it.kind === KIND_CRASHER) out.a = it.angle;
+      return out;
+    }).filter(Boolean);
     const walls = this.walls.map(w => ({
       id: w.id,
       type: w.type,

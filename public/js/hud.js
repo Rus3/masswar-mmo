@@ -73,9 +73,17 @@ export class HUD {
     const c = log || { appendChild: () => {} };
     let text = '';
     if (ev.t === EV.KILL) {
-      const killer = this.state.players.get(ev.by);
-      const victim = this.state.players.get(ev.on);
-      text = killer && victim ? `${killer.name} ☠ ${victim.name}` : `${ev.on ? 'кто-то' : 'никого'} ☠`;
+      // Alpha pentagon kill: on === -1, kind === 'alpha'
+      if (ev.on === -1 && ev.kind === 'alpha') {
+        const killer = this.state.players.get(ev.by);
+        text = killer
+          ? `💀 ${killer.name} уничтожил Alpha Pentagon (+${ev.mass || 60} mass)`
+          : `💀 Alpha Pentagon уничтожен (+${ev.mass || 60} mass)`;
+      } else {
+        const killer = this.state.players.get(ev.by);
+        const victim = this.state.players.get(ev.on);
+        text = killer && victim ? `${killer.name} ☠ ${victim.name}` : `${ev.on ? 'кто-то' : 'никого'} ☠`;
+      }
     } else if (ev.t === EV.HIT) {
       // suppressed
     } else if (ev.t === EV.PICKUP) {
