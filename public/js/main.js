@@ -6,7 +6,7 @@ import { HUD } from './hud.js';
 import { audio } from './audio.js';
 import { OP, EV, INPUT } from './constants.js';
 import {
-  muzzleFlash, explosion, blood, pickupBurst, zonePulse, spawnParticles,
+  muzzleFlash, explosion, blood, pickupBurst, spawnParticles,
 } from './particle.js';
 import { spawnDmgFloat } from './dmgfloats.js';
 
@@ -27,7 +27,7 @@ const state = {
   items: [],
   walls: [],
   bullets: [],
-  zone: null,
+  staticBricks: [],   // server snapshot field — {tx, ty, hp, maxHp}
   me() { return this.players.get(this.myId); },
   alive() { const m = this.me(); return m && m.alive; },
 };
@@ -189,13 +189,13 @@ net.on('welcome', (msg) => {
 });
 
 net.on('snapshot', (msg) => {
-  state.zone = msg.zone;
   state.stats = msg.stats;
   state.players.clear();
   for (const p of msg.players) state.players.set(p.id, p);
   state.items = msg.items;
   state.walls = msg.walls;
   state.bullets = msg.bullets;
+  state.staticBricks = msg.staticBricks || [];
   hud.update();
 });
 
@@ -288,8 +288,6 @@ net.on('close', () => {
 // ─── Input → server ─────────────────────────────────────────────────
 const MUZZLE_FLASH_MIN_INTERVAL = 0.125; // match server fire rate (8/s)
 let _lastMuzzleAt = 0;
-let _lastHp = 100;            // for zone-damage detection
-let _lastZonePulseAt = 0;     // for zone-pulse throttling
 
 function inputLoop() {
   const me = state.me();
@@ -321,18 +319,6 @@ function inputLoop() {
         muzzleFlash(fx, fy, me.turret);
       }
     }
-    // Zone damage detection: HP drops while we are outside the zone.
-    if (state.zone && state.zone.enabled) {
-      const dx = me.x - state.zone.cx, dy = me.y - state.zone.cy;
-      const outside = (dx * dx + dy * dy) > (state.zone.r * state.zone.r);
-      if (outside && me.hp < _lastHp - 0.5) {
-        if (now - _lastZonePulseAt > 1) {
-          _lastZonePulseAt = now;
-          zonePulse(me.x, me.y);
-        }
-      }
-    }
-    _lastHp = me.hp;
   }
   // Respawn button
   const overlay = $('death-overlay');

@@ -1,8 +1,6 @@
-// MassWar — map / zone / world state
+// MassWar — map / world state
 const {
-  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y,
-  ZONE_ENABLED, ZONE_START_DELAY_MS, ZONE_SHRINK_DURATION_MS,
-  ZONE_SHRINK_TICK_MS, ZONE_DMG_PER_SEC, ZONE_MIN_RADIUS_FACTOR,
+  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP,
 } = require('./constants');
 
 // Pre-baked map: brick border + scattered brick/steel/water/tree.
@@ -19,10 +17,16 @@ function rng(seed) {
 function buildInitialMap(seed = 42) {
   const r = rng(seed);
   const tiles = new Array(TILES_X * TILES_Y).fill(0);
+  // Parallel HP array — only meaningful for brick tiles (value 1). Indexing
+  // matches `tiles` so damageTile() can look up bhp[idx] directly. Steel has
+  // effectively-infinite HP via STEEL_HP, but we only damage bricks, so we
+  // leave bhp=0 for non-bricks and check tiles[idx]===1 first.
+  const bhp = new Array(TILES_X * TILES_Y).fill(0);
   // 0=empty, 1=brick, 2=steel, 3=water, 4=tree
   function set(x, y, v) {
     if (x < 0 || y < 0 || x >= TILES_X || y >= TILES_Y) return;
     tiles[y * TILES_X + x] = v;
+    if (v === 1) bhp[y * TILES_X + x] = BRICK_HP;
   }
 
   // Borders: 1-tile brick
@@ -89,7 +93,7 @@ function buildInitialMap(seed = 42) {
     });
   }
 
-  return { tiles, bases };
+  return { tiles, bhp, bases };
 }
 
 function tileAt(map, x, y) {
@@ -108,74 +112,25 @@ function isWater(map, x, y) {
   return tileAt(map, x, y) === 3;
 }
 
+// Damage a brick tile at (x, y) by `dmg`. Returns one of:
+//   - null                                  — out of bounds, steel, water, tree or empty
+//   - { broken: false, x, y, hp, maxHp }    — brick damaged but still alive
+//   - { broken: true,  x, y, hp: 0, maxHp } — brick just died (tile is now empty)
+// Steel is indestructible (still returns null). Water/trees never hold HP.
 function damageTile(map, x, y, dmg) {
-  if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return false;
+  if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return null;
   const tx = Math.floor(x / TILE);
   const ty = Math.floor(y / TILE);
-  const t = map.tiles[ty * TILES_X + tx];
-  if (t === 1) {
-    // brick takes damage, dies in ~2 hits
-    map.tiles[ty * TILES_X + tx] = 0;
-    return true;
+  const idx = ty * TILES_X + tx;
+  if (map.tiles[idx] !== 1) return null; // not a brick (steel/empty/water/tree)
+  map.bhp[idx] = Math.max(0, map.bhp[idx] - dmg);
+  if (map.bhp[idx] === 0) {
+    map.tiles[idx] = 0;
+    return { broken: true, x, y, hp: 0, maxHp: BRICK_HP };
   }
-  // steel indestructible
-  return false;
-}
-
-// Battle royale zone
-function makeZone() {
-  return {
-    enabled: ZONE_ENABLED,
-    startedAt: 0,
-    shrinkStartAt: 0,
-    // current center & radius
-    cx: WORLD_W / 2,
-    cy: WORLD_H / 2,
-    r: Math.hypot(WORLD_W, WORLD_H) / 2, // initial = full diagonal
-    targetR: Math.hypot(WORLD_W, WORLD_H) / 2,
-    minR: Math.hypot(WORLD_W, WORLD_H) / 2 * ZONE_MIN_RADIUS_FACTOR,
-  };
-}
-
-function updateZone(zone, now) {
-  if (!zone.enabled) return;
-  if (!zone.startedAt) zone.startedAt = now + ZONE_START_DELAY_MS;
-  if (now < zone.startedAt) return;
-  if (!zone.shrinkStartAt) {
-    zone.shrinkStartAt = now;
-    // pick random target center (biased to map center)
-    zone.cx = WORLD_W * (0.35 + Math.random() * 0.3);
-    zone.cy = WORLD_H * (0.35 + Math.random() * 0.3);
-    zone.targetR = Math.max(zone.minR, zone.r * 0.5);
-  }
-  const elapsed = now - zone.shrinkStartAt;
-  const t = Math.min(1, elapsed / ZONE_SHRINK_DURATION_MS);
-  const targetR = zone.targetR * (1 - t) + zone.minR * t;
-  // shrink current r toward targetR
-  zone.r += (targetR - zone.r) * 0.005;
-  // recenter
-  zone.cx += (WORLD_W / 2 - zone.cx) * 0.001;
-  zone.cy += (WORLD_H / 2 - zone.cy) * 0.001;
-}
-
-function outsideZone(zone, x, y) {
-  if (!zone.enabled) return false;
-  const dx = x - zone.cx;
-  const dy = y - zone.cy;
-  return dx*dx + dy*dy > zone.r * zone.r;
-}
-
-function zoneDamageAt(zone, x, y) {
-  if (!outsideZone(zone, x, y)) return 0;
-  const dx = x - zone.cx;
-  const dy = y - zone.cy;
-  const d = Math.sqrt(dx*dx + dy*dy);
-  if (d <= zone.r) return 0;
-  const over = Math.min(1, (d - zone.r) / (zone.r * 0.5 + 1));
-  return ZONE_DMG_PER_SEC * (1 + over);
+  return { broken: false, x, y, hp: map.bhp[idx], maxHp: BRICK_HP };
 }
 
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile,
-  makeZone, updateZone, outsideZone, zoneDamageAt,
 };

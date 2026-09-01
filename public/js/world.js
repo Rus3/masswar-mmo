@@ -143,3 +143,59 @@ export function drawWorld(ctx, camera, state) {
     ctx.fillRect(sx + b.w/2 - 1, sy + b.h/2 - 12, 2, 24);
   }
 }
+
+// Overlay server-authoritative brick HP/visual states on top of the local map.
+// Called AFTER drawWorld. For each brick in state.staticBricks:
+//   - ratio >= 0.66: full brick (re-paint with normal color + standard detail)
+//   - 0.33 <= ratio < 0.66: cracked (darker + small crack lines)
+//   - ratio < 0.33: critical (very dark + large cracks)
+// Bricks that are alive server-side but the local map has empty (race) —
+//   we don't paint anything; the next drawWorld tick will fix it.
+export function drawStaticBricks(ctx, camera, state) {
+  const bricks = state.staticBricks;
+  if (!bricks || !bricks.length) return;
+  for (const b of bricks) {
+    const sx = b.tx * TILE - camera.x;
+    const sy = b.ty * TILE - camera.y;
+    if (sx + TILE < 0 || sy + TILE < 0 || sx > camera.viewW || sy > camera.viewH) continue;
+    const ratio = (typeof b.hp === 'number' && b.maxHp > 0) ? b.hp / b.maxHp : 1;
+    // base fill: brightness falls with damage
+    let fill;
+    if (ratio >= 0.66) fill = '#a0522d';      // normal brick
+    else if (ratio >= 0.33) fill = '#8b4513'; // cracked
+    else fill = '#5a2e0c';                     // critical
+    ctx.fillStyle = fill;
+    ctx.fillRect(sx, sy, TILE, TILE);
+    // always draw the brick outline + center split
+    ctx.strokeStyle = '#6b3a1f';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + TILE / 2); ctx.lineTo(sx + TILE, sy + TILE / 2);
+    ctx.moveTo(sx + TILE / 2, sy); ctx.lineTo(sx + TILE / 2, sy + TILE / 2);
+    ctx.stroke();
+    // damage cracks: more / darker as HP drops
+    if (ratio < 1) {
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (ratio >= 0.66) {
+        // hairline crack
+        ctx.moveTo(sx + 4, sy + 4); ctx.lineTo(sx + 10, sy + 12);
+        ctx.moveTo(sx + 18, sy + 22); ctx.lineTo(sx + 28, sy + 28);
+      } else if (ratio >= 0.33) {
+        // medium crack network
+        ctx.moveTo(sx + 3, sy + 5); ctx.lineTo(sx + 14, sy + 14); ctx.lineTo(sx + 10, sy + 26);
+        ctx.moveTo(sx + 22, sy + 6); ctx.lineTo(sx + 28, sy + 18);
+        ctx.moveTo(sx + 18, sy + 16); ctx.lineTo(sx + 26, sy + 28);
+      } else {
+        // critical — full fracture
+        ctx.moveTo(sx + 2, sy + 4); ctx.lineTo(sx + 12, sy + 12); ctx.lineTo(sx + 6, sy + 22); ctx.lineTo(sx + 14, sy + 30);
+        ctx.moveTo(sx + 24, sy + 2); ctx.lineTo(sx + 16, sy + 12); ctx.lineTo(sx + 28, sy + 16);
+        ctx.moveTo(sx + 16, sy + 12); ctx.lineTo(sx + 18, sy + 28);
+        ctx.moveTo(sx + 4, sy + 18); ctx.lineTo(sx + 30, sy + 22);
+      }
+      ctx.stroke();
+    }
+  }
+}
