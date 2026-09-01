@@ -7,32 +7,58 @@
 - Battle royale zone
 - HUD, leaderboard, chat
 
-## v0.2 — Polish (next)
-- Sound effects (WebAudio: shots, hits, kills, pickup)
-- Better particles (explosions, muzzle flash)
-- Tank skins (3 archetypes: scout, heavy, artillery)
-- Zone red overlay: only show when player is in danger
-- Respawn UI: cleaner countdown
-- Show damage numbers on hit
-- Spectator mode for dead players (camera follows killer)
-- Reconnect slot (30s grace, keep progress)
+## v0.2 — Polish + diep.io inspiration (next)
 
-## v0.3 — Social
-- Clans / teams (2v2 / 4v4 modes)
+**Polish (visual/feel):**
+- Sound effects (WebAudio procedural: shot, hit, kill, pickup, zone damage, mine boom)
+- Better particles (muzzle flash, explosion sparks, blood in red zone)
+- Zone red overlay: only show when player is in danger (current red fill is confusing)
+- Damage numbers floating up on hit
+- Spectator mode for dead players (camera follows killer)
+- Reconnect slot (30s grace, keep state)
+
+**Diep.io core port (gameplay depth):**
+- **Shapes вместо food** — квадраты (1-2 mass), треугольники (3-5 mass), crashers (агрессивные, 4-6 mass, гонятся за игроком), пентагоны (8-12 mass, центр карты, стационарные, агрессивные в радиусе 200px), alpha pentagon (босс, 60-80 mass, респаун 5 мин)
+- **Bullet penetration** — пуля имеет `hp`, уменьшается при коллизии с другим танком/стеной
+- **Auto-fire toggle (E)** — стреляет непрерывно, не нужно зажимать ЛКМ
+- **Recoil & Knockback** — при стрельбе лёгкий отдача (визуальный сдвиг + физический импульс)
+- **Green shapes (×10)** — редкие, ярко-зелёные, дают ×10 массы
+
+**Acceptance**: smoke + stress (N=40) green, manual browser check, conventional commit
+
+## v0.3 — Tank class tree + level system
+
+- **Level 1→15→30→45** через XP (kills + shapes)
+- **Class tree**:
+  - LV15: Twin (2 ствола) / Sniper (быстрые пули, дальнобой) / Machine Gun (быстрая стрельба) / Flank Guard (1 спереди + 1 сзади)
+  - LV30: Destroyer (тяжёлые пули, AoE) / Gunner (быстрый MG) / Trapper (мины-ловушки) / Smasher (без стволов, урон корпусом)
+  - LV45: Annihilator (огромные пули) / Overseer (дроны) / ...
+- **8 stat upgrades** (макс 7 очков каждый): HP, HP Regen, Body Damage, Bullet Speed, Bullet Penetration, Bullet Damage, Reload, Movement Speed
+- **Auto-spin C** — турель крутится сама
+- **Boss Pentagon** в центре (5000 HP, 200 mass reward)
+
+**Game modes:**
+- **FFA** (default)
+- **2 Teams** (red vs blue, ×3 XP за kills)
+- **4 Teams**
+- **Domination** (4 захватываемые точки)
+
+## v0.4 — Social
+- Clans / persistent teams
 - Friends list, party
 - Per-server leaderboard (daily/weekly)
-- Achievements
+- Achievements (10 kill streak, destroy 5 walls, etc.)
 - Rank system (Elo-like from kills/deaths)
 
-## v0.4 — Content
+## v0.5 — Content
 - More power-ups (invisible, ghost, magnet)
 - More wall types (laser, electric, glass)
 - Turrets (buildable auto-defense)
 - Capture-the-flag mode
 - Multiple maps (desert, ice, urban)
-- Boss enemies (NPC tanks worth 5x mass)
+- Maze mode
 
-## v0.5 — Performance
+## v0.6 — Performance
 - Spatial hash for collision (currently O(n²) bullets vs players)
 - Interest management: only send nearby players in snapshot
 - WebSocket binary protocol (instead of JSON)
