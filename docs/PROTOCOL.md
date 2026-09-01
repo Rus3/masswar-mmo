@@ -72,7 +72,13 @@ client                                 server
       "effects": { "speed": 1788250078000 },
       "invul": 1500, "buildMode": 0, "buildSlots": 0, "maxWalls": 80 }
   ],
-  "items":   [ { "id": 1, "k": "food", "x": 300, "y": 280, "r": 4, "m": 2, "hp": 0, "t": null } ],
+  "items":   [
+    { "id": 1, "k": "square",   "x": 300, "y": 280, "r": 5,  "m": 2,  "hp": 0,   "t": null },
+    { "id": 2, "k": "triangle", "x": 400, "y": 380, "r": 7,  "m": 4,  "hp": 0,   "t": null },
+    { "id": 3, "k": "crasher",  "x": 500, "y": 480, "r": 8,  "m": 5,  "hp": 0,   "t": null, "a": 1.57 },
+    { "id": 4, "k": "pentagon", "x": 600, "y": 580, "r": 12, "m": 10, "hp": 0,   "t": null },
+    { "id": 5, "k": "alpha",    "x": 2000,"y": 1500,"r": 25, "m": 70, "hp": 200, "t": null }
+  ],
   "walls":   [ { "id": 1, "type": 0, "x": 320, "y": 320, "hp": 25, "maxHp": 25 } ],
   "bullets": [ { "id": 1, "x": 251, "y": 251, "owner": 2, "color": "#ff5252" } ]
 }
@@ -194,3 +200,64 @@ already counted.
 - Clients that do send `pid` get reconnection on the next `join` with the
   same pid, within 30 s of the disconnect.
 - `PROTOCOL_VERSION` remains `1` — this is an additive change.
+
+## Shapes (diep.io port)
+
+Static food (600 green dots) was replaced by five server-driven shape kinds.
+All AI is server-authoritative; the client only renders `k` + position +
+radius + mass + (HP for alpha) + (angle `a` for crasher).
+
+### Kinds
+
+| `k`        | count | mass   | radius | behavior |
+|------------|-------|--------|--------|----------|
+| `square`   | 300   | 1–2    | 5 px   | static, eat-on-touch (gray block) |
+| `triangle` | 100   | 3–5    | 7 px   | static, eat-on-touch (yellow) |
+| `crasher`  | 70    | 4–6    | 8 px   | **AI**: homing toward nearest player in `SHAPE_CRASHER_VIEW=350px`, turns at `SHAPE_CRASHER_TURN=1.5 rad/s`, moves at `SHAPE_CRASHER_SPEED=80 px/s`. Contact deals `SHAPE_CRASHER_DMG=10` and knocks the crasher back 30 px. Field `a` (radians) is sent for client rotation. |
+| `pentagon` | 25    | 8–12   | 12 px  | stationary, fires a single bullet at the nearest player in `SHAPE_PENTAGON_RANGE=200px` at `SHAPE_PENTAGON_FIRE_HZ=0.7 shots/s`. Bullet damage `SHAPE_PENTAGON_DMG=15`. Bullet owner = `-1`. |
+| `alpha`    | 1     | 60–80  | 25 px  | **boss** spawned at map center `(2000, 1500)`. HP = `SHAPE_ALPHA_HP=200`. Fires a 3-bullet spread (±`SHAPE_ALPHA_SPREAD=0.18 rad`) at the nearest player in `SHAPE_ALPHA_RANGE=600px` at `SHAPE_ALPHA_FIRE_HZ=0.4 shots/s`. Bullet damage `SHAPE_ALPHA_DMG=30`. Field `hp` decreases as it's shot. On `hp ≤ 0` the server emits a `KILL` event (`by=<shooterId>`, `on=-1`, `kind: "alpha"`, `mass: <alphaMass>`) and respawns a fresh alpha at the center after `SHAPE_ALPHA_RESPAWN_MS=300000` (5 min). |
+
+### Death drops
+
+When a player dies (`killPlayer`), `KILL_MASS_FRACTION * mass` is scattered as
+**squares only** (`KIND_SQUARE`) within a 60 px radius of the corpse (max 10
+pieces). Other shape kinds (crashers, pentagons, alpha) are never dropped on
+death.
+
+### Wire-format additions
+
+The `items` array in `SNAPSHOT (op:2)` carries shape entries with these
+fields:
+
+| field | type | notes |
+|---|---|---|
+| `k` | string | one of `square`, `triangle`, `crasher`, `pentagon`, `alpha` |
+| `x`, `y` | int | world coords (px) |
+| `r` | int | shape radius (px) |
+| `m` | int | mass reward on eat (random within per-kind range) |
+| `hp` | int | `0` for square/triangle/crasher/pentagon; current HP for `alpha` |
+| `a` | number | radians — **only on `crasher`**, current rotation |
+| `t` | string \| null | `type` field — null for shapes, powerup type for powerups |
+
+When an alpha is killed but before respawn, it is **omitted from the snapshot**
+(`consumedAt` set, hidden client-side). The respawn timer lives entirely on
+the server.
+
+### Events
+
+Alpha-kill is announced through the existing `KILL` event with `on: -1` and
+`kind: "alpha"` — same opcode, additive payload. Clients that don't recognize
+`kind: "alpha"` simply fall through to the generic kill branch.
+
+### Backward compatibility
+
+- `PROTOCOL_VERSION` remains `1`.
+- `FOOD_COUNT` / `FOOD_MASS_MIN/MAX` / `FOOD_RADIUS` are kept as legacy
+  aliases in `src/constants.js` (pointing at the new square shape), so any
+  external script that imported them still works.
+- Old `KIND_FOOD` / `makeFood` / `makeDeathFood` exports in `src/powerup.js`
+  are removed; only the new `makeSquare` / `makeDeathSquares` /
+  `KIND_SQUARE`/…/`KIND_ALPHA` symbols are exported.
+- New kinds are purely additive on the wire — old clients see `k: "square"`
+  etc. and (if they have a generic renderer) draw nothing; new clients draw
+  them via `public/js/shapes.js`.
