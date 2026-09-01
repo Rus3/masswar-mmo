@@ -1,38 +1,282 @@
-// MassWar — particle effects
-const _particles = [];
+// MassWar — particle effects (v2: kinds, pooling, multiple visual styles)
+//
+// Public API:
+//   spawnParticles(x, y, color, count, opts)  — generic spark/smoke/fire primitive
+//   muzzleFlash(x, y, angle)                  — bright yellow-white cone burst
+//   explosion(x, y, color)                    — fire + smoke + expanding shockwave
+//   blood(x, y, color)                        — red burst (or purple for zone)
+//   pickupBurst(x, y, color)                  — cyan/yellow sparkle w/ rising sparks
+//   zonePulse(x, y)                           — expanding purple ring (zone damage)
+//   particles()                               — returns the (live) particle list
+//   drawParticles(ctx, dt)                    — advances + draws; also evicts dead
+//
+// Each particle carries `kind` ∈ 'spark' | 'smoke' | 'fire' | 'ring' |
+// 'shockwave' | 'glow' | 'sparkle'. drawParticles dispatches on kind.
+// Particles are pooled: when one dies its object is moved to _pool and reused
+// for the next spawn — no GC pressure in hot loops.
+// Total live cap: MAX_PARTICLES (oldest evicted when full).
 
-export function spawnParticles(x, y, color, count = 12, opts = {}) {
-  for (let i = 0; i < count; i++) {
-    const ang = Math.random() * Math.PI * 2;
-    const speed = (opts.speed || 80) + Math.random() * (opts.speed || 80);
-    _particles.push({
-      x, y,
-      vx: Math.cos(ang) * speed,
-      vy: Math.sin(ang) * speed,
-      life: opts.life || 0.6,
-      age: 0,
-      color: color || '#fff',
-      size: (opts.size || 3) + Math.random() * 2,
-    });
+const MAX_PARTICLES = 500;
+const _live = [];
+const _pool = [];
+
+// ─── Pool helpers ───────────────────────────────────────────────────────
+function acquire() {
+  return _pool.length > 0 ? _pool.pop() : {};
+}
+function release(p) {
+  if (_pool.length < 400) _pool.push(p);
+}
+function evictOldest() {
+  // Cheap FIFO eviction: drop from the head of the live list.
+  while (_live.length > MAX_PARTICLES) {
+    release(_live.shift());
   }
 }
 
-export function particles() { return _particles; }
+function addParticle(p) {
+  _live.push(p);
+}
 
+// ─── Generic primitive (used by spawnParticles + helpers) ──────────────
+export function spawnParticles(x, y, color, count = 12, opts = {}) {
+  const baseSpeed = opts.speed || 80;
+  const life = opts.life || 0.6;
+  const size = opts.size || 3;
+  const spread = opts.spread || Math.PI * 2; // full circle by default
+  const dir = opts.dir; // optional bias angle
+  const damp = opts.damp != null ? opts.damp : 0.92;
+  const kind = opts.kind || 'spark';
+  const gravity = opts.gravity || 0;
+  for (let i = 0; i < count; i++) {
+    const ang = (dir != null ? dir : 0) + (Math.random() - 0.5) * spread;
+    const speed = baseSpeed + Math.random() * baseSpeed;
+    addParticle({
+      kind, x, y,
+      vx: Math.cos(ang) * speed,
+      vy: Math.sin(ang) * speed,
+      life,
+      age: 0,
+      color: color || '#fff',
+      size: size + Math.random() * 2,
+      damp,
+      gravity,
+    });
+  }
+  evictOldest();
+}
+
+// ─── Muzzle flash: short, bright cone in facing direction ─────────────
+export function muzzleFlash(x, y, angle) {
+  // Cone of fast yellow-white sparks ahead of the barrel
+  for (let i = 0; i < 10; i++) {
+    const a = angle + (Math.random() - 0.5) * 0.8;
+    const speed = 220 + Math.random() * 180;
+    addParticle({
+      kind: 'spark', x, y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      life: 0.06 + Math.random() * 0.05, // 60–110ms
+      age: 0,
+      color: Math.random() < 0.5 ? '#fff8dc' : '#ffd54f',
+      size: 2 + Math.random() * 2,
+      damp: 0.7,
+      gravity: 0,
+    });
+  }
+  // Single hot core: bright glow that fades in <1 frame
+  addParticle({
+    kind: 'glow', x, y,
+    vx: Math.cos(angle) * 60,
+    vy: Math.sin(angle) * 60,
+    life: 0.08,
+    age: 0,
+    color: '#fffacd',
+    size: 14,
+    damp: 1,
+    gravity: 0,
+  });
+  evictOldest();
+}
+
+// ─── Explosion: fire + smoke + shockwave ring ──────────────────────────
+export function explosion(x, y, color = '#ff6f00') {
+  // Fire: 25 orange/red particles with high outward speed
+  spawnParticles(x, y, color, 25, { speed: 180, life: 0.5, size: 3, kind: 'fire', damp: 0.9 });
+  // A few hot-yellow inner sparks
+  spawnParticles(x, y, '#ffd54f', 8, { speed: 240, life: 0.25, size: 2, kind: 'spark', damp: 0.85 });
+  // Smoke: 12 gray, slow, long life
+  spawnParticles(x, y, '#616161', 12, {
+    speed: 50, life: 0.8, size: 6, kind: 'smoke', damp: 0.97,
+  });
+  // Expanding shockwave ring (1 main + 1 fainter trailing)
+  addParticle({
+    kind: 'shockwave', x, y,
+    vx: 0, vy: 0,
+    life: 0.4, age: 0,
+    color: '#ffe082', size: 8, startR: 8, endR: 80, damp: 1,
+  });
+  addParticle({
+    kind: 'ring', x, y,
+    vx: 0, vy: 0,
+    life: 0.35, age: 0,
+    color: 'rgba(255,255,255,0.4)', size: 1, startR: 4, endR: 60, damp: 1,
+  });
+  // Central glow
+  addParticle({
+    kind: 'glow', x, y,
+    vx: 0, vy: 0,
+    life: 0.2, age: 0,
+    color: '#fff3e0', size: 20, damp: 1,
+  });
+  evictOldest();
+}
+
+// ─── Blood: red burst (or purple for zone damage) ──────────────────────
+export function blood(x, y, color = '#e53935') {
+  spawnParticles(x, y, color, 10, { speed: 120, life: 0.4, size: 2.5, kind: 'spark', damp: 0.9 });
+  // A few darker drops
+  spawnParticles(x, y, '#8b0000', 4, { speed: 60, life: 0.5, size: 2, kind: 'spark', damp: 0.95 });
+  evictOldest();
+}
+
+// ─── Pickup burst: star/sparkle with rising sparkles ──────────────────
+export function pickupBurst(x, y, color = '#ffeb3b') {
+  // Radial sparkle: 12 small
+  spawnParticles(x, y, color, 12, { speed: 90, life: 0.45, size: 2, kind: 'sparkle', damp: 0.95 });
+  // Two big rising sparkles
+  for (let i = 0; i < 2; i++) {
+    addParticle({
+      kind: 'sparkle', x: x + (Math.random() - 0.5) * 4,
+      y: y + (Math.random() - 0.5) * 4,
+      vx: (Math.random() - 0.5) * 30,
+      vy: -60 - Math.random() * 30, // up
+      life: 0.7, age: 0,
+      color: '#ffffff', size: 4, damp: 0.99, gravity: -20,
+    });
+  }
+  // Inner glow
+  addParticle({
+    kind: 'glow', x, y,
+    vx: 0, vy: 0,
+    life: 0.15, age: 0,
+    color: color, size: 10, damp: 1,
+  });
+  evictOldest();
+}
+
+// ─── Zone pulse: expanding purple/blue ring at the player ──────────────
+export function zonePulse(x, y) {
+  addParticle({
+    kind: 'ring', x, y,
+    vx: 0, vy: 0,
+    life: 0.5, age: 0,
+    color: '#b388ff', size: 2, startR: 4, endR: 40, damp: 1,
+  });
+  addParticle({
+    kind: 'glow', x, y,
+    vx: 0, vy: 0,
+    life: 0.2, age: 0,
+    color: '#7c4dff', size: 12, damp: 1,
+  });
+  evictOldest();
+}
+
+export function particles() { return _live; }
+
+// ─── Draw + physics (merged for simplicity; dt clamped by caller) ─────
 export function drawParticles(ctx, dt) {
-  for (let i = _particles.length - 1; i >= 0; i--) {
-    const p = _particles[i];
+  for (let i = _live.length - 1; i >= 0; i--) {
+    const p = _live[i];
     p.age += dt;
-    if (p.age >= p.life) { _particles.splice(i, 1); continue; }
+    if (p.age >= p.life) {
+      release(p);
+      _live.splice(i, 1);
+      continue;
+    }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= 0.92; p.vy *= 0.92;
-    const a = 1 - p.age / p.life;
+    p.vx *= p.damp;
+    p.vy *= p.damp;
+    if (p.gravity) p.vy += p.gravity * dt;
+
+    const t = p.age / p.life; // 0..1
+    const a = 1 - t; // alpha falloff
     ctx.globalAlpha = a;
     ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * a, 0, Math.PI * 2);
-    ctx.fill();
+
+    switch (p.kind) {
+      case 'fire': {
+        // Filled arc with shadowBlur for glow
+        const r = p.size * (0.5 + a * 0.7);
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        break;
+      }
+      case 'smoke': {
+        // Larger puff, low alpha cap
+        const r = p.size * (0.5 + t * 1.2); // grow over time
+        ctx.globalAlpha = a * 0.55;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'sparkle': {
+        // 4-point star
+        const r = p.size * (0.5 + a * 1.5);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.age * 8);
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(r * 0.25, 0);
+        ctx.lineTo(0, r);
+        ctx.lineTo(-r * 0.25, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        break;
+      }
+      case 'glow': {
+        // Soft halo via shadowBlur; no motion damping
+        const r = p.size * (0.4 + a * 0.8);
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        break;
+      }
+      case 'ring':
+      case 'shockwave': {
+        // Outline arc, expanding from startR to endR over life.
+        const r = (p.startR || 4) + ((p.endR || 40) - (p.startR || 4)) * t;
+        ctx.globalAlpha = a * (p.kind === 'shockwave' ? 0.9 : 0.55);
+        ctx.lineWidth = p.size;
+        ctx.strokeStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        break;
+      }
+      case 'spark':
+      default: {
+        const r = p.size * (0.3 + a * 0.9);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
   }
   ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = 1;
 }

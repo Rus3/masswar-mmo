@@ -1,6 +1,5 @@
 // MassWar — HUD + events
 import { EV, BUILD } from './constants.js';
-import { spawnParticles } from './particle.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,11 +59,6 @@ export class HUD {
     } else if (ev.t === EV.POWERUP) {
       const who = this.state.players.get(ev.id);
       text = `${who ? who.name : '?'} подобрал ${ev.type}`;
-    } else if (ev.t === EV.DAMAGE) {
-      // particles
-      // (camera transform happens in main, so we need world coords → screen)
-      // Simpler: call spawnParticles with world coords and let main pass camera each frame.
-      // For now, skip — particles drawn in world space by render.js would need camera.
     } else if (ev.t === EV.CHAT) {
       const cl = $('chat-log');
       const div = document.createElement('div');
@@ -74,8 +68,6 @@ export class HUD {
       while (cl.children.length > 30) cl.removeChild(cl.firstChild);
       setTimeout(() => div.remove(), 12000);
       return;
-    } else if (ev.t === EV.PLACE) {
-      // suppressed
     }
     if (!text) return;
     const div = document.createElement('div');

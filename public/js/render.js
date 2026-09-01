@@ -6,7 +6,7 @@ import { drawTanks } from './tank.js';
 import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
 import { drawZone } from './zone.js';
-import { drawParticles, particles } from './particle.js';
+import { drawParticles } from './particle.js';
 
 export class Renderer {
   constructor(ctx, state) {

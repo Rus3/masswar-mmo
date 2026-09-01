@@ -4,7 +4,10 @@ import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
-import { OP, BUILD, EV, INPUT } from './constants.js';
+import { OP, EV, INPUT } from './constants.js';
+import {
+  muzzleFlash, explosion, blood, pickupBurst, zonePulse, spawnParticles,
+} from './particle.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -102,6 +105,46 @@ net.on('event', (msg) => {
     if (ev.t === EV.HIT && (ev.by === me || ev.on === me)) audio.playHit();
     else if (ev.t === EV.KILL && (ev.by === me || ev.on === me)) audio.playKill();
     else if (ev.t === EV.PICKUP && ev.id === me) audio.playPickup();
+
+    // Particles (visual juice). Cheap enough to spawn for everyone.
+    if (ev.t === EV.HIT && typeof ev.x === 'number' && typeof ev.y === 'number') {
+      // Blood on every visible hit (others bleeding = battlefield vibe).
+      blood(ev.x, ev.y);
+    } else if (ev.t === EV.KILL && ev.on === me) {
+      // Self-detonation when the local player dies.
+      const m = state.me();
+      if (m) explosion(m.x, m.y, '#ff5252');
+    } else if (ev.t === EV.KILL) {
+      // Anyone else dying: big fiery explosion at victim position.
+      const victim = state.players.get(ev.on);
+      const vx = victim ? victim.x : 0;
+      const vy = victim ? victim.y : 0;
+      explosion(vx, vy, ev.by === me ? '#ffeb3b' : '#ff6f00');
+    } else if (ev.t === EV.PICKUP) {
+      // Pickup sparkle — full burst for me, small for others.
+      const color = ev.kind === 'aid' ? '#4dd0e1' : '#ffeb3b';
+      if (ev.id === me) {
+        pickupBurst(ev.x, ev.y, color);
+      } else {
+        spawnParticles(ev.x, ev.y, color, 5, { speed: 50, life: 0.3, size: 2, kind: 'sparkle' });
+      }
+    } else if (ev.t === EV.POWERUP && typeof ev.x === 'number') {
+      // Powerup: bright burst at pickup spot.
+      const color = ev.type === 'damage' ? '#ff5252'
+        : ev.type === 'shield' ? '#4fc3f7'
+        : ev.type === 'rapid' ? '#ba68c8'
+        : '#ffeb3b'; // speed (default)
+      if (ev.id === me) {
+        pickupBurst(ev.x, ev.y, color);
+      } else {
+        spawnParticles(ev.x, ev.y, color, 6, { speed: 60, life: 0.35, size: 2, kind: 'sparkle' });
+      }
+    } else if (ev.t === EV.DAMAGE) {
+      // Mine explosions are the only DAMAGE kind that needs visuals.
+      if (ev.kind === 'mine' && typeof ev.x === 'number') {
+        explosion(ev.x, ev.y, '#ff9100');
+      }
+    }
   }
 });
 
@@ -116,6 +159,11 @@ net.on('close', () => {
 });
 
 // ─── Input → server ─────────────────────────────────────────────────
+const MUZZLE_FLASH_MIN_INTERVAL = 0.125; // match server fire rate (8/s)
+let _lastMuzzleAt = 0;
+let _lastHp = 100;            // for zone-damage detection
+let _lastZonePulseAt = 0;     // for zone-pulse throttling
+
 function inputLoop() {
   const me = state.me();
   if (me && me.alive) {
@@ -133,8 +181,31 @@ function inputLoop() {
       });
       me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
     }
+    const now = performance.now() / 1000;
     // Local shot SFX (throttled inside playShot to match server 8/s fire rate).
-    if (flags & INPUT.FIRE) audio.playShot();
+    if (flags & INPUT.FIRE) {
+      audio.playShot();
+      if (now - _lastMuzzleAt >= MUZZLE_FLASH_MIN_INTERVAL) {
+        _lastMuzzleAt = now;
+        // Spawn at end of barrel in facing direction.
+        const r = 18;
+        const fx = me.x + Math.cos(me.turret) * r;
+        const fy = me.y + Math.sin(me.turret) * r;
+        muzzleFlash(fx, fy, me.turret);
+      }
+    }
+    // Zone damage detection: HP drops while we are outside the zone.
+    if (state.zone && state.zone.enabled) {
+      const dx = me.x - state.zone.cx, dy = me.y - state.zone.cy;
+      const outside = (dx * dx + dy * dy) > (state.zone.r * state.zone.r);
+      if (outside && me.hp < _lastHp - 0.5) {
+        if (now - _lastZonePulseAt > 1) {
+          _lastZonePulseAt = now;
+          zonePulse(me.x, me.y);
+        }
+      }
+    }
+    _lastHp = me.hp;
   }
   // Respawn button
   const overlay = $('death-overlay');
