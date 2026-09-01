@@ -11,7 +11,7 @@
 
 **Polish (visual/feel):**
 - Sound effects (WebAudio procedural: shot, hit, kill, pickup, zone damage, mine boom)
-- Better particles (muzzle flash, explosion sparks, blood in red zone)
+- [x] **Better particles** (muzzle flash, explosion sparks, blood in red zone) — `2a51787` (v2 kinds+pooling)
 - Zone red overlay: only show when player is in danger (current red fill is confusing)
 - Damage numbers floating up on hit
 - Spectator mode for dead players (camera follows killer)
