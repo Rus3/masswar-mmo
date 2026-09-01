@@ -5,7 +5,7 @@ export const OP = {
 };
 export const EV = {
   KILL: 'kill', HIT: 'hit', PICKUP: 'pickup', POWERUP: 'powerup',
-  PLACE: 'place', DAMAGE: 'damage', CHAT: 'chat', ZONE: 'zone',
+  PLACE: 'place', DAMAGE: 'damage', CHAT: 'chat',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64 };
 export const BUILD = { DRIVE: 0, WALL_BRICK: 1, WALL_STEEL: 2, MINE: 3 };

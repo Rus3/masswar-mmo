@@ -131,12 +131,4 @@ function drawMinimap(state) {
     ctx.arc(p.x / worldW * w, p.y / worldH * h, p === me ? 3 : 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  // zone
-  if (state.zone) {
-    ctx.strokeStyle = 'rgba(255,80,80,0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(state.zone.cx / worldW * w, state.zone.cy / worldH * h, state.zone.r / worldW * w, 0, Math.PI * 2);
-    ctx.stroke();
-  }
 }

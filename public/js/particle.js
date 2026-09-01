@@ -4,9 +4,8 @@
 //   spawnParticles(x, y, color, count, opts)  — generic spark/smoke/fire primitive
 //   muzzleFlash(x, y, angle)                  — bright yellow-white cone burst
 //   explosion(x, y, color)                    — fire + smoke + expanding shockwave
-//   blood(x, y, color)                        — red burst (or purple for zone)
+//   blood(x, y, color)                        — red burst
 //   pickupBurst(x, y, color)                  — cyan/yellow sparkle w/ rising sparks
-//   zonePulse(x, y)                           — expanding purple ring (zone damage)
 //   particles()                               — returns the (live) particle list
 //   drawParticles(ctx, dt)                    — advances + draws; also evicts dead
 //
@@ -165,22 +164,7 @@ export function pickupBurst(x, y, color = '#ffeb3b') {
   evictOldest();
 }
 
-// ─── Zone pulse: expanding purple/blue ring at the player ──────────────
-export function zonePulse(x, y) {
-  addParticle({
-    kind: 'ring', x, y,
-    vx: 0, vy: 0,
-    life: 0.5, age: 0,
-    color: '#b388ff', size: 2, startR: 4, endR: 40, damp: 1,
-  });
-  addParticle({
-    kind: 'glow', x, y,
-    vx: 0, vy: 0,
-    life: 0.2, age: 0,
-    color: '#7c4dff', size: 12, damp: 1,
-  });
-  evictOldest();
-}
+// ─── Zone pulse removed: BR zone deleted (no more safe-circle damage) ──
 
 export function particles() { return _live; }
 

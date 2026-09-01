@@ -1,12 +1,11 @@
 // MassWar — main renderer (camera + draw order)
 import { Camera } from './camera.js';
-import { drawWorld } from './world.js';
+import { drawWorld, drawStaticBricks } from './world.js';
 import { drawWalls, drawMines } from './wall.js';
 import { drawTanks } from './tank.js';
 import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
 import { drawShapes } from './shapes.js';
-import { drawZone } from './zone.js';
 import { drawParticles } from './particle.js';
 import { drawDmgFloats } from './dmgfloats.js';
 
@@ -47,13 +46,16 @@ export class Renderer {
 
     // world
     drawWorld(ctx, this.camera, this.state);
+    // Overlay server-side brick HP/visual states on top of the local map
+    // (bricks that are alive server-side but were already drawn by drawWorld
+    // get re-painted with their damage state).
+    drawStaticBricks(ctx, this.camera, this.state);
     drawWalls(ctx, this.camera, this.state);
     drawMines(ctx, this.camera, this.state);
     // aid + powerups still drawn by drawItems (their kinds are 'aid'/'powerup')
     drawItems(ctx, this.camera, this.state);
     // diep.io-style shapes (square/triangle/crasher/pentagon/alpha)
     drawShapes(ctx, this.camera, this.state, t);
-    drawZone(ctx, this.camera, this.state);
     drawTanks(ctx, this.camera, this.state, dt);
     drawBullets(ctx, this.camera, this.state);
     drawParticles(ctx, dt);

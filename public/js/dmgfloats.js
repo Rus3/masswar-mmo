@@ -5,7 +5,7 @@
 //   drawDmgFloats(ctx, camera, dt)           — advance + draw all live floats
 //
 // World coords only — camera.x/y handled inside draw (same pattern as
-// drawWorld / drawZone). Pooled: when a float dies its object is moved to
+// drawWorld / drawWalls). Pooled: when a float dies its object is moved to
 // _pool and reused for the next spawn — no GC pressure in hit spam.
 // Total live cap: MAX_DMG_FLOATS (oldest evicted when full).
 //
@@ -61,7 +61,7 @@ export function spawnDmgFloat(x, y, text, color, opts = {}) {
 
 // ─── Draw + advance ──────────────────────────────────────────────────
 // Iterates live list in reverse so we can splice dead floats in place.
-// Uses camera.x/y to project world → screen (mirrors drawWorld / drawZone).
+// Uses camera.x/y to project world → screen (mirrors drawWorld / drawWalls).
 // Alpha follows an ease-out curve:  a = (1 - t)^2
 //   so the number holds visibility early, then fades quickly near the end.
 export function drawDmgFloats(ctx, camera, dt) {

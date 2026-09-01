@@ -134,14 +134,6 @@ const DEATH_FOOD_SCATTER = 0.5; // 50% of mass drops as food
 const RESPAWN_INVUL_MS = 4000;  // spawn protection
 const RESPAWN_MASS = 50;        // respawn mass
 
-// ─── Battle royale zone ──────────────────────────────────────────────────
-const ZONE_ENABLED = true;
-const ZONE_START_DELAY_MS = 30000;     // 30s grace
-const ZONE_SHRINK_DURATION_MS = 90000; // shrink over 90s
-const ZONE_SHRINK_TICK_MS = 1000;
-const ZONE_DMG_PER_SEC = 4;            // damage outside zone
-const ZONE_MIN_RADIUS_FACTOR = 0.18;   // final radius = 18% of initial
-
 // ─── Reconnect slot ──────────────────────────────────────────────────────
 const RECONNECT_GRACE_MS = 30000;      // how long a disconnected player slot is kept
 const PID_MAX_LEN = 32;                // max length of persistent client id
@@ -170,7 +162,6 @@ const EV = {
   PLACE: 'place',
   DAMAGE: 'damage',
   CHAT: 'chat',
-  ZONE: 'zone',
 };
 
 // Input flags (bitmask)
@@ -219,8 +210,6 @@ module.exports = {
   POWERUP_COUNT, POWERUP_RESPAWN_MS, POWERUP_TYPES, POWERUP_DURATION_MS,
   PU_SPEED, PU_SHIELD, PU_DAMAGE, PU_RAPID,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
-  ZONE_ENABLED, ZONE_START_DELAY_MS, ZONE_SHRINK_DURATION_MS,
-  ZONE_SHRINK_TICK_MS, ZONE_DMG_PER_SEC, ZONE_MIN_RADIUS_FACTOR,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
   OP, EV, INPUT, BUILD,
 };
