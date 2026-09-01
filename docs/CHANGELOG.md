@@ -23,7 +23,28 @@
 - Mouse coords: client→server conversion via camera
 
 ### Known issues
-- Zone red overlay can be visually misleading when zone is huge
 - No anti-cheat: trusted client input
 - No reconnect slot — disconnect = lose progress
 - Canvas 2D (not WebGL) — fine for 100 players
+
+## v0.1.1 — 2026-09-01 (post-v0.1.0 patches)
+
+### Removed
+- **BR battle-royale zone** — user feedback: "арена сужающаяся не нужна".
+  All `ZONE_*` constants, `makeZone/updateZone/outsideZone/zoneDamageAt`,
+  `this.zone` state, zone damage loop, zone-filter on respawn, zone
+  field in snapshot. Client `zone.js` and minimap zone overlay deleted.
+  `c212016`
+
+### Added
+- **Brick interaction (battle-city style)** — bricks now take HP-based
+  damage instead of one-shot break. `damageTile` returns
+  `{ broken, hp, maxHp }`. Bullet penetration interaction preserved
+  (snap 8b). 4 visual states (full / cracked / critical / dead) on
+  client via new `staticBricks` snapshot field. Shooter gains +1 mass
+  on brick kill (agar.io-style pickup). `178ec67`
+
+### Changed
+- **Refactor: extract shape AI to `src/shapes.js`** — `updateShapes`,
+  `_fireShapeBullet`, `_nextBulletId` moved out of `game.js` (~140
+  LOC). `game.js` shrinks from 763 → ~480 LOC. `c212016`

@@ -10,12 +10,12 @@
 ## v0.2 — Polish + diep.io inspiration (next)
 
 **Polish (visual/feel):**
-- Sound effects (WebAudio procedural: shot, hit, kill, pickup, zone damage, mine boom)
+- Sound effects (WebAudio procedural: shot, hit, kill, pickup, mine boom)
 - [x] **Better particles** (muzzle flash, explosion sparks, blood in red zone) — `2a51787` (v2 kinds+pooling)
-- [x] Zone red overlay: only show when player is in danger (current red fill is confusing) — `b12fdee`
 - [x] Damage numbers floating up on hit — `c87e2fe`
 - [x] Spectator mode for dead players (camera follows killer) — `54906b3`
 - [x] Reconnect slot (30s grace, keep state) — `3788e0a`
+- [x] **Brick interaction (battle-city style)** — HP-based damage (BRICK_HP=25), 4 visual states (full / cracked / critical / dead), shooter +1 mass on brick kill — `178ec67`
 
 **Diep.io core port (gameplay depth):**
 - [x] **Shapes вместо food** — квадраты (1-2 mass), треугольники (3-5 mass), crashers (агрессивные, 4-6 mass, гонятся за игроком), пентагоны (8-12 mass, центр карты, стационарные, агрессивные в радиусе 200px), alpha pentagon (босс, 60-80 mass, респаун 5 мин) — `fe044bb`
