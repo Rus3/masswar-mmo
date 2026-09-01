@@ -23,3 +23,8 @@ export function radiusForMass(mass) {
 // exist only for client-side fallbacks / unit tests.
 export const BULLET_HP_DEFAULT = 2;
 export const BULLET_HP_SHAPE = 1;
+
+// Recoil + Knockback (mirror of server constants). Server-authoritative — the
+// client only sees the new x/y in the next SNAPSHOT.
+export const RECOIL_PUSH_PX = 3.5;
+export const KNOCKBACK_PUSH_PX = 2.5;

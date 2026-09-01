@@ -8,6 +8,7 @@ const {
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER,
   BRICK_HP,
   RECONNECT_GRACE_MS,
+  RECOIL_PUSH_PX,
   INPUT, BUILD, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass } = require('./player');
@@ -143,6 +144,18 @@ class Game {
     const mx = player.x + Math.cos(player.turret) * (r + 4);
     const my = player.y + Math.sin(player.turret) * (r + 4);
     this.bullets.push(makeBullet(player, mx, my, player.turret, damageFromMass(player.mass)));
+    // Recoil: push shooter opposite to turret aim. Server-authoritative
+    // positional impulse; both manual LMB and auto-fire (E) share this path
+    // because tryFire doesn't care which INPUT bit triggered it.
+    if (player.turret !== undefined) {
+      player.x -= Math.cos(player.turret) * RECOIL_PUSH_PX;
+      player.y -= Math.sin(player.turret) * RECOIL_PUSH_PX;
+      // Clamp to map bounds (TILE..WORLD_W-TILE, TILE..WORLD_H-TILE)
+      if (player.x < TILE) player.x = TILE;
+      else if (player.x > WORLD_W - TILE) player.x = WORLD_W - TILE;
+      if (player.y < TILE) player.y = TILE;
+      else if (player.y > WORLD_H - TILE) player.y = WORLD_H - TILE;
+    }
     return true;
   }
 

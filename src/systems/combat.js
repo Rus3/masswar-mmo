@@ -1,11 +1,25 @@
 // MassWar — server: combat step (bullets step, bullet vs walls/players, mines).
 // Pure module. Mutates game.bullets, game.items (death-drop squares), and players.
-const { WORLD_W, WORLD_H, BRICK_HP, MINE_RADIUS_DMG, MINE_DMG, EV } = require('../constants');
+const {
+  WORLD_W, WORLD_H, TILE, BRICK_HP,
+  MINE_RADIUS_DMG, MINE_DMG, BULLET_SPEED,
+  KNOCKBACK_PUSH_PX,
+  EV,
+} = require('../constants');
 const { stepBullet } = require('../bullet');
 const { damageWall, TYPE_MINE } = require('../wall');
 const { isSolid, damageTile } = require('../world');
 const { radiusForMass, applyDamage, addMass } = require('../player');
 const { makeDeathSquares } = require('../powerup');
+
+// Clamp player position to map bounds (TILE..WORLD_W-TILE, TILE..WORLD_H-TILE).
+// Used after knockback/recoil impulses so we never leave the playable area.
+function clampToMap(p) {
+  if (p.x < TILE) p.x = TILE;
+  else if (p.x > WORLD_W - TILE) p.x = WORLD_W - TILE;
+  if (p.y < TILE) p.y = TILE;
+  else if (p.y > WORLD_H - TILE) p.y = WORLD_H - TILE;
+}
 
 // 1. Step bullets, cull OOB.
 function stepBullets(game, dt) {
@@ -77,6 +91,13 @@ function bulletsVsPlayers(game) {
     b.hp--;
     if (b.hp <= 0) game.bullets.splice(i, 1);
     game.emitEvent({ t: EV.HIT, x: b.x, y: b.y, by: b.owner, on: hit.id, dmg: Math.round(taken) });
+    // Knockback: push victim along bullet velocity direction (per-bullet).
+    if (taken > 0) {
+      const sp = Math.hypot(b.vx, b.vy) || BULLET_SPEED;
+      hit.x += (b.vx / sp) * KNOCKBACK_PUSH_PX;
+      hit.y += (b.vy / sp) * KNOCKBACK_PUSH_PX;
+      clampToMap(hit);
+    }
     if (hit.hp <= 0) {
       game.killPlayer(hit, game.players.get(b.owner), b);
     }
@@ -108,7 +129,14 @@ function tickMines(game) {
       if (!victim.alive) continue;
       const dx = victim.x - cx, dy = victim.y - cy;
       if (dx*dx + dy*dy < MINE_RADIUS_DMG * MINE_RADIUS_DMG) {
-        applyDamage(victim, MINE_DMG);
+        const taken = applyDamage(victim, MINE_DMG);
+        // Knockback: push victim radially outward from mine center.
+        if (taken > 0) {
+          const sp = Math.hypot(dx, dy) || 1;
+          victim.x += (dx / sp) * KNOCKBACK_PUSH_PX;
+          victim.y += (dy / sp) * KNOCKBACK_PUSH_PX;
+          clampToMap(victim);
+        }
         if (victim.hp <= 0) game.killPlayer(victim, null, null);
       }
     }
