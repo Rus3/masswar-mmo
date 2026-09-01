@@ -14,7 +14,7 @@
 - [x] **Better particles** (muzzle flash, explosion sparks, blood in red zone) — `2a51787` (v2 kinds+pooling)
 - [x] Zone red overlay: only show when player is in danger (current red fill is confusing) — `b12fdee`
 - [x] Damage numbers floating up on hit — `c87e2fe`
-- [x] Spectator mode for dead players (camera follows killer)
+- [x] Spectator mode for dead players (camera follows killer) — `54906b3`
 - Reconnect slot (30s grace, keep state)
 
 **Diep.io core port (gameplay depth):**
