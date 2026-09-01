@@ -390,6 +390,7 @@ class Game {
     p.alive = false;
     p.deaths++;
     p.respawnAt = Date.now() + 2500;
+    p.spectateId = (killer && killer.id !== p.id) ? killer.id : null;
     if (killer && killer.id !== p.id) {
       killer.kills++;
       killer.score += 50 + Math.floor(p.mass * 0.5);
@@ -417,6 +418,7 @@ class Game {
     }
     respawn(p, base.cx, base.cy);
     p.base = base;
+    p.spectateId = null;
   }
 
   outsideZone(x, y) {
@@ -445,6 +447,7 @@ class Game {
         turret: p.turret,
         facing: p.facing,
         alive: p.alive,
+        spectateId: p.spectateId || null,
         effects: { ...p.effects },
         invul: p.invulUntil - Date.now(),
         buildMode: p.buildMode,

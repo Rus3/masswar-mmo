@@ -121,3 +121,15 @@ client                                 server
 
 - Bump `PROTOCOL_VERSION` in `src/constants.js` on any breaking change.
 - Client logs `protocol` from `/api/info`.
+
+## Spectator mode
+
+When a player is killed by another player, the victim becomes a spectator and the
+server records the killer's id as `spectateId` on the victim. The client reads
+`me.spectateId` from the snapshot and switches its camera target to that player
+until the victim respawns. Suicide and zone deaths leave `spectateId` as `null`
+(no target → free-look). The `spectateId` field on a player object is:
+
+- `spectateId` (string | null) — id of the player this dead player is spectating (only meaningful when `alive: false`)
+
+This is an additive, non-breaking change; `PROTOCOL_VERSION` stays `1`.

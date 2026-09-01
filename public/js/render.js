@@ -29,7 +29,15 @@ export class Renderer {
     this.viewW = window.innerWidth; this.viewH = window.innerHeight;
 
     const me = this.state.me();
-    if (me) this.camera.follow(me.x, me.y, this.viewW, this.viewH);
+    if (me) {
+      // Spectator mode: dead players follow their killer (or last target if killer gone).
+      let target = me;
+      if (!me.alive && me.spectateId) {
+        const spectate = this.state.players.get(me.spectateId);
+        if (spectate) target = spectate;
+      }
+      this.camera.follow(target.x, target.y, this.viewW, this.viewH);
+    }
     this.camera.resize(this.viewW, this.viewH);
 
     // background

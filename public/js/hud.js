@@ -41,6 +41,30 @@ export class HUD {
 
     // minimap
     drawMinimap(this.state);
+
+    // Spectator indicator (visible only when dead and have a spectate target).
+    const sp = $('spectate-info');
+    if (sp) {
+      const m = this.state.me();
+      if (m && !m.alive) {
+        if (m.spectateId) {
+          const target = this.state.players.get(m.spectateId);
+          if (target) {
+            sp.textContent = `👁 Наблюдаю: ${target.name}`;
+            sp.classList.remove('hidden');
+          } else {
+            sp.textContent = '👁 Свободный полёт';
+            sp.classList.remove('hidden');
+          }
+        } else {
+          sp.textContent = '';
+          sp.classList.add('hidden');
+        }
+      } else {
+        sp.textContent = '';
+        sp.classList.add('hidden');
+      }
+    }
   }
   onEvent(ev) {
     const me = this.state.me();
