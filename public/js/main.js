@@ -19,6 +19,7 @@ const state = {
   myId: null,
   myName: null,
   myColor: null,
+  myPid: null,         // persistent id for reconnect slot
   worldSeed: 42,
   serverStart: 0,
   world: null,        // tiles + bases from server
@@ -48,6 +49,102 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
+// ─── Persistent id (reconnect slot) ───────────────────────────────────
+const LS_PID = 'masswar:pid';
+const LS_NAME = 'masswar:name';
+
+function getOrCreatePid() {
+  let pid = null;
+  try { pid = localStorage.getItem(LS_PID); } catch {}
+  if (pid && /^[A-Za-z0-9-]{1,32}$/.test(pid)) return pid;
+  let newPid;
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    newPid = 'pid-' + crypto.randomUUID();
+  } else {
+    newPid = 'pid-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+  try { localStorage.setItem(LS_PID, newPid); } catch {}
+  return newPid;
+}
+const persistentPid = getOrCreatePid();
+
+// ─── Reconnect state machine ──────────────────────────────────────────
+// After the first successful welcome, any ws close triggers a reconnect
+// with the same persistent id, matching the server-side 30s grace window.
+const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 5000, 5000]; // 5 attempts, cap 5s
+const RECONNECT_TOTAL_BUDGET_MS = 30000; // server grace — same window
+let reconnectState = {
+  active: false,
+  attempt: 0,
+  startedAt: 0,
+  timer: null,
+};
+
+function showReconnect(text) {
+  const el = $('reconnect-status');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('hidden');
+}
+function hideReconnect() {
+  const el = $('reconnect-status');
+  if (!el) return;
+  el.classList.add('hidden');
+}
+
+function startReconnect() {
+  if (reconnectState.active) return;
+  reconnectState.active = true;
+  reconnectState.attempt = 0;
+  reconnectState.startedAt = Date.now();
+  scheduleReconnectAttempt();
+}
+
+function scheduleReconnectAttempt() {
+  if (!reconnectState.active) return;
+  const elapsed = Date.now() - reconnectState.startedAt;
+  if (elapsed > RECONNECT_TOTAL_BUDGET_MS) { giveUpReconnect(); return; }
+  if (reconnectState.attempt >= RECONNECT_BACKOFF_MS.length) { giveUpReconnect(); return; }
+  const delay = RECONNECT_BACKOFF_MS[reconnectState.attempt];
+  reconnectState.attempt++;
+  showReconnect(`Переподключение… (попытка ${reconnectState.attempt}/${RECONNECT_BACKOFF_MS.length})`);
+  reconnectState.timer = setTimeout(doReconnectAttempt, delay);
+}
+
+async function doReconnectAttempt() {
+  if (!reconnectState.active) return;
+  // Make sure any stale socket is closed before opening a new one.
+  net.abortCurrent();
+  try {
+    await net.connect(location.host);
+    // Resend join with same persistent id → server re-attaches slot.
+    net.join(state.myName || 'Player', persistentPid);
+    // Don't clear `active` here — wait until the welcome handler confirms
+    // we're back in the game. The close handler will set `active` again if
+    // this attempt also drops.
+  } catch (e) {
+    // connect() failed; try again.
+    scheduleReconnectAttempt();
+  }
+}
+
+function giveUpReconnect() {
+  reconnectState.active = false;
+  if (reconnectState.timer) { clearTimeout(reconnectState.timer); reconnectState.timer = null; }
+  hideReconnect();
+  // The server slot is gone now anyway — go back to the login screen.
+  state.myId = null;
+  $('login').classList.remove('hidden');
+  $('login-info').textContent = 'соединение потеряно — обновите страницу';
+}
+
+function onConnected() {
+  // Successful (re)connect: cancel any pending reconnect attempts.
+  reconnectState.active = false;
+  if (reconnectState.timer) { clearTimeout(reconnectState.timer); reconnectState.timer = null; }
+  hideReconnect();
+}
+
 // Login
 function startLogin() {
   const login = $('login');
@@ -55,7 +152,9 @@ function startLogin() {
   const go = $('login-go');
   const info = $('login-info');
   login.classList.remove('hidden');
-  nameInput.value = localStorage.getItem('masswar_name') || '';
+  let savedName = '';
+  try { savedName = localStorage.getItem(LS_NAME) || ''; } catch {}
+  nameInput.value = savedName;
   go.textContent = 'В БОЙ';
   go.onclick = () => doJoin(nameInput.value.trim());
   nameInput.onkeydown = (e) => { if (e.key === 'Enter') doJoin(nameInput.value.trim()); };
@@ -68,9 +167,10 @@ function startLogin() {
 
   function doJoin(name) {
     if (!name) name = 'Странник' + Math.floor(Math.random() * 100);
-    localStorage.setItem('masswar_name', name);
+    try { localStorage.setItem(LS_NAME, name); } catch {}
     info.textContent = 'входим…';
-    net.join(name);
+    // Send the persistent id so the server can re-attach on later reconnects.
+    net.join(name, persistentPid);
   }
 }
 
@@ -79,9 +179,11 @@ net.on('welcome', (msg) => {
   state.myId = msg.id;
   state.myName = msg.name;
   state.myColor = msg.color;
+  if (msg.pid) state.myPid = msg.pid;
   state.worldSeed = msg.seed;
   state.serverStart = msg.t;
   $('login').classList.add('hidden');
+  onConnected();
   input.attach();
   hud.show();
 });
@@ -164,8 +266,14 @@ net.on('full', () => {
 });
 
 net.on('close', () => {
-  $('login').classList.remove('hidden');
-  $('login-info').textContent = 'соединение потеряно — обновите страницу';
+  // First-time connect failure (never got a welcome) — show the login screen.
+  if (state.myId == null) {
+    $('login').classList.remove('hidden');
+    $('login-info').textContent = 'нет связи с сервером — попробуй ещё раз';
+    return;
+  }
+  // Mid-game drop: enter reconnect flow using the same persistent id.
+  startReconnect();
 });
 
 // ─── Input → server ─────────────────────────────────────────────────

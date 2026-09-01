@@ -6,10 +6,25 @@ const express = require('express');
 const { WebSocketServer } = require('ws');
 const { Game } = require('./src/game');
 const net = require('./src/net');
-const { OP } = require('./src/constants');
+const { OP, PID_REGEX } = require('./src/constants');
+const crypto = require('crypto');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '0.0.0.0';
+
+// Validate client-provided persistent id. Returns the trimmed pid or null.
+// An invalid pid is treated the same as "no pid" — old clients keep working.
+function validatePid(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
+  return PID_REGEX.test(s) ? s : null;
+}
+
+// Generate a server-side pid for clients that don't bring one.
+function generatePid() {
+  return 'srv-' + crypto.randomBytes(8).toString('hex');
+}
 
 const app = express();
 app.use(express.json({ limit: '64kb' }));
@@ -36,7 +51,7 @@ game.init();
 game.rebuildGrid();
 
 wss.on('connection', (ws) => {
-  // initial: client sends 'join' with name
+  // initial: client sends 'join' with name (and optional pid)
   let joined = false;
   ws.on('message', (raw) => {
     if (joined) return; // protocol: first message MUST be join
@@ -44,19 +59,23 @@ wss.on('connection', (ws) => {
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || msg.op !== 'join') return;
     const name = (msg.name || '').toString().slice(0, 20);
-    const p = game.addPlayer(ws, name);
+    // Optional persistent id for reconnect. Invalid → no pid (no re-attach).
+    const providedPid = validatePid(msg.pid);
+    const pid = providedPid || generatePid();
+    const p = game.addPlayer(ws, name, pid);
     if (!p) {
       ws.send(JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: { t: 'full' } }));
       ws.close();
       return;
     }
     joined = true;
-    // WELCOME packet: my id, serverStart, world seed
+    // WELCOME packet: my id, serverStart, world seed, pid
     ws.send(JSON.stringify({
       op: OP.WELCOME,
       id: p.id,
       name: p.name,
       color: p.color,
+      pid: p.pid,
       t: Date.now(),
       serverStart: game.startedAt,
       seed: 42,

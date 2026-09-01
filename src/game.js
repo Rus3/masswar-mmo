@@ -11,6 +11,7 @@ const {
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER,
   INPUT, BUILD, EV, OP,
   START_HP, RESPAWN_MASS,
+  RECONNECT_GRACE_MS,
 } = require('./constants');
 const { makePlayer, radiusForMass, maxHpForMass, effectiveSpeed, applyDamage, addMass, respawn } = require('./player');
 const { makeWall, buildGrid, collideCircleWalls, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
@@ -51,12 +52,34 @@ class Game {
     this.gridObj = buildGrid(this.walls);
   }
 
-  // Add a fresh player for a socket.
-  addPlayer(ws, name) {
+  // Add a fresh player for a socket, or re-attach an existing disconnected slot.
+  // `pid` (optional) is a persistent client id; if it matches a player that is
+  // currently in the disconnect-grace window, that player is re-attached
+  // (HP / mass / kills / score / position / owned-walls are preserved) instead
+  // of allocating a new slot.
+  addPlayer(ws, name, pid) {
+    // Re-attach path: pid must be a non-empty string; the matching player must
+    // exist and still be inside the grace window (disconnected === true).
+    if (pid && typeof pid === 'string') {
+      for (const p of this.players.values()) {
+        if (p.pid === pid && p.disconnected === true) {
+          // Cancel the grace timer so the slot is not freed.
+          if (p._disconnectTimer) {
+            clearTimeout(p._disconnectTimer);
+            p._disconnectTimer = null;
+          }
+          p.disconnected = false;
+          p.lastInputAt = Date.now();
+          this.bySocket.set(ws, p.id);
+          return p;
+        }
+      }
+    }
+    // New player path — capacity check applies.
     if (this.players.size >= MAX_PLAYERS) return null;
     // spawn at a random base corner
     const base = this.staticMap.bases[Math.floor(Math.random() * this.staticMap.bases.length)];
-    const p = makePlayer(name);
+    const p = makePlayer(name, pid);
     p.x = base.cx + (Math.random() - 0.5) * 40;
     p.y = base.cy + (Math.random() - 0.5) * 40;
     p.base = base;
@@ -79,13 +102,15 @@ class Game {
     const p = this.players.get(id);
     if (p) {
       p.disconnected = true;
-      // 30s grace, then drop
-      setTimeout(() => {
+      // Grace window: keep the slot alive so a matching pid can re-attach.
+      // Timer handle is stored on the player so a re-attach can clearTimeout.
+      p._disconnectTimer = setTimeout(() => {
         if (this.players.get(id) && this.players.get(id).disconnected) {
           this.players.delete(id);
+          p._disconnectTimer = null;
           this.rebuildGrid();
         }
-      }, 30000);
+      }, RECONNECT_GRACE_MS);
     }
     this.bySocket.delete(ws);
   }

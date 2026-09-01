@@ -41,12 +41,14 @@ function randomColor() {
   return COLORS[Math.floor(Math.random() * COLORS.length)];
 }
 
-function makePlayer(name) {
+function makePlayer(name, pid) {
   const id = nextId();
   return {
     id,
     name: (name && String(name).slice(0, 18)) || randomName(),
     color: randomColor(),
+    // persistent id (optional, server-side only — used for reconnect slot)
+    pid: pid || undefined,
     // physics
     x: 200 + Math.random() * 200,
     y: 200 + Math.random() * 200,
@@ -68,6 +70,8 @@ function makePlayer(name) {
     invulUntil: Date.now() + RESPAWN_INVUL_MS,
     lastInputAt: Date.now(),
     disconnected: false,
+    // internal: disconnect-grace timer handle (cleared on re-attach)
+    _disconnectTimer: null,
     // powerups (effectName -> expiresAt)
     effects: {},
     // building

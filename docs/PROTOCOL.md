@@ -133,3 +133,64 @@ until the victim respawns. Suicide and zone deaths leave `spectateId` as `null`
 - `spectateId` (string | null) — id of the player this dead player is spectating (only meaningful when `alive: false`)
 
 This is an additive, non-breaking change; `PROTOCOL_VERSION` stays `1`.
+
+## Reconnect slot
+
+A client may attach a `pid` (persistent id, string 1–32 chars, ASCII letters /
+digits / dash) to its `join` message. The server stores the pid on the player
+entity. When the WebSocket closes the player is **not** dropped immediately —
+it is kept in `game.players` with `disconnected=true` for `RECONNECT_GRACE_MS`
+(30 s by default). If a new WebSocket arrives within the grace window sending
+a `join` with the same `pid`, the server **re-attaches** that existing player:
+HP / mass / kills / score / position / owned-walls are preserved, the new
+socket takes over input, and the same `id` is delivered in the next `WELCOME`.
+After the grace window expires the slot is freed and a new player is allocated
+on the next matching `pid`.
+
+### `join` (client → server, additive)
+
+```json
+{
+  "op": "join",
+  "name": "Foo",
+  "pid": "pid-3f2c1ab9-…"    // OPTIONAL — 1..32 chars, [A-Za-z0-9-]
+}
+```
+
+`pid` is validated server-side. An invalid value (wrong length, illegal
+character, wrong type) is treated as "no pid" — the client gets a fresh
+player just like before. A missing `pid` is filled in by the server with a
+generated `srv-<16 hex>` value; the client receives that value back in the
+`WELCOME` packet and should persist it (typically in `localStorage`).
+
+### `WELCOME` (server → client, additive)
+
+```json
+{
+  "op": 1,
+  "id": 7,
+  "name": "Foo",
+  "color": "#66bb6a",
+  "pid": "pid-3f2c1ab9-…",     // NEW — either the client-provided pid (validated)
+                                // or the server-generated one
+  "t": 1788250069915,
+  "serverStart": 1788250000000,
+  "seed": 42
+}
+```
+
+### Server-side fields
+
+The `pid` and `_disconnectTimer` fields on a player are **server-internal**
+and are not included in `SNAPSHOT` (`op:2`) — clients see them only via
+`WELCOME`. The cap `MAX_PLAYERS = 100` is enforced only for **new** players;
+a re-attach within the grace window is always allowed because the slot is
+already counted.
+
+### Backward compatibility
+
+- Clients that never send `pid` get a server-generated one and behave as
+  before (one transient player per connection).
+- Clients that do send `pid` get reconnection on the next `join` with the
+  same pid, within 30 s of the disconnect.
+- `PROTOCOL_VERSION` remains `1` — this is an additive change.
