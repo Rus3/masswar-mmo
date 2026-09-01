@@ -78,6 +78,10 @@ function makePlayer(name, pid) {
     buildMode: BUILD.DRIVE,
     buildSlots: 0,         // current total walls placed (limits spam)
     maxWalls: 80,          // hard cap per player
+    // diep.io-style auto-fire toggle (last value from client's AUTO_FIRE bit).
+    // Server-authoritative: combat step fires at FIRE_RATE_HZ cooldown whenever
+    // this is true OR the FIRE bit is set in the current input frame.
+    autoFire: false,
     // lastDamage flag (for HUD)
     lastHitAt: 0,
     // nickname

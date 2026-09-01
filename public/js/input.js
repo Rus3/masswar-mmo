@@ -2,13 +2,21 @@
 import { INPUT, BUILD } from './constants.js';
 
 export class Input {
-  constructor(canvas) {
+  constructor(canvas, { onToggle } = {}) {
     this.canvas = canvas;
     this.keys = new Set();
     this.mouseX = 0; this.mouseY = 0;
     this.mouseDown = false;
     this.buildMode = BUILD.DRIVE;
     this.enabled = false;
+    // diep.io-style auto-fire toggle (E key). Re-emitted every INPUT frame so
+    // the server picks up the latest value without waiting for a keypress.
+    this.autoFire = false;
+    // Optional callback fired after a toggle hotkey flips a persistent flag
+    // (currently only autoFire). The host (main.js) uses it to flush an
+    // immediate INPUT frame so the server sees the change without waiting
+    // for the next RAF tick (~16 ms).
+    this.onToggle = typeof onToggle === 'function' ? onToggle : null;
     this._bound = {
       keydown: this._onKeyDown.bind(this),
       keyup: this._onKeyUp.bind(this),
@@ -42,6 +50,14 @@ export class Input {
     if (e.repeat) return;
     const k = e.code;
     this.keys.add(k);
+    // Auto-fire toggle (diep.io style) — must come before other hotkeys
+    // because the next input frame will carry the new AUTO_FIRE bit.
+    if (k === 'KeyE') {
+      e.preventDefault();
+      this.autoFire = !this.autoFire;
+      if (this.onToggle) this.onToggle();
+      return;
+    }
     // chat
     if (k === 'KeyT') {
       e.preventDefault();
@@ -88,6 +104,7 @@ export class Input {
   }
   flags() {
     let f = 0;
+    if (this.autoFire) f |= INPUT.AUTO_FIRE;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f |= INPUT.UP;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f |= INPUT.DOWN;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) f |= INPUT.LEFT;

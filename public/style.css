@@ -18,6 +18,12 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   font-size: 12px; color: #ffeb3b; text-shadow: 0 1px 2px #000;
   background: rgba(0,0,0,0.45); padding: 4px 8px; border-radius: 3px;
 }
+#auto-fire-status {
+  font-size: 12px; color: #ff9800; text-shadow: 0 1px 2px #000;
+  background: rgba(0,0,0,0.45); padding: 4px 8px; border-radius: 3px;
+  font-weight: 700; letter-spacing: 1px;
+}
+.hidden { display: none; }
 #leaderboard { position: absolute; right: 12px; top: 12px; width: 200px;
   background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 4px;
   padding: 8px; pointer-events: none;

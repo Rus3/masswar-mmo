@@ -31,6 +31,18 @@ export class HUD {
       bs.textContent = '';
     }
 
+    // auto-fire indicator (diep.io-style E toggle)
+    const af = $('auto-fire-status');
+    if (af) {
+      if (me.autoFire) {
+        af.textContent = '⚡ AUTO';
+        af.classList.remove('hidden');
+      } else {
+        af.textContent = '';
+        af.classList.add('hidden');
+      }
+    }
+
     // leaderboard
     const lb = [...this.state.players.values()].sort((a, b) => b.score - a.score).slice(0, 10);
     const meId = this.state.myId;

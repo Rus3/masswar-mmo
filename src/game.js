@@ -98,6 +98,9 @@ class Game {
     player.inputMx = input.mx;
     player.inputMy = input.my;
     player.buildMode = input.buildMode ?? player.buildMode ?? BUILD.DRIVE;
+    // diep.io-style auto-fire toggle (bit 7 of INPUT). Server is authoritative:
+    // we store the latest bit from the client and use it in combat step.
+    player.autoFire = !!(input.flags & INPUT.AUTO_FIRE);
   }
 
   // ─── Build / fire ───────────────────────────────────────────────────
@@ -210,6 +213,7 @@ class Game {
         effects: { ...p.effects },
         invul: p.invulUntil - Date.now(),
         buildMode: p.buildMode, buildSlots: p.buildSlots, maxWalls: p.maxWalls,
+        autoFire: !!p.autoFire,    // NEW — diep.io-style continuous fire toggle
       });
     }
     const items = this.items.map(it => {

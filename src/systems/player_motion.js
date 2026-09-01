@@ -57,7 +57,11 @@ function updatePlayer(game, p, dt, now) {
   }
 
   // Fire / build
-  if (flags & INPUT.FIRE) game.tryFire(p, now);
+  // Diep.io-style: server fires whenever the FIRE bit is set OR the player has
+  // toggled auto-fire on (bit 7 of INPUT, stored on p.autoFire). tryFire
+  // enforces its own cooldown and mass cost — autoFire is purely a permission.
+  const wantsFire = (flags & INPUT.FIRE) || !!p.autoFire;
+  if (wantsFire) game.tryFire(p, now);
   if ((flags & INPUT.BUILD) && typeof p.inputMx === 'number') {
     // Throttle to avoid spamming placeWall when mouse is held.
     if (now - (p.lastBuildAt || 0) > 90) {

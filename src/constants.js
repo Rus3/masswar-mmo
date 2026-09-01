@@ -173,6 +173,7 @@ const INPUT = {
   FIRE: 16,
   BUILD: 32,    // placing wall (mouse held in build mode)
   PLACE_MINE: 64,
+  AUTO_FIRE: 128,  // diep.io-style: client toggles, server fires on its own cooldown
 };
 
 // Build modes
