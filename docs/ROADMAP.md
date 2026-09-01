@@ -20,7 +20,7 @@
 **Diep.io core port (gameplay depth):**
 - [x] **Shapes вместо food** — квадраты (1-2 mass), треугольники (3-5 mass), crashers (агрессивные, 4-6 mass, гонятся за игроком), пентагоны (8-12 mass, центр карты, стационарные, агрессивные в радиусе 200px), alpha pentagon (босс, 60-80 mass, респаун 5 мин) — `fe044bb`
 - [x] **Bullet penetration** — пуля имеет `hp` (stamina), уменьшается при коллизии с танком/стеной/alpha; `BULLET_HP_DEFAULT=2` для player, `BULLET_HP_SHAPE=1` для pentagon/alpha — `132a0e2`
-- **Auto-fire toggle (E)** — стреляет непрерывно, не нужно зажимать ЛКМ
+- [x] **Auto-fire toggle (E)** — INPUT bit 7, server `player.autoFire`, `⚡ AUTO` indicator — `8d3e454`
 - **Recoil & Knockback** — при стрельбе лёгкий отдача (визуальный сдвиг + физический импульс)
 - **Green shapes (×10)** — редкие, ярко-зелёные, дают ×10 массы
 

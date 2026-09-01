@@ -37,7 +37,7 @@ client                                 server
 ```json
 {
   "op": 10,
-  "f": 25,           // bitmask of INPUT flags
+  "f": 25,           // bitmask of INPUT flags  (bit 7 = AUTO_FIRE toggle, diep.io style)
   "mx": 1234.5,      // world mouse X
   "my": 567.8,       // world mouse Y
   "b": 1             // build mode (0=drive,1=brick,2=steel,3=mine)
@@ -48,13 +48,14 @@ client                                 server
 
 | Bit | Value | Name |
 |---|---|---|
-| 0 | 1  | UP |
-| 1 | 2  | DOWN |
-| 2 | 4  | LEFT |
-| 3 | 8  | RIGHT |
-| 4 | 16 | FIRE |
-| 5 | 32 | BUILD (mouse held in build mode) |
-| 6 | 64 | PLACE_MINE |
+| 0 | 1   | UP |
+| 1 | 2   | DOWN |
+| 2 | 4   | LEFT |
+| 3 | 8   | RIGHT |
+| 4 | 16  | FIRE |
+| 5 | 32  | BUILD (mouse held in build mode) |
+| 6 | 64  | PLACE_MINE |
+| 7 | 128 | AUTO_FIRE (diep.io-style continuous fire toggle; see "Auto-fire (E)") |
 
 ## Snapshot (op 2)
 
@@ -199,6 +200,45 @@ already counted.
   before (one transient player per connection).
 - Clients that do send `pid` get reconnection on the next `join` with the
   same pid, within 30 s of the disconnect.
+- `PROTOCOL_VERSION` remains `1` — this is an additive change.
+
+## Auto-fire (E)
+
+Pressing **E** toggles continuous fire. While enabled, the client sets the
+`AUTO_FIRE` bit in every INPUT frame (`op:10`, bit 7 = 128); the server
+stores the flag on the player object and fires on its own cooldown
+(`FIRE_RATE_HZ = 8` shots/s) without requiring the `FIRE` bit. Auto-fire is
+purely additive — `PROTOCOL_VERSION` stays `1`. The client renders an
+`⚡ AUTO` indicator in the HUD whenever `me.autoFire` is true.
+
+### Server semantics
+
+- `player.autoFire` is a boolean initialized to `false` in `makePlayer`
+  and updated each `applyInput` from the bit (server is authoritative).
+- The combat step calls `tryFire` whenever `flags & FIRE` **or**
+  `player.autoFire` is set; `tryFire` enforces its own cooldown
+  (`1000 / FIRE_RATE_HZ = 125 ms`) and mass cost (`FIRE_COST_MASS = 1`
+  per shot, with the same `mass >= 30 + cost` guard as the FIRE bit).
+- Toggling off (`AUTO_FIRE` bit cleared in the next INPUT frame) is
+  observed by the server on the next applied input — typically within
+  one tick (~33 ms) or one client RAF frame (~16 ms) if the client
+  flushes an immediate frame on the keypress.
+
+### Snapshot field
+
+Each entry in `SNAPSHOT.players` now carries:
+
+| field | type | notes |
+|---|---|---|
+| `autoFire` | boolean | mirrors `player.autoFire` — true while the player's auto-fire toggle is engaged |
+
+### Backward compatibility
+
+- Old clients that never set bit 7 send `AUTO_FIRE = 0`; the server
+  behaves exactly as before — `autoFire` stays `false`, fire is gated
+  solely on the `FIRE` bit.
+- Old clients reading snapshots simply ignore the new `autoFire`
+  field (extra unknown field on a JSON object).
 - `PROTOCOL_VERSION` remains `1` — this is an additive change.
 
 ## Shapes (diep.io port)

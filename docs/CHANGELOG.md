@@ -54,3 +54,17 @@
   - Client: `public/js/main.js` (13.6KB → 7.1KB) → `public/js/{reconnect,event_fx}.js`
   - No public API change; smoke + stress (N=40) green
   - Tagged `v0.1.1` (pointed to this refactor commit)
+
+## v0.1.2 — 2026-09-02 (auto-fire toggle)
+
+### Added
+- **Auto-fire toggle (E)** — diep.io-style continuous fire. Press E once to
+  start firing at `FIRE_RATE_HZ` cooldown without holding LMB; press E again
+  to stop. New INPUT flag `AUTO_FIRE` (bit 7, value 128). The server stores
+  `player.autoFire` from the bit on every `applyInput`; the combat step calls
+  `tryFire` whenever the bit OR the `FIRE` bit is set (with the same 8 Hz
+  cooldown and `FIRE_COST_MASS=1` cost). `tryFire` itself is unchanged.
+  `SNAPSHOT.players[].autoFire` (boolean) is exposed so the client can render
+  an `⚡ AUTO` indicator. PROTOCOL_VERSION stays `1` — purely additive. Client
+  flushes an immediate INPUT frame on toggle so the server sees the change
+  within one RAF (~16 ms). `8d3e454`
