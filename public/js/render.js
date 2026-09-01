@@ -7,6 +7,7 @@ import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
 import { drawZone } from './zone.js';
 import { drawParticles } from './particle.js';
+import { drawDmgFloats } from './dmgfloats.js';
 
 export class Renderer {
   constructor(ctx, state) {
@@ -44,5 +45,6 @@ export class Renderer {
     drawTanks(ctx, this.camera, this.state, dt);
     drawBullets(ctx, this.camera, this.state);
     drawParticles(ctx, dt);
+    drawDmgFloats(ctx, this.camera, dt);
   }
 }

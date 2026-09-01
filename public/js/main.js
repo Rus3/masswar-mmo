@@ -8,6 +8,7 @@ import { OP, EV, INPUT } from './constants.js';
 import {
   muzzleFlash, explosion, blood, pickupBurst, zonePulse, spawnParticles,
 } from './particle.js';
+import { spawnDmgFloat } from './dmgfloats.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -110,6 +111,15 @@ net.on('event', (msg) => {
     if (ev.t === EV.HIT && typeof ev.x === 'number' && typeof ev.y === 'number') {
       // Blood on every visible hit (others bleeding = battlefield vibe).
       blood(ev.x, ev.y);
+      // Floating damage number — color reflects local player's relation
+      // to the hit: yellow-white if I shot, red if I'm hit, neutral grey
+      // for other people's skirmishes.
+      if (typeof ev.dmg === 'number' && ev.dmg > 0) {
+        let color = '#cccccc';            // neutral: someone else
+        if (ev.by === me) color = '#ffeb3b';      // I dealt this damage
+        else if (ev.on === me) color = '#ff5252'; // I took this damage
+        spawnDmgFloat(ev.x, ev.y, String(ev.dmg), color);
+      }
     } else if (ev.t === EV.KILL && ev.on === me) {
       // Self-detonation when the local player dies.
       const m = state.me();
