@@ -22,7 +22,7 @@
 - [x] **Bullet penetration** — пуля имеет `hp` (stamina), уменьшается при коллизии с танком/стеной/alpha; `BULLET_HP_DEFAULT=2` для player, `BULLET_HP_SHAPE=1` для pentagon/alpha — `132a0e2`
 - [x] **Auto-fire toggle (E)** — INPUT bit 7, server `player.autoFire`, `⚡ AUTO` indicator — `8d3e454`
 - [x] **Recoil & Knockback** — RECOIL_PUSH_PX=3.5 per shot (shooter pushed opposite turret), KNOCKBACK_PUSH_PX=2.5 per hit (victim pushed along bullet/mine direction) — `c828be1`
-- **Green shapes (×10)** — редкие, ярко-зелёные, дают ×10 массы
+- [x] **Green shapes (×10)** — редкие, ярко-зелёные, дают ×10 массы — `<hash>`
 
 **Acceptance**: smoke + stress (N=40) green, manual browser check, conventional commit
 

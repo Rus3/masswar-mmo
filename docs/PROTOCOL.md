@@ -297,6 +297,7 @@ radius + mass + (HP for alpha) + (angle `a` for crasher).
 | `crasher`  | 70    | 4–6    | 8 px   | **AI**: homing toward nearest player in `SHAPE_CRASHER_VIEW=350px`, turns at `SHAPE_CRASHER_TURN=1.5 rad/s`, moves at `SHAPE_CRASHER_SPEED=80 px/s`. Contact deals `SHAPE_CRASHER_DMG=10` and knocks the crasher back 30 px. Field `a` (radians) is sent for client rotation. |
 | `pentagon` | 25    | 8–12   | 12 px  | stationary, fires a single bullet at the nearest player in `SHAPE_PENTAGON_RANGE=200px` at `SHAPE_PENTAGON_FIRE_HZ=0.7 shots/s`. Bullet damage `SHAPE_PENTAGON_DMG=15`. Bullet owner = `-1`. |
 | `alpha`    | 1     | 60–80  | 25 px  | **boss** spawned at map center `(2000, 1500)`. HP = `SHAPE_ALPHA_HP=200`. Fires a 3-bullet spread (±`SHAPE_ALPHA_SPREAD=0.18 rad`) at the nearest player in `SHAPE_ALPHA_RANGE=600px` at `SHAPE_ALPHA_FIRE_HZ=0.4 shots/s`. Bullet damage `SHAPE_ALPHA_DMG=30`. Field `hp` decreases as it's shot. On `hp ≤ 0` the server emits a `KILL` event (`by=<shooterId>`, `on=-1`, `kind: "alpha"`, `mass: <alphaMass>`) and respawns a fresh alpha at the center after `SHAPE_ALPHA_RESPAWN_MS=300000` (5 min). |
+| `green`    | 5     | 30–50  | 10 px  | static, eat-on-touch, ×10 mass of a regular triangle. Bright green pentagon with pulsing radial glow. Respawns 60s after pickup at a fresh location. |
 
 ### Death drops
 

@@ -95,3 +95,8 @@
   `public/js/constants.js`: `RECOIL_PUSH_PX`, `KNOCKBACK_PUSH_PX`.
 - Crasher contact knockback (already at `SHAPE_CRASHER_KNOCKBACK=30` in
   `shapes.js`) is unchanged and stays on its own scale.
+
+## v0.1.4 — 2026-09-02 (green shapes)
+
+### Added
+- **Green shapes (×10 mass)** — diep.io-style rare pickup. 5 green pentagons scattered across the map, each worth 30–50 mass (≈×10 of a regular triangle, ~×5 of a regular pentagon). Server-authoritative: `KIND_GREEN` factory in `src/powerup.js`, pickup branch in `src/systems/items.js` (AID/POWERUP-style inline replacement so the slot is recycled by `maybeRespawn` 60s after consumption), respawn timer in `maybeRespawn`. Client renders a bright green pentagon with a pulsing radial glow so players notice the high-value pickup. Purely additive — `PROTOCOL_VERSION` stays `1`. New constants exported in `src/constants.js`: `SHAPE_GREEN_COUNT=5`, `SHAPE_GREEN_MASS_MIN=30`, `SHAPE_GREEN_MASS_MAX=50`, `SHAPE_GREEN_RADIUS=10`, `SHAPE_GREEN_RESPAWN_MS=60000`.

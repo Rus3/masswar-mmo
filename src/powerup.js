@@ -18,6 +18,7 @@ const {
   SHAPE_PENTAGON_FIRE_HZ,
   SHAPE_ALPHA_COUNT, SHAPE_ALPHA_HP, SHAPE_ALPHA_MASS_MIN, SHAPE_ALPHA_MASS_MAX, SHAPE_ALPHA_RADIUS,
   SHAPE_ALPHA_FIRE_HZ,
+  SHAPE_GREEN_COUNT, SHAPE_GREEN_MASS_MIN, SHAPE_GREEN_MASS_MAX, SHAPE_GREEN_RADIUS, SHAPE_GREEN_RESPAWN_MS,
   AID_COUNT, AID_HP, AID_RADIUS, AID_RESPAWN_MS,
   POWERUP_COUNT, POWERUP_RESPAWN_MS, POWERUP_TYPES, POWERUP_DURATION_MS,
   WORLD_W, WORLD_H, TILE,
@@ -32,6 +33,7 @@ const KIND_TRIANGLE = 'triangle';
 const KIND_CRASHER  = 'crasher';
 const KIND_PENTAGON = 'pentagon';
 const KIND_ALPHA    = 'alpha';
+const KIND_GREEN    = 'green';
 // Other items (unchanged)
 const KIND_AID      = 'aid';
 const KIND_POWERUP  = 'powerup';
@@ -112,6 +114,17 @@ function makeAlpha(x, y) {
   };
 }
 
+function makeGreen(x, y) {
+  return {
+    id: nextId(),
+    kind: KIND_GREEN,
+    x, y,
+    radius: SHAPE_GREEN_RADIUS,
+    mass: _randMass(SHAPE_GREEN_MASS_MIN, SHAPE_GREEN_MASS_MAX),
+    consumedAt: 0,
+  };
+}
+
 // ─── Aid / Powerup factories (unchanged) ────────────────────────────────
 function makeAid(x, y) {
   return {
@@ -146,6 +159,10 @@ function spawnInitial() {
   for (let i = 0; i < SHAPE_TRIANGLE_COUNT; i++) {
     const [x, y] = randInWorld();
     items.push(makeTriangle(x, y));
+  }
+  for (let i = 0; i < SHAPE_GREEN_COUNT; i++) {
+    const [x, y] = randInWorld();
+    items.push(makeGreen(x, y));
   }
   for (let i = 0; i < SHAPE_CRASHER_COUNT; i++) {
     const [x, y] = randInWorld();
@@ -198,6 +215,9 @@ function maybeRespawn(items, now) {
     } else if (it.kind === KIND_POWERUP && it.consumedAt && now - it.consumedAt > POWERUP_RESPAWN_MS) {
       const [x, y] = randInWorld();
       items[i] = makePowerup(x, y);
+    } else if (it.kind === KIND_GREEN && it.consumedAt && now - it.consumedAt > SHAPE_GREEN_RESPAWN_MS) {
+      const [x, y] = randInWorld();
+      items[i] = makeGreen(x, y);
     }
   }
 }
@@ -214,11 +234,11 @@ const _SHAPE_FIRE_HZ = {
 
 module.exports = {
   // shape kinds
-  KIND_SQUARE, KIND_TRIANGLE, KIND_CRASHER, KIND_PENTAGON, KIND_ALPHA,
+  KIND_SQUARE, KIND_TRIANGLE, KIND_CRASHER, KIND_PENTAGON, KIND_ALPHA, KIND_GREEN,
   // other kinds
   KIND_AID, KIND_POWERUP,
   // shape factories
-  makeSquare, makeTriangle, makeCrasher, makePentagon, makeAlpha,
+  makeSquare, makeTriangle, makeCrasher, makePentagon, makeAlpha, makeGreen,
   // other factories
   makeAid, makePowerup,
   // lifecycle

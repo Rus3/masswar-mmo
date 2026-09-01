@@ -2,7 +2,7 @@
 const { TILE, WORLD_W, WORLD_H, EV } = require('../constants');
 const { radiusForMass, addMass, maxHpForMass } = require('../player');
 const { makeAid, makePowerup, applyPowerup,
-  KIND_SQUARE, KIND_TRIANGLE, KIND_CRASHER, KIND_PENTAGON, KIND_ALPHA,
+  KIND_SQUARE, KIND_TRIANGLE, KIND_CRASHER, KIND_PENTAGON, KIND_ALPHA, KIND_GREEN,
   KIND_AID, KIND_POWERUP } = require('../powerup');
 
 function randomSpot() {
@@ -20,12 +20,21 @@ function tickPickups(game) {
       const it = game.items[i];
       const dx = p.x - it.x, dy = p.y - it.y;
       if (dx*dx + dy*dy >= (r + it.radius) * (r + it.radius)) continue;
-      // Mass pickups (square/triangle/crasher/pentagon)
-      if (it.kind === KIND_SQUARE || it.kind === KIND_TRIANGLE || it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON) {
+      // Mass pickups (square/triangle/green = static, eat-on-touch with respawn at new spot;
+      // crasher/pentagon = one-shot, removed from play on eat — pre-existing behavior).
+      if (it.kind === KIND_SQUARE || it.kind === KIND_TRIANGLE || it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON || it.kind === KIND_GREEN) {
         addMass(p, it.mass);
-        if (it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON) it.consumedAt = Date.now();
         game.emitEvent({ t: EV.PICKUP, id: p.id, kind: it.kind, mass: Math.round(it.mass), x: it.x, y: it.y });
-        game.items.splice(i, 1);
+        if (it.kind === KIND_GREEN) {
+          // Soft-tombstone: keep the slot, set consumedAt + radius=0 so the collision
+          // check skips it and the snapshot can hide it. maybeRespawn will recycle
+          // the slot with a fresh green after SHAPE_GREEN_RESPAWN_MS (60s).
+          it.consumedAt = Date.now();
+          it.radius = 0;
+        } else {
+          if (it.kind === KIND_CRASHER || it.kind === KIND_PENTAGON) it.consumedAt = Date.now();
+          game.items.splice(i, 1);
+        }
         continue;
       }
       // Alpha: tank bumps alpha edge case (alpha normally dies to bullets).

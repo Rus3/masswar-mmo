@@ -109,6 +109,13 @@ const SHAPE_ALPHA_BULLETS = 3;        // spread count
 const SHAPE_ALPHA_SPREAD = 0.18;      // rad half-spread (3 bullets ⇒ ±0.18)
 const SHAPE_ALPHA_RESPAWN_MS = 300000; // 5 min
 
+// Green shapes (×10 mass) — diep.io-style rare pickup.
+const SHAPE_GREEN_COUNT = 5;            // rare, scattered across map
+const SHAPE_GREEN_MASS_MIN = 30;        // ~×10 of triangle (3-5)
+const SHAPE_GREEN_MASS_MAX = 50;
+const SHAPE_GREEN_RADIUS = 10;          // slightly bigger than triangle
+const SHAPE_GREEN_RESPAWN_MS = 60000;   // 60s respawn so they don't farm easily
+
 // Legacy alias — kept so the game module's existing import (DEATH_FOOD_SCATTER)
 // still resolves. Used by alpha-kill reward logic and death scatter.
 const FOOD_COUNT = SHAPE_SQUARE_COUNT;          // legacy, deprecated
@@ -211,6 +218,8 @@ module.exports = {
   SHAPE_ALPHA_COUNT, SHAPE_ALPHA_HP, SHAPE_ALPHA_MASS_MIN, SHAPE_ALPHA_MASS_MAX, SHAPE_ALPHA_RADIUS,
   SHAPE_ALPHA_RANGE, SHAPE_ALPHA_FIRE_HZ, SHAPE_ALPHA_DMG, SHAPE_ALPHA_BULLETS, SHAPE_ALPHA_SPREAD,
   SHAPE_ALPHA_RESPAWN_MS,
+  SHAPE_GREEN_COUNT, SHAPE_GREEN_MASS_MIN, SHAPE_GREEN_MASS_MAX,
+  SHAPE_GREEN_RADIUS, SHAPE_GREEN_RESPAWN_MS,
   // legacy aliases (food → square) for backward compat with old imports
   FOOD_COUNT, FOOD_MASS_MIN, FOOD_MASS_MAX, FOOD_RADIUS, FOOD_RESPAWN_MS,
   AID_COUNT, AID_HP, AID_RADIUS, AID_RESPAWN_MS,

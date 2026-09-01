@@ -13,6 +13,7 @@ const SHAPE_COLORS = {
   crasher:  { fill: '#f44',   stroke: '#800' },
   pentagon: { fill: '#fbb',   stroke: '#c33' },
   alpha:    { fill: '#c33',   stroke: '#fff' },
+  green:    { fill: '#00ff00', stroke: '#00aa00' },
 };
 
 export function drawShapes(ctx, camera, state, now) {
@@ -21,7 +22,7 @@ export function drawShapes(ctx, camera, state, now) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     const k = it.k;
-    if (k !== 'square' && k !== 'triangle' && k !== 'crasher' && k !== 'pentagon' && k !== 'alpha') continue;
+    if (k !== 'square' && k !== 'triangle' && k !== 'crasher' && k !== 'pentagon' && k !== 'alpha' && k !== 'green') continue;
     const sx = it.x - camera.x;
     const sy = it.y - camera.y;
     // Cheap AABB reject (camera viewport + small pad).
@@ -56,6 +57,19 @@ export function drawShapes(ctx, camera, state, now) {
         ctx.fillStyle = `rgb(${r},${g},40)`;
         ctx.fillRect(bx, by, w * ratio, h);
       }
+    } else if (k === 'green') {
+      // Pulsing radial glow + 5-sided pentagon body so the rare pickup
+      // is visually obvious.
+      const pulse = 0.5 + 0.5 * Math.sin(now / 200);
+      const glowR = it.r * (1.6 + 0.4 * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, it.r * 0.3, sx, sy, glowR);
+      grad.addColorStop(0, `rgba(0, 255, 0, ${0.35 + 0.25 * pulse})`);
+      grad.addColorStop(1, 'rgba(0, 255, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(sx, sy, glowR, 0, Math.PI * 2);
+      ctx.fill();
+      _drawPoly(ctx, sx, sy, it.r, 5, -Math.PI / 2, 2.0, SHAPE_COLORS.green, now);
     }
   }
   // Reset ctx to safe defaults after we used translate/rotate

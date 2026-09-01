@@ -231,6 +231,7 @@ class Game {
     }
     const items = this.items.map(it => {
       if (it.kind === 'alpha' && it.consumedAt) return null; // hide dead alpha
+      if (it.kind === 'green' && it.consumedAt) return null; // hide consumed green (respawns 60s later via maybeRespawn)
       const out = { id: it.id, k: it.kind, x: Math.round(it.x), y: Math.round(it.y), r: it.radius, m: it.mass || 0, hp: it.hp || 0, t: it.type };
       if (it.kind === 'crasher') out.a = it.angle;
       return out;
