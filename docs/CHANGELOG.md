@@ -1,5 +1,56 @@
 # Changelog
 
+## v0.2.0 — 2026-09-02 (Polish + diep.io core port)
+
+First minor release. Aggregates 11 polish and gameplay-depth patches
+shipped as v0.1.1 → v0.1.4 since 2026-09-01. See those sections below
+for per-patch detail.
+
+### Highlights
+
+- **Visual & feel polish** — procedural WebAudio SFX (shot, hit, kill,
+  pickup, mine boom), pooled muzzle-flash + explosion particles, blood
+  in damage ticks, floating damage numbers, brick HP with 4 visual
+  states (full / cracked / critical / dead), per-kill mass pickup
+  (`+1 mass` on brick destroy).
+- **Diep.io core gameplay port** — 5-type shape system (square /
+  triangle / crasher / pentagon / alpha) replacing static food,
+  stamina-based bullet penetration, auto-fire toggle (`E` key),
+  recoil on fire + knockback on hit (bullets and mines), rare
+  green shapes (×10 mass pickup, 60s respawn).
+- **Social polish** — spectator mode (dead players auto-follow
+  killer), reconnect slot (30s grace, state preserved).
+- **No breaking wire-format change** — `PROTOCOL_VERSION=1` throughout.
+  All v0.2 work is purely additive on top of v0.1.0.
+
+### Removed (carried in from v0.1.1)
+
+- BR battle-royale zone — see v0.1.1.
+
+### Added
+- Sound effects (`d403843`)
+- Better particles v2 + pooling (`2a51787`)
+- Damage numbers floating (`c87e2fe`)
+- Spectator mode (`54906b3`)
+- Reconnect slot, 30s grace (`3788e0a`)
+- Brick HP + 4 visual states + mass pickup (`178ec67`)
+- Diep.io 5-type shape system (`fe044bb`)
+- Bullet penetration, stamina HP (`132a0e2`)
+- Auto-fire toggle `E` (`8d3e454`)
+- Recoil & knockback (`c828be1`)
+- Green shapes (×10 mass) (`18da156`)
+
+### Changed
+- Refactor: extract `src/shapes.js`, split game.js into `systems/`,
+  split client `main.js` into `reconnect.js` + `event_fx.js`
+  (`c212016`, `0007560`).
+
+### Known issues (carried in)
+- No anti-cheat (trusted client input)
+- No spatial hash (O(n²) bullet-vs-player at 100 players)
+- No binary WebSocket (JSON overhead)
+- No interest management (full snapshot every tick)
+
 ## v0.1.0 — 2026-09-01 (initial)
 
 ### Added

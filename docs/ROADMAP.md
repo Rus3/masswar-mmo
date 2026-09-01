@@ -7,7 +7,7 @@
 - Battle royale zone
 - HUD, leaderboard, chat
 
-## v0.2 — Polish + diep.io inspiration (next)
+## v0.2 — Polish + diep.io inspiration (DONE 2026-09-02, tag v0.2.0)
 
 **Polish (visual/feel):**
 - [x] **Sound effects** (WebAudio procedural: shot, hit, kill, pickup, mine boom) — `d403843`
