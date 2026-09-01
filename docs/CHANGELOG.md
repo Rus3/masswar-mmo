@@ -48,3 +48,9 @@
 - **Refactor: extract shape AI to `src/shapes.js`** — `updateShapes`,
   `_fireShapeBullet`, `_nextBulletId` moved out of `game.js` (~140
   LOC). `game.js` shrinks from 763 → ~480 LOC. `c212016`
+- **Refactor split (continuation)**: split `src/game.js` and `public/js/main.js`
+  into smaller modules.
+  - Server: `src/game.js` (20.8KB → 10.6KB) → `src/systems/{player_motion,combat,items,regen,spawn}.js`
+  - Client: `public/js/main.js` (13.6KB → 7.1KB) → `public/js/{reconnect,event_fx}.js`
+  - No public API change; smoke + stress (N=40) green
+  - Tagged `v0.1.1` (pointed to this refactor commit)
