@@ -45,6 +45,8 @@ const FIRE_RATE_HZ = 8;         // shots/s (fast!)
 const FIRE_COST_MASS = 1.0;     // mass per shot
 const BULLET_DMG_BASE = 12;
 const BULLET_DMG_PER_MASS = 0.20; // 0..∞ damage per mass
+const BULLET_HP_DEFAULT = 2;       // player-fired bullets: pierce 1, hit 2nd, die
+const BULLET_HP_SHAPE = 1;         // shape-fired (pentagon/alpha): one-shot, old behaviour
 
 // ─── Walls / Build ────────────────────────────────────────────────────────
 const BRICK_HP = 25;
@@ -198,7 +200,7 @@ module.exports = {
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,
   MASS_RADIUS_MIN, MASS_RADIUS_PER_MASS, MASS_RADIUS_MAX, MASS_SPEED_PENALTY_PER,
   BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, FIRE_RATE_HZ, FIRE_COST_MASS,
-  BULLET_DMG_BASE, BULLET_DMG_PER_MASS,
+  BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT, BULLET_HP_SHAPE,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL,
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
   // Shapes (diep.io port)

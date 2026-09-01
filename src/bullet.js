@@ -1,10 +1,11 @@
 // MassWar — bullet / projectile
-const { BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, BULLET_DMG_BASE, BULLET_DMG_PER_MASS } = require('./constants');
+const { BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT } = require('./constants');
 
 let _id = 0;
 const nextId = () => ++_id;
 
-function makeBullet(owner, x, y, angle, dmg) {
+function makeBullet(owner, x, y, angle, dmg, hp) {
+  const stamina = (typeof hp === 'number' && hp > 0) ? hp : BULLET_HP_DEFAULT;
   return {
     id: nextId(),
     owner: owner.id,
@@ -15,6 +16,8 @@ function makeBullet(owner, x, y, angle, dmg) {
     dmg: dmg,
     bornAt: Date.now(),
     dead: false,
+    hp: stamina,
+    maxHp: stamina,
   };
 }
 

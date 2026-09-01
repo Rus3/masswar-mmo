@@ -4,7 +4,7 @@ const {
   WORLD_W, WORLD_H, TILE,
   TANK_RADIUS, TANK_BASE_SPEED, TURRET_TURN_RATE,
   HP_REGEN_PER_SEC,
-  BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, FIRE_RATE_HZ, FIRE_COST_MASS,
+  BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, FIRE_RATE_HZ, FIRE_COST_MASS, BULLET_HP_SHAPE,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE,
   BUILD_COST_BRICK, BUILD_COST_STEEL, BUILD_COST_MINE,
   MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
@@ -210,13 +210,14 @@ class Game {
       }
     }
 
-    // Bullet vs walls
+    // Bullet vs walls (stamina-based pierce: bullet survives if hp > 0)
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       // static map (brick/steel)
       if (isSolid(this.staticMap, b.x, b.y)) {
         const broken = damageTile(this.staticMap, b.x, b.y, b.dmg);
-        this.bullets.splice(i, 1);
+        b.hp--;
+        if (b.hp <= 0) this.bullets.splice(i, 1);
         if (broken) this.emitEvent({ t: EV.DAMAGE, x: b.x, y: b.y, kind: 'tile' });
         continue;
       }
@@ -230,7 +231,8 @@ class Game {
       }
       if (hit) {
         const dead = damageWall(hit, b.dmg);
-        this.bullets.splice(i, 1);
+        b.hp--;
+        if (b.hp <= 0) this.bullets.splice(i, 1);
         if (dead) {
           this.emitEvent({ t: EV.DAMAGE, x: hit.x + hit.w/2, y: hit.y + hit.h/2, kind: 'wall' });
         }
@@ -238,7 +240,7 @@ class Game {
       }
     }
 
-    // Bullet vs player
+    // Bullet vs player (stamina-based pierce: bullet keeps flying on hp > 0)
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       let hit = null;
@@ -255,7 +257,8 @@ class Game {
           const shooter = this.players.get(b.owner);
           if (shooter) shooter.damageDealt += taken;
         }
-        this.bullets.splice(i, 1);
+        b.hp--;
+        if (b.hp <= 0) this.bullets.splice(i, 1);
         this.emitEvent({ t: EV.HIT, x: b.x, y: b.y, by: b.owner, on: hit.id, dmg: Math.round(taken) });
         if (hit.hp <= 0) {
           this.killPlayer(hit, this.players.get(b.owner), b);
@@ -565,7 +568,8 @@ class Game {
         const dx = it.x - b.x, dy = it.y - b.y;
         if (dx*dx + dy*dy < (it.radius + BULLET_RADIUS) * (it.radius + BULLET_RADIUS)) {
           it.hp -= b.dmg;
-          bullets.splice(i, 1);
+          b.hp--;
+          if (b.hp <= 0) bullets.splice(i, 1);
           if (it.hp <= 0) {
             // Alpha killed — emit KILL with on: -1 (the world entity).
             const shooter = players.get(b.owner);
@@ -603,6 +607,8 @@ class Game {
       dmg,
       bornAt: Date.now(),
       dead: false,
+      hp: BULLET_HP_SHAPE,
+      maxHp: BULLET_HP_SHAPE,
     });
   }
 
@@ -714,6 +720,8 @@ class Game {
       y: Math.round(b.y * 10) / 10,
       owner: b.owner,
       color: b.ownerColor,
+      hp: b.hp,
+      maxHp: b.maxHp,
     }));
     return {
       op: OP.SNAPSHOT,

@@ -18,3 +18,8 @@ export const TANK_RADIUS_MAX = 38;
 export function radiusForMass(mass) {
   return Math.min(TANK_RADIUS_MAX, TANK_RADIUS_MIN + mass * TANK_RADIUS_PER_MASS);
 }
+
+// Bullet stamina (mirror of server constants).  Server is authoritative; these
+// exist only for client-side fallbacks / unit tests.
+export const BULLET_HP_DEFAULT = 2;
+export const BULLET_HP_SHAPE = 1;
