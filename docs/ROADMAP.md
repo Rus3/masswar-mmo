@@ -13,7 +13,7 @@
 - Sound effects (WebAudio procedural: shot, hit, kill, pickup, zone damage, mine boom)
 - [x] **Better particles** (muzzle flash, explosion sparks, blood in red zone) — `2a51787` (v2 kinds+pooling)
 - [x] Zone red overlay: only show when player is in danger (current red fill is confusing) — `b12fdee`
-- Damage numbers floating up on hit
+- [x] Damage numbers floating up on hit — `c87e2fe`
 - Spectator mode for dead players (camera follows killer)
 - Reconnect slot (30s grace, keep state)
 
