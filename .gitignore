@@ -29,3 +29,7 @@ Thumbs.db
 # tmp
 *.tmp
 *.bak
+.mavis_pre_refactor/
+.mavis_backup/
+*.bak
+*.tmp
