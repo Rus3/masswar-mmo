@@ -10,7 +10,7 @@
 ## v0.2 — Polish + diep.io inspiration (next)
 
 **Polish (visual/feel):**
-- Sound effects (WebAudio procedural: shot, hit, kill, pickup, mine boom)
+- [x] **Sound effects** (WebAudio procedural: shot, hit, kill, pickup, mine boom) — `d403843`
 - [x] **Better particles** (muzzle flash, explosion sparks, blood in red zone) — `2a51787` (v2 kinds+pooling)
 - [x] Damage numbers floating up on hit — `c87e2fe`
 - [x] Spectator mode for dead players (camera follows killer) — `54906b3`
