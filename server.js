@@ -11,6 +11,7 @@ const crypto = require('crypto');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '0.0.0.0';
+const BOT_COUNT = parseInt(process.env.BOTS || '0', 10);
 
 // Validate client-provided persistent id. Returns the trimmed pid or null.
 // An invalid pid is treated the same as "no pid" — old clients keep working.
@@ -49,6 +50,10 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 const game = new Game();
 game.init();
 game.rebuildGrid();
+if (BOT_COUNT > 0) {
+  game.spawnBots(BOT_COUNT);
+  console.log(`[MassWar] spawned ${BOT_COUNT} bots (set BOTS=0 to disable)`);
+}
 
 wss.on('connection', (ws) => {
   // initial: client sends 'join' with name (and optional pid)
