@@ -1,6 +1,50 @@
 # Changelog
 
-## v0.2.2 — 2026-09-02 (dumb tank AI / bots)
+## v0.5.0 - 2026-09-02 (TZ v0.5: Battle City × Diep.io × Dune sandbox)
+
+### Spec changes (NO code change yet — design only)
+- **`docs/TZ.md` v0.5** — comprehensive technical specification, 37KB / 620 lines / 17 sections. Combines:
+  - Battle City grid + walls + turrets
+  - Diep.io mass-scaling (4 sizes: 2×2 / 3×3 / 4×4 / 5×5) + 3 color branches
+  - 3 resource types (Uranium/Plutonium/Thorium) with physical coins
+  - Building system: 2 layers (Flat/Volumetric), 9 objects (Spawn/Key-Flag/Wall/Door/Factory/Gun/Mine/Bot-Factory/Teleport/Conveyor)
+  - Key-Flag mechanic: physical 3×3 key that opens owner's doors ("green doors")
+  - Death/respawn: 70% loot drop, 30% to vault, hierarchy Spawn → Factory → Random, 30s timer
+  - Sand worms: Dune-style, **2-5 per island, 100 000 HP each, vulnerable**
+  - 5 bot types: Scout / Fighter / Turret / Hauler / Factory
+  - Sharding: 1 island = 1 server instance, in-process Map (MVP) / Redis (prod)
+  - Battle royale zone (Dune) — **99% sand, 1% land**
+
+### Concept art integration
+- `docs/masswar_gameplay_v03.jpg` (2.7MB) and `public/img/masswar_concept_v05.jpg` — concept art of base on tiny sand island with worms, 5 tank types, Bot-Factory, Mining facility, resource crystals, coin pile, flying islands in sky (shard visualization).
+
+### Design refinements (per concept art + design session 22:20 PKT)
+- **HP = BigInt**: walls up to 10B HP (5×5 builder tier). DB: BIGINT. JS: BigInt. **JSON: string**. TZ §11.5.
+- **Relational DB**: `islands` + `island_objects` + `players`. Sand = NULL (sparse). TZ §11.6.
+- **Upgradable walls**: `hp_max` depends on builder tier (Scout 1k, Light 1k, Medium 1M, Heavy 10B). Stepwise upgrade 1/10/100/1000 res/HP. TZ §6.1.
+- **Healing = +hp_max** (not repair). Only on intact walls. Only own. TZ §6.1.1.
+- **Sand 99% / land 1%** (was 30%/60% in v0.3 TZ). TZ §3.2.
+
+### Resolved open questions (5/10 from TZ v0.3 §14)
+- ✅ Resource per shot: **any of 3** (tactical choice)
+- ✅ Inventory capacity: **infinite**
+- ✅ Bot-Factory bots: **just normal bots**, become ally when tank drives over their owner's Key-Flag
+- ✅ Worm vulnerability: **100 000 HP each**
+- ✅ Mine income: **1 resource / minute**
+
+### Open questions (5 still pending)
+- Water (build over? bridges?)
+- Teleport in combat (cooldown? ban in fight?)
+- Island size 128×128 (perf optimum?)
+- Sharding protocol (Redis vs gRPC?)
+- Wall cost 10 res/HP (calibration)
+
+### Docs updated
+- `docs/TZ.md`: v0.3 → v0.4 (5 questions resolved) → **v0.5** (concept art + 5 refinements)
+- `docs/ROADMAP.md`: v0.3 section rewritten to reference TZ v0.5 + IMPLEMENTATION_PLAN
+- `docs/IMPLEMENTATION_PLAN.md`: 11 phases, ~19 cron-ticks
+
+## v0.2.2 - 2026-09-02 (dumb tank AI / bots)
 
 ### Added
 

@@ -49,22 +49,32 @@
 
 **Acceptance**: smoke + stress (N=40) green, manual browser check, conventional commit
 
-## v0.3 — Tank class tree + level system
+## v0.3 - Battle City × Diep.io × Dune sandbox (TZ v0.5 target)
 
-- **Level 1→15→30→45** через XP (kills + shapes)
-- **Class tree**:
-  - LV15: Twin (2 ствола) / Sniper (быстрые пули, дальнобой) / Machine Gun (быстрая стрельба) / Flank Guard (1 спереди + 1 сзади)
-  - LV30: Destroyer (тяжёлые пули, AoE) / Gunner (быстрый MG) / Trapper (мины-ловушки) / Smasher (без стволов, урон корпусом)
-  - LV45: Annihilator (огромные пули) / Overseer (дроны) / ...
-- **8 stat upgrades** (макс 7 очков каждый): HP, HP Regen, Body Damage, Bullet Speed, Bullet Penetration, Bullet Damage, Reload, Movement Speed
-- **Auto-spin C** — турель крутится сама
-- **Boss Pentagon** в центре (5000 HP, 200 mass reward)
+> **Supersedes** старую v0.3 (class tree 1→15→30→45). Полная спецификация: `docs/TZ.md` v0.5 (37KB, 16 разделов). Implementation plan: `docs/IMPLEMENTATION_PLAN.md` (11 фаз, ~19 cron-tick'ов).
 
-**Game modes:**
-- **FFA** (default)
-- **2 Teams** (red vs blue, ×3 XP за kills)
-- **4 Teams**
-- **Domination** (4 захватываемые точки)
+- [ ] **Phase 0**: Pre-flight — удалить diep.io legacy (`shapes.js`, `powerup.js` agar.io-style)
+- [ ] **Phase 1**: **Grid-based движение** (32×32 клетки) — фундамент, заменяет pixel-physics
+- [ ] **Phase 2**: **3 типа ресурсов** (Uranium/Plutonium/Thorium) + физические монеты 1/10/100
+- [ ] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T)
+- [ ] **Phase 4**: **Строительство: 2 слоя**, 9 объектов (Spawn/Key-Flag/Wall/Door/Factory/Gun/Mine/Bot-Factory/Teleport/Conveyor)
+- [ ] **Phase 5**: **Key-Flag + двери** (зелёные двери при наезде на чужой флаг)
+- [ ] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер
+- [ ] **Phase 7**: **Боты v2** — 5 типов (Scout/Fighter/Turret/Hauler/Factory), FSM, ally-on-flag
+- [ ] **Phase 8**: **Черви** (Dune-стиль, 100k HP, уязвимы, 2-5 на остров)
+- [ ] **Phase 9**: **Combat tuning** — формулы урона 20+size×10, penetration, таран, sand penalty
+- [ ] **Phase 10**: **Шардинг** (1 остров = 1 инстанс, in-process Map для MVP)
+- [ ] **Phase 11**: Финализация — CHANGELOG, ROADMAP, smoke + stress 60, git tag v0.3.0
+
+**Реляционная БД** (Phase 10+): `islands` + `island_objects` + `players`, песок = NULL. См. `docs/TZ.md` §11.6.
+
+**HP = BigInt** (Phase 1+): стены 5×5 до 10B HP. JSON-строка на проводе. См. TZ §11.5.
+
+**Sand 99% / Земля 1%** (Phase 1+): маленький остров в бесконечных песках. См. TZ §3.2.
+
+**Стены прокачиваемые** (Phase 4): hp_max по builder-tier, ступенчатая прокачка 1/10/100/1000 res/HP. См. TZ §6.1.
+
+**Лечилки = +hp_max** (Phase 4+): не ремонт, только на целых, только свои. См. TZ §6.1.1.
 
 ## v0.4 — Social
 - Clans / persistent teams
