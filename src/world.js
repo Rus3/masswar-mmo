@@ -131,6 +131,46 @@ function damageTile(map, x, y, dmg) {
   return { broken: false, x, y, hp: map.bhp[idx], maxHp: BRICK_HP };
 }
 
+// Circle-vs-static-terrain collision (tank against the procedural map).
+// Tests the tank's circle (cx, cy, r) against every solid tile (brick=1,
+// steel=2) in the bounding box. Returns { nx, ny, depth } for the first hit
+// (closest penetration) or null. Bricks destroyed via damageTile() drop to
+// tile=0 and stop being solid, so the collision naturally clears as walls
+// are shot out.
+function collideStaticCircle(staticMap, cx, cy, r) {
+  if (!staticMap) return null;
+  const minTX = Math.floor((cx - r) / TILE);
+  const maxTX = Math.floor((cx + r) / TILE);
+  const minTY = Math.floor((cy - r) / TILE);
+  const maxTY = Math.floor((cy + r) / TILE);
+  let best = null;
+  for (let ty = minTY; ty <= maxTY; ty++) {
+    if (ty < 0 || ty >= TILES_Y) continue;
+    for (let tx = minTX; tx <= maxTX; tx++) {
+      if (tx < 0 || tx >= TILES_X) continue;
+      const t = staticMap.tiles[ty * TILES_X + tx];
+      if (t !== 1 && t !== 2) continue; // not brick/steel — water/tree/empty pass
+      const wX = tx * TILE, wY = ty * TILE;
+      const closestX = Math.max(wX, Math.min(cx, wX + TILE));
+      const closestY = Math.max(wY, Math.min(cy, wY + TILE));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      const d2 = dx*dx + dy*dy;
+      if (d2 < r*r) {
+        const d = Math.sqrt(d2) || 0.0001;
+        const depth = r - d;
+        // Pick the deepest hit (most-into-wall) so we resolve multi-tile
+        // corners cleanly. Tie-break: prefer the tile with the smaller depth
+        // — i.e. the one whose surface the circle is barely crossing.
+        if (!best || depth > best.depth) {
+          best = { nx: dx / d, ny: dy / d, depth };
+        }
+      }
+    }
+  }
+  return best;
+}
+
 module.exports = {
-  buildInitialMap, tileAt, isSolid, isWater, damageTile,
+  buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
 };

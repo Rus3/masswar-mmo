@@ -2,13 +2,24 @@
 // Pure module: take (game, p, dt, now) and mutate p. No tick orchestration here.
 const { TILE, WORLD_W, WORLD_H, TURRET_TURN_RATE, INPUT, BUILD } = require('../constants');
 const { radiusForMass, effectiveSpeed } = require('../player');
-const { isWater } = require('../world');
+const { isWater, collideStaticCircle } = require('../world');
 const { collideCircleWalls } = require('../wall');
 
+// Try to move p to (nx, ny) without penetrating any solid. Two layers are
+// tested — both stop the tank:
+//   1. Dynamic walls (player-placed brick/steel/mine) via the spatial grid
+//      built in game.rebuildGrid().
+//   2. Static terrain (procedural map brick/steel) — the world's pre-baked
+//      walls. Bullets already respected these via isSolid; tanks did not,
+//      so a tank could walk straight through the map border. Now they do.
+// First hit wins. The caller uses separating-axis style: tries (nx, p.y)
+// then (nx', ny) so the tank slides along the wall instead of getting
+// stuck on corners.
 function collideAndSlide(game, p, nx, ny) {
-  if (!game.gridObj) return false;
   const r = radiusForMass(p.mass);
-  const hit = collideCircleWalls(game.gridObj, nx, ny, r);
+  let hit = null;
+  if (game.gridObj) hit = collideCircleWalls(game.gridObj, nx, ny, r);
+  if (!hit && game.staticMap) hit = collideStaticCircle(game.staticMap, nx, ny, r);
   if (!hit) return false;
   const slack = 0.5;
   p.x = nx + hit.nx * (hit.depth + slack);
