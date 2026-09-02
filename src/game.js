@@ -2,19 +2,18 @@
 // Heavy lifting lives in src/systems/*; this class wires them up.
 const {
   TICK_HZ, TICK_MS, MAX_PLAYERS,
-  WORLD_W, WORLD_H, TILE, TILES_X,
+  WORLD_W, WORLD_H, TILE, GRID, TILES_X,
   FIRE_RATE_HZ, FIRE_COST_MASS,
   WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL, BUILD_COST_MINE,
   KILL_MASS_FRACTION,
   BRICK_HP,
   RECONNECT_GRACE_MS,
-  RECOIL_PUSH_PX,
   INPUT, BUILD, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
-const { buildInitialMap, isSolid } = require('./world');
+const { buildInitialMap, isSolid, isWalkable } = require('./world');
 const { tickBot, findEmptySpawn } = require('./bot');
 
 const { updatePlayer } = require('./systems/player_motion');
@@ -54,10 +53,9 @@ class Game {
   // rejection-sampled empty tile so bots don't start inside a wall.
   spawnBots(count) {
     for (let i = 0; i < count; i++) {
-      const spot = findEmptySpawn(this.staticMap);
       const p = makePlayer(`Bot${i + 1}`, null);
-      p.x = spot.x; p.y = spot.y;
       p.bot = true;
+      this.snapPlayerToGrid(p, this.findEmptyBaseSpawn());
       this.players.set(p.id, p);
     }
     this.rebuildGrid();
@@ -80,14 +78,56 @@ class Game {
     if (this.players.size >= MAX_PLAYERS) return null;
     const base = this.staticMap.bases[Math.floor(Math.random() * this.staticMap.bases.length)];
     const p = makePlayer(name, pid);
-    p.x = base.cx + (Math.random() - 0.5) * 40;
-    p.y = base.cy + (Math.random() - 0.5) * 40;
+    // Phase 1: snap the new player to a valid grid cell inside the base
+    // (top-left of the 2×2 tank footprint, inside the 10×10 base interior).
+    // p.base is set first so the spawn picker can bias toward this base.
     p.base = base;
     p.base.owner = p.id;
+    this.snapPlayerToGrid(p, { gridX: base.x / GRID + 1, gridY: base.y / GRID + 1 });
     this.players.set(p.id, p);
     this.bySocket.set(ws, p.id);
     this.rebuildGrid();
     return p;
+  }
+
+  // Phase 1: snap a freshly-constructed player to the nearest walkable
+  // grid cell, preferring the suggested cell and expanding the search
+  // radius (a 20-cell Chebyshev diamond) until a valid one is found.
+  // This is the single entry point used by addPlayer / spawnBots /
+  // actualRespawn. Always sets px/py + x/y from the resolved cell.
+  snapPlayerToGrid(p, suggest) {
+    const size = p.size || 2;
+    let gx = Math.max(0, Math.floor((suggest && suggest.gridX) || 0));
+    let gy = Math.max(0, Math.floor((suggest && suggest.gridY) || 0));
+    if (isWalkable(this.staticMap, gx, gy, size)) {
+      p.gridX = gx; p.gridY = gy;
+    } else {
+      let found = false;
+      for (let r = 0; r <= 20 && !found; r++) {
+        for (let dy = -r; dy <= r && !found; dy++) {
+          for (let dx = -r; dx <= r && !found; dx++) {
+            const tx = gx + dx, ty = gy + dy;
+            if (isWalkable(this.staticMap, tx, ty, size)) {
+              p.gridX = tx; p.gridY = ty; found = true;
+            }
+          }
+        }
+      }
+      if (!found) { p.gridX = gx; p.gridY = gy; } // last-ditch: keep suggested
+    }
+    p.px = p.gridX * GRID + (size * GRID) / 2;
+    p.py = p.gridY * GRID + (size * GRID) / 2;
+    p.x = p.px; p.y = p.py;
+  }
+
+  // Pick a random walkable 2×2 spawn cell — used by spawnBots. This is
+  // a thin shim over the legacy findEmptySpawn (which returns px coords)
+  // so we don't break the existing rejection-sampling heuristic in
+  // src/bot.js. The returned object has gridX / gridY; callers also
+  // accept legacy x / y if present.
+  findEmptyBaseSpawn() {
+    const spot = findEmptySpawn(this.staticMap);
+    return { gridX: Math.floor(spot.x / GRID), gridY: Math.floor(spot.y / GRID) };
   }
 
   removePlayer(ws) {
@@ -156,22 +196,15 @@ class Game {
     if (player.mass < FIRE_COST_MASS + 30) return false;
     addMass(player, -FIRE_COST_MASS);
     player.lastShotAt = now;
-    const r = radiusForMass(player.mass);
+    const r = radiusForMass(player.mass, player);
     const mx = player.x + Math.cos(player.turret) * (r + 4);
     const my = player.y + Math.sin(player.turret) * (r + 4);
     this.bullets.push(makeBullet(player, mx, my, player.turret, damageFromMass(player.mass)));
-    // Recoil: push shooter opposite to turret aim. Server-authoritative
-    // positional impulse; both manual LMB and auto-fire (E) share this path
-    // because tryFire doesn't care which INPUT bit triggered it.
-    if (player.turret !== undefined) {
-      player.x -= Math.cos(player.turret) * RECOIL_PUSH_PX;
-      player.y -= Math.sin(player.turret) * RECOIL_PUSH_PX;
-      // Clamp to map bounds (TILE..WORLD_W-TILE, TILE..WORLD_H-TILE)
-      if (player.x < TILE) player.x = TILE;
-      else if (player.x > WORLD_W - TILE) player.x = WORLD_W - TILE;
-      if (player.y < TILE) player.y = TILE;
-      else if (player.y > WORLD_H - TILE) player.y = WORLD_H - TILE;
-    }
+    // Recoil REMOVED in Phase 1: grid-snapped motion has no positional
+    // "push back" — the tank is either at a cell or it isn't. The
+    // RECOIL_PUSH_PX constant is kept in src/constants.js for now (and
+    // remains exported) so PROTOCOL_VERSION stays 1; it will be deleted
+    // in Phase 11 cleanup.
     return true;
   }
 
@@ -235,8 +268,17 @@ class Game {
       if (p.disconnected) continue;
       players.push({
         id: p.id, name: p.name, color: p.color,
+        // Phase 1 (additive): tier, branch, gridX, gridY, size, maxHp.
+        // Existing x/y/radius fields are kept for backward compatibility
+        // with the legacy pixel-based client interpolation path — they
+        // are now derived from the grid each tick.
+        tier: p.tier,
+        branch: p.branch || null,
+        size: p.size,
+        gridX: p.gridX, gridY: p.gridY,
         x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
-        hp: Math.round(p.hp), mass: Math.round(p.mass),
+        hp: Math.round(p.hp), maxHp: p.maxHp,
+        mass: Math.round(p.mass),
         kills: p.kills, deaths: p.deaths, score: p.score,
         turret: p.turret, facing: p.facing, alive: p.alive,
         spectateId: p.spectateId || null,

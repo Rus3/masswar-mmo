@@ -74,6 +74,41 @@ setTimeout(async () => {
     console.log('WS:', JSON.stringify(got));
     if (!got.welcome) throw new Error('no welcome');
     if (got.snapshot < 1) throw new Error('no snapshot');
+
+    // Phase 1: capture the first snapshot's player list and verify the
+    // new grid-movement fields are present and sane. Old clients don't
+    // read these fields; the server emits them additively.
+    const ws2 = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    let firstSnapshotPlayers = null;
+    await new Promise((resolve, reject) => {
+      const tmo = setTimeout(() => reject(new Error('snapshot timeout')), 8000);
+      ws2.on('open', () => ws2.send(JSON.stringify({ op: 'join', name: 'GridTest' })));
+      ws2.on('message', (raw) => {
+        const m = JSON.parse(raw);
+        if (m.op === 2 && !firstSnapshotPlayers) {
+          firstSnapshotPlayers = m.players;
+          clearTimeout(tmo);
+          ws2.close();
+          resolve();   // <-- snapshot received; we can move on
+        }
+      });
+      ws2.on('error', (e) => { clearTimeout(tmo); reject(e); });
+    });
+    if (!firstSnapshotPlayers || firstSnapshotPlayers.length < 1) {
+      throw new Error('no players in first snapshot');
+    }
+    const me = firstSnapshotPlayers[0];
+    const required = ['tier', 'size', 'gridX', 'gridY', 'maxHp'];
+    for (const f of required) {
+      if (me[f] === undefined) throw new Error(`snapshot missing field: ${f}`);
+    }
+    if (me.tier !== 'scout') throw new Error(`expected tier=scout, got ${me.tier}`);
+    if (me.size !== 2) throw new Error(`expected size=2, got ${me.size}`);
+    if (!Number.isInteger(me.gridX) || me.gridX < 0) throw new Error(`bad gridX: ${me.gridX}`);
+    if (!Number.isInteger(me.gridY) || me.gridY < 0) throw new Error(`bad gridY: ${me.gridY}`);
+    if (me.maxHp !== 100) throw new Error(`expected maxHp=100 (scout), got ${me.maxHp}`);
+    console.log('GRID FIELDS OK: ' + JSON.stringify({ tier: me.tier, size: me.size, gridX: me.gridX, gridY: me.gridY, maxHp: me.maxHp }));
+
     if (!got.closed) throw new Error('no close');
     console.log('SMOKE OK');
     cleanup(0);

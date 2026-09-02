@@ -1,5 +1,10 @@
 // MassWar — render tanks
-import { radiusForMass } from './constants.js';
+// Phase 1 (TZ v0.6 §4.1): tank visual size is driven by the server-
+// supplied `p.size` field (cells per side, 2/3/4/5). The legacy mass-
+// based radius is kept as a fallback for any snapshot that arrives
+// without `size` (e.g. an old server during the upgrade window —
+// shouldn't happen with PROTOCOL_VERSION=1 but defensive).
+import { TILE, radiusForMass } from './constants.js';
 
 export function drawTanks(ctx, camera, state, dt) {
   // sort by y for fake depth
@@ -9,7 +14,10 @@ export function drawTanks(ctx, camera, state, dt) {
     if (!p.alive) continue;
     const sx = p.x - camera.x, sy = p.y - camera.y;
     if (sx < -60 || sy < -60 || sx > camera.viewW + 60 || sy > camera.viewH + 60) continue;
-    const r = radiusForMass(p.mass);
+    // Phase 1: tier-locked radius. Scout 2×2 → 32 px, light 3×3 → 48,
+    // medium 4×4 → 64, heavy 5×5 → 80. Fall back to legacy mass-based
+    // formula for any snapshot missing the new field.
+    const r = p.size ? p.size * TILE / 2 : radiusForMass(p.mass);
 
     // shadow
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -56,8 +64,10 @@ export function drawTanks(ctx, camera, state, dt) {
     ctx.textAlign = 'center';
     ctx.fillText(p.name, 0, -h/2 - 14);
 
-    // HP bar
-    const hpRatio = Math.max(0, Math.min(1, p.hp / 200));
+    // HP bar — use server-supplied maxHp when available (tier-locked),
+    // fall back to 200 (the v0.2 default).
+    const maxHp = p.maxHp || 200;
+    const hpRatio = Math.max(0, Math.min(1, p.hp / maxHp));
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(-r, -h/2 - 8, r * 2, 4);
     ctx.fillStyle = hpRatio > 0.5 ? '#66bb6a' : (hpRatio > 0.25 ? '#ff9800' : '#ff5252');

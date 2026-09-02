@@ -28,7 +28,7 @@ async function main() {
 
   for (let i = 0; i < N; i++) {
     const ws = new WebSocket(`ws://${HOST}:${PORT}/ws`);
-    const c = { ws, name: names[i], id: null, snapshots: 0, peers: new Set(), errors: [] };
+    const c = { ws, name: names[i], id: null, snapshots: 0, peers: new Set(), errors: [], gridChecked: 0, gridBad: 0 };
     clients.push(c);
     await new Promise((res) => {
       ws.on('open', () => ws.send(JSON.stringify({ op: 'join', name: c.name })));
@@ -38,6 +38,16 @@ async function main() {
         if (m.op === 2) {
           c.snapshots++;
           for (const p of m.players) c.peers.add(p.id);
+          // Phase 1 grid-field inline check: every player in the snapshot
+          // must have a valid gridX/gridY (in-bounds, integer, scout tier).
+          // Tiles grid is 125×93. 2×2 tank fits in [0, 123]×[0, 92].
+          for (const p of m.players) {
+            c.gridChecked++;
+            if (typeof p.gridX !== 'number' || typeof p.gridY !== 'number') { c.gridBad++; continue; }
+            if (p.gridX < 0 || p.gridX > 123) { c.gridBad++; continue; }
+            if (p.gridY < 0 || p.gridY > 92)  { c.gridBad++; continue; }
+            if (p.tier !== 'scout') { c.gridBad++; continue; }
+          }
         }
         if (m.op === 6) c.errors.push('full');
       });
@@ -92,12 +102,15 @@ async function main() {
 
   let ok = 0, fail = 0, withFull = 0;
   let avgPeers = 0, totalSnaps = 0;
+  let totalGridChecked = 0, totalGridBad = 0;
   for (const c of clients) {
     if (c.errors.includes('full')) withFull++;
     if (c.id && c.snapshots > 0) {
       ok++;
       avgPeers += c.peers.size;
       totalSnaps += c.snapshots;
+      totalGridChecked += c.gridChecked;
+      totalGridBad += c.gridBad;
     } else fail++;
   }
   avgPeers = ok ? Math.round(avgPeers / ok) : 0;
@@ -107,6 +120,8 @@ async function main() {
   console.log(`  full-rejected:       ${withFull}`);
   console.log(`  avg peers seen:      ${avgPeers}`);
   console.log(`  total snapshots:     ${totalSnaps}`);
+  console.log(`  grid fields checked: ${totalGridChecked}`);
+  console.log(`  grid fields bad:     ${totalGridBad}`);
 
   for (const c of clients) try { c.ws.close(); } catch {}
   // wait a bit for cleanup
@@ -118,6 +133,49 @@ async function main() {
   // pass if at least N-2 connected and most saw other players
   if (ok < N - 2) { console.error('STRESS FAIL: too few clients connected'); process.exit(1); }
   if (avgPeers < Math.max(1, Math.floor(ok / 2))) { console.error('STRESS FAIL: clients do not see each other'); process.exit(1); }
+  if (totalGridBad > 0) { console.error(`STRESS FAIL: ${totalGridBad} player snapshots had invalid grid fields (checked ${totalGridChecked})`); process.exit(1); }
+  if (totalGridChecked < N) { console.error(`STRESS FAIL: only ${totalGridChecked} grid-field checks recorded (expected >= ${N})`); process.exit(1); }
+
+  // Phase 1 grid-field sanity: every player in the snapshot must have
+  // a valid gridX/gridY inside map bounds. The 40 stress clients are
+  // already closed at this point, so we open a fresh WebSocket to grab
+  // a snapshot. Note that the previous "if clients[0].ws not OPEN" guard
+  // was a bug — it silently resolved without doing the check. We now
+  // always open a fresh WS for the GridCheck.
+  await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://${HOST}:${PORT}/ws`);
+    const tmo = setTimeout(() => {
+      try { ws.close(); } catch {}
+      reject(new Error('grid check: no snapshot in 5s'));
+    }, 5000);
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ op: 'join', name: 'GridCheck' }));
+    });
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw);
+      if (m.op !== 2) return;   // skip WELCOME (op 1) and others
+      // Verify all currently-visible players have valid gridX/gridY.
+      // Tiles grid is 125×93 (WORLD_W/TILE × WORLD_H/TILE). 2×2 tank
+      // fits in [0, 124-1]×[0, 93-1] → gridX/gridY up to 123/92.
+      let bad = 0;
+      for (const p of m.players) {
+        if (typeof p.gridX !== 'number' || typeof p.gridY !== 'number') { bad++; continue; }
+        if (p.gridX < 0 || p.gridX > 123) { bad++; continue; }
+        if (p.gridY < 0 || p.gridY > 92)  { bad++; continue; }
+        if (p.tier !== 'scout') { bad++; continue; }
+      }
+      clearTimeout(tmo);
+      try { ws.close(); } catch {}
+      if (bad > 0) {
+        reject(new Error(`grid check: ${bad} player(s) with invalid grid fields`));
+      } else {
+        console.log(`[stress] grid fields valid for all ${m.players.length} players`);
+        resolve();
+      }
+    });
+    ws.on('error', (e) => { clearTimeout(tmo); reject(e); });
+  }).catch((e) => { console.error('STRESS FAIL:', e.message); process.exit(1); });
+
   console.log('STRESS OK');
   process.exit(0);
 }

@@ -1,4 +1,8 @@
 // MassWar — client-side constants (mirror of server)
+// Phase 1: TILE/GRID added so the client renderer can derive a tank's
+// pixel radius from the server-supplied `size` field (cells per side).
+export const TILE = 32;
+export const GRID = TILE;
 export const OP = {
   WELCOME: 1, SNAPSHOT: 2, EVENT: 3, PING: 4,
   INPUT: 10, CHAT: 11, RESPAWN: 12, PONG: 13,

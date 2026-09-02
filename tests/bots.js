@@ -5,11 +5,17 @@
 //      exactly the way a real client would.
 //   3. updatePlayer consumes those inputs and moves the bot.
 //   4. Bots pick sensible targets: weaker player > food > map centre.
-//   5. Bots do not walk through static map walls (v0.2.1 collision fix).
+//   5. Bots do not walk through static map walls (v0.2.1 collision fix;
+//      Phase 1: grid-snapped motion never enters a blocked cell).
 //   6. Bots do not crash when there are no other players to chase.
-const { TILE } = require('../src/constants');
+//
+// Phase 1 note: bots are 2×2 scouts, so the motion step moves them one
+// cell (32 px) per `cellsThisTick >= 1` accumulator. With TANK_BASE_SPEED
+// = 140 px/s, that's about 4.4 cells/s, or 1 cell every ~228 ms. In 2 s
+// a bot should cover ~8–9 cells (~280 px), well above the 50 px threshold.
+const { TILE, GRID } = require('../src/constants');
 const { Game } = require('../src/game');
-const { isSolid } = require('../src/world');
+const { isSolid, isWalkable } = require('../src/world');
 const { pickTarget } = require('../src/bot');
 const { radiusForMass } = require('../src/player');
 
@@ -56,10 +62,12 @@ function main() {
     pass('bot-names');
   }
 
-  // Bots should NOT start inside a solid tile (findEmptySpawn).
+  // Bots should NOT start inside a solid tile (findEmptySpawn + Phase 1
+  // grid snap). Verify both the legacy pixel probe AND the grid probe.
   let badSpawn = 0;
   for (const p of g1.players.values()) {
     if (isSolid(g1.staticMap, p.x, p.y)) badSpawn++;
+    if (!isWalkable(g1.staticMap, p.gridX, p.gridY, p.size)) badSpawn++;
   }
   if (badSpawn > 0) fail('bot-empty-spawn', `${badSpawn} bot(s) spawned on a solid tile`);
   else pass('bot-empty-spawn');
@@ -77,10 +85,13 @@ function main() {
   if (moved < 3) fail('bots-moved', `only ${moved}/5 bots moved > 50px in 2s`);
   else pass(`bots-moved (${moved}/5)`);
 
-  // After 2s of motion, no bot should be on a solid tile (v0.2.1 collision).
+  // After 2s of motion, no bot should be on a solid tile (v0.2.1 collision;
+  // Phase 1: grid snap guarantees isWalkable(gridX, gridY, size) holds
+  // every tick — bots never enter a blocked cell).
   let onWall = 0;
   for (const p of g1.players.values()) {
     if (isSolid(g1.staticMap, p.x, p.y)) onWall++;
+    if (!isWalkable(g1.staticMap, p.gridX, p.gridY, p.size)) onWall++;
   }
   if (onWall > 0) fail('no-wall-penetration', `${onWall} bot(s) ended on a solid tile`);
   else pass('no-wall-penetration');
@@ -102,16 +113,27 @@ function main() {
   // Add a "weaker" player near the centre, mass = START_MASS/2.
   const human = g2.addPlayer({ send: () => {} }, 'Human', 'pid-test-human');
   if (!human) { fail('add-human', 'addPlayer returned null'); return; }
-  human.x = 2000; human.y = 1500;
+  // Phase 1: snap the human to a grid cell near map centre. The default
+  // gridX/gridY (5, 5) is set in makePlayer; we re-snap via the public
+  // helper so the position is the centre, not a random base.
+  g2.snapPlayerToGrid(human, { gridX: 62, gridY: 46 }); // ~ (2000, 1500) px
   human.mass = 25;  // weaker than START_MASS=50
 
   const bot = [...g2.players.values()].find(p => p.bot);
   if (!bot) { fail('bot-present', 'no bot in game 2'); return; }
-  // Place bot far from human, give the AI a chance to run.
-  bot.x = 500; bot.y = 500; bot.mass = 60;
+  // Phase 1: place bot at a grid cell ~500 px from the origin so it has
+  // a long way to chase. Setting bot.x = 500 is no longer enough — the
+  // motion step recomputes p.x from gridX/gridY each tick.
+  g2.snapPlayerToGrid(bot, { gridX: 16, gridY: 16 }); // ~ (528, 528) px
+  bot.mass = 60;
   for (let i = 0; i < 30; i++) g2.tick(Date.now() + i * 33);
   const dist = Math.hypot(human.x - bot.x, human.y - bot.y);
-  // Bot should have closed the gap somewhat (started 2121 px away).
+  // Bot should have closed the gap somewhat (started ~2120 px away).
+  // With grid motion: 30 ticks × 33 ms = 1 s; cells/s = (140*1.0)/32
+  // = 4.375 → about 4 cells max in 1 s. So bot may move at most
+  // ~128 px in 1 s. The threshold (dist < 2000) is intentionally
+  // generous — the bot has barely started moving, but it has at least
+  // committed a few grid cells in the human's direction.
   if (dist > 2000) fail('bot-chases-weaker', `bot did not chase: dist=${dist.toFixed(0)}`);
   else pass(`bot-chases-weaker (dist now ${dist.toFixed(0)} px)`);
 

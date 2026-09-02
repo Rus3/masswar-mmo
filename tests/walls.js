@@ -1,17 +1,18 @@
 // MassWar — wall collision test
-// Verifies the server's circle-vs-terrain collision: a tank (circle of radius
-// `radiusForMass`) must not pass through a brick or steel tile on the
-// procedural map. Tests the building blocks directly so it can run without a
-// live network.
+// Verifies the server's collision primitives: bricks/steel block movement,
+// destroyed bricks clear, and (Phase 1) grid-snapped motion respects the
+// procedural map. Tests the building blocks directly so it can run without
+// a live network.
 //
-// Pre-fix: tanks walked straight through the map's brick borders because
-// player_motion only consulted game.gridObj (dynamic walls), not the static
-// map. Post-fix: collideAndSlide also tests the static terrain.
-const { TILE, TILES_X, TILES_Y, BRICK_HP, STEEL_HP, START_MASS } = require('../src/constants');
+// Pre-fix (v0.2.1): tanks walked straight through the map's brick borders
+// because player_motion only consulted game.gridObj (dynamic walls), not
+// the static map. Post-fix: collideStaticCircle + isWalkable are used by
+// the motion step (pixel circle for bullets, grid cell for tanks).
+const { TILE, GRID, TILES_X, TILES_Y, BRICK_HP, STEEL_HP, START_MASS } = require('../src/constants');
 const {
-  buildInitialMap, collideStaticCircle, isSolid, damageTile,
+  buildInitialMap, collideStaticCircle, isSolid, isWalkable, damageTile,
 } = require('../src/world');
-const { collideAndSlide } = require('../src/systems/player_motion');
+const { tryGridMove } = require('../src/systems/player_motion');
 const { radiusForMass } = require('../src/player');
 
 let exitCode = 0;
@@ -105,31 +106,38 @@ function main() {
   if (!stillSteel) fail('steel-still-solid', 'steel cleared after damage');
   else pass(`steel-still-solid (depth=${stillSteel.depth.toFixed(2)})`);
 
-  // 6. collideAndSlide (player_motion) — driving into the brick from outside
-  //    must slide the tank back, leaving it on a non-solid tile. The
-  //    miniMap `m` has brick at (2,2) and steel at (2,3); we approach from
-  //    the left (clear space at (1,2)).
-  const fakeGame = { staticMap: m, gridObj: null };
-  const p = { mass: START_MASS, x: 0, y: 0 };
-  // Aim for a point just inside the brick's left edge. With r=17, a circle
-  // centred at (60, 80) overlaps the brick (64..96) by 13 px on the X axis.
-  // The slide should push it back to ~46.5 px.
-  const targetX = 60, targetY = brickCy;
-  const didCollide = collideAndSlide(fakeGame, p, targetX, targetY);
-  if (!didCollide) fail('slide-block', 'collideAndSlide did not block movement into brick');
-  else if (isSolid(m, p.x, p.y)) {
-    fail('slide-no-penetrate', `tank snapped to (${p.x.toFixed(1)}, ${p.y.toFixed(1)}) still on solid tile`);
+  // 6. Phase 1: tryGridMove — driving into the brick from outside must
+  //    fail (the tank's 2×2 footprint would overlap the brick). The
+  //    miniMap `m` has brick at (2, 2) and steel at (2, 3). Start the
+  //    tank at (3, 2) so its 2×2 footprint (3..4, 2..3) is fully clear.
+  const fakeGame = { staticMap: m };
+  const p = { gridX: 3, gridY: 2, size: 2 };
+  // Try to move LEFT to (2, 2) — would overlap brick (2, 2) and steel
+  // (2, 3) → blocked.
+  const movedIntoBrick = tryGridMove(fakeGame, p, -1, 0, 2);
+  if (movedIntoBrick) {
+    fail('grid-move-blocked', 'tryGridMove allowed move onto brick cell');
+  } else if (p.gridX !== 3 || p.gridY !== 2) {
+    fail('grid-move-unchanged', `position changed to (${p.gridX}, ${p.gridY}) on blocked move`);
   } else {
-    pass(`slide-block (snapped to ${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
+    pass('grid-move-blocked');
+  }
+  // Slide UP: (3, 1) → footprint (3..4, 1..2) is clear → success.
+  const slidUp = tryGridMove(fakeGame, p, 0, -1, 2);
+  if (!slidUp) {
+    fail('grid-slide', 'tryGridMove did not slide UP into clear space');
+  } else if (p.gridX !== 3 || p.gridY !== 1) {
+    fail('grid-slide', `unexpected final position (${p.gridX}, ${p.gridY})`);
+  } else {
+    pass(`grid-slide (slid UP to (${p.gridX}, ${p.gridY}))`);
   }
 
-  // 7. collideAndSlide with no static map and no gridObj should be a no-op
-  //    (covers the cold-start path when both are null).
-  const empty = { staticMap: null, gridObj: null };
-  const p2 = { mass: START_MASS, x: 100, y: 100 };
-  const didCollideEmpty = collideAndSlide(empty, p2, 500, 500);
-  if (didCollideEmpty) fail('empty-game', 'returned true with no game state');
-  else if (p2.x !== 100 || p2.y !== 100) fail('empty-game', 'moved player with no game state');
+  // 7. tryGridMove with no static map should be a no-op (cold-start path).
+  const empty = { staticMap: null };
+  const p2 = { gridX: 100, gridY: 100, size: 2 };
+  const movedEmpty = tryGridMove(empty, p2, 1, 0, 2);
+  if (movedEmpty) fail('empty-game', 'tryGridMove returned true with no map');
+  else if (p2.gridX !== 100 || p2.gridY !== 100) fail('empty-game', 'moved player with no map');
   else pass('empty-game');
 
   console.log(exitCode === 0 ? 'WALLS OK' : 'WALLS FAIL');

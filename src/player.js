@@ -1,9 +1,11 @@
 // MassWar — player / tank
 const {
   TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TURRET_TURN_RATE,
+  GRID,
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,
   MASS_RADIUS_MIN, MASS_RADIUS_PER_MASS, MASS_RADIUS_MAX,
   MASS_SPEED_PENALTY_PER, RESPAWN_INVUL_MS, RESPAWN_MASS, BUILD,
+  TANK_TIERS, DEFAULT_TANK_TIER,
 } = require('./constants');
 
 let _id = 0;
@@ -43,21 +45,54 @@ function randomColor() {
 
 function makePlayer(name, pid) {
   const id = nextId();
+  const tier = DEFAULT_TANK_TIER;
+  const tierData = TANK_TIERS[tier];
+  // Default to (5, 5) as a safe-ish spawn cell. Game.addPlayer / actualRespawn
+  // re-snap to a valid walkable cell near the assigned base before the first
+  // tick, so this initial value only matters for the brief moment between
+  // makePlayer() and the first grid-snap pass.
+  const gridX = 5;
+  const gridY = 5;
+  const size = tierData.size;
+  const px = gridX * GRID + (size * GRID) / 2;
+  const py = gridY * GRID + (size * GRID) / 2;
   return {
     id,
     name: (name && String(name).slice(0, 18)) || randomName(),
+    // Body visual color (hex). Used by the client sprite; server stores it
+    // and re-emits on WELCOME. Distinct from `branch` (the 3×3 specialisation
+    // — see TZ §4.2; null in Phase 1, set in Phase 3).
     color: randomColor(),
+    // 3×3 color branch (green / blue / red — TZ §4.2). null while the tank
+    // is a 2×2 scout. Phase 3 sets this when a player upgrades to light.
+    branch: null,
     // persistent id (optional, server-side only — used for reconnect slot)
     pid: pid || undefined,
-    // physics
-    x: 200 + Math.random() * 200,
-    y: 200 + Math.random() * 200,
+    // Phase 1: tier + size (cells per side). `size` is duplicated on the
+    // object for hot-path access; the canonical source is TANK_TIERS[tier].
+    tier,
+    size,
+    // Phase 1: grid-snapped position. `px` / `py` are the pixel center of
+    // the tank; `x` / `y` are kept as legacy aliases for the existing
+    // collision / combat code paths. Grid movement mutates only gridX/Y
+    // then re-derives px/py + x/y each tick.
+    gridX, gridY,
+    px, py,
+    x: px, y: py,    // legacy aliases (kept for combat / collision in Phase 1)
     vx: 0, vy: 0,
     facing: 0,             // body facing: 0=up,1=right,2=down,3=left (rad)
     turret: 0,             // turret angle (rad)
     // combat
-    hp: START_HP,
-    mass: START_MASS,
+    hp: tierData.hp,        // initial HP from tier
+    maxHp: tierData.hp,     // tier-locked; legacy mass scaling no longer used
+    mass: START_MASS,       // kept for legacy mass-based items / fire-cost
+    // Phase 1: fractional-cell accumulator for grid movement. The motion
+    // step adds `cellsPerSec * dt` each tick and consumes 1 cell whenever
+    // the accumulator crosses 1. Initialised to a small random fraction
+    // so a fleet of bots spawned in lockstep desyncs over time (otherwise
+    // they'd all snap on the same tick and the network would see an
+    // unnatural burst of identical moves).
+    cellAccum: Math.random(),
     kills: 0,
     deaths: 0,
     score: 0,
@@ -89,21 +124,38 @@ function makePlayer(name, pid) {
   };
 }
 
-function radiusForMass(mass) {
+// Phase 1: tank size drives the visual radius. scout 2×2 → r=32 px,
+// light 3×3 → 48 px, medium 4×4 → 64 px, heavy 5×5 → 80 px. `p` is
+// optional — when omitted, falls back to the legacy mass formula
+// (used by tests that construct bare p objects without a tier).
+function radiusForMass(mass, p) {
+  if (p && p.size) return p.size * GRID / 2;
   return Math.min(MASS_RADIUS_MAX, MASS_RADIUS_MIN + mass * MASS_RADIUS_PER_MASS);
 }
 
-function speedForMass(mass) {
+// Phase 1: speed comes from the tier multiplier, not from mass. Heavy
+// tanks (5×5) are 50% of TANK_BASE_SPEED, scout 100%, etc. `p` optional.
+function speedForMass(mass, p) {
+  if (p && p.tier && TANK_TIERS[p.tier]) {
+    return TANK_BASE_SPEED * TANK_TIERS[p.tier].speed;
+  }
   const penalty = mass * MASS_SPEED_PENALTY_PER;
   return TANK_BASE_SPEED * Math.max(0.4, 1 - penalty);
 }
 
-function maxHpForMass(mass) {
+// Phase 1: max HP is tier-locked. `p` optional for legacy callers.
+function maxHpForMass(mass, p) {
+  if (p && p.tier && TANK_TIERS[p.tier]) {
+    return TANK_TIERS[p.tier].hp;
+  }
   return START_HP + mass * MAX_HP_FROM_MASS;
 }
 
+// Effective speed: tier-locked, with powerup modifiers from `effects`.
+// (Powerup speeds are still on the table — see TZ §11.4 for the v0.6
+// list; they are additive on the tier speed.)
 function effectiveSpeed(player) {
-  let s = speedForMass(player.mass);
+  let s = speedForMass(player.mass, player);
   if (player.effects.speed && player.effects.speed > Date.now()) s *= 1.45;
   if (player.effects.shield && player.effects.shield > Date.now()) s *= 0.85;
   return s;
@@ -128,19 +180,34 @@ function applyDamage(player, dmg) {
 function addMass(player, m) {
   player.mass = Math.max(START_MASS * 0.5, player.mass + m);
   // cap HP to current max
-  const maxHp = maxHpForMass(player.mass);
+  const maxHp = maxHpForMass(player.mass, player);
   if (player.hp > maxHp) player.hp = maxHp;
 }
 
-function respawn(player, x, y) {
-  player.x = x; player.y = y;
+// Phase 1: respawn takes a grid cell (top-left of the tank's N×N box) and
+// recomputes the pixel center. The caller is responsible for picking a
+// walkable cell (Game.actualRespawn / Game.addPlayer both do an
+// isWalkable() scan before calling). `gridX, gridY` are the top-left cell;
+// `p.px, p.py` become the center, and `p.x, p.y` are kept as legacy aliases.
+function respawn(player, gridX, gridY) {
+  const size = player.size || TANK_TIERS[player.tier || DEFAULT_TANK_TIER].size;
+  player.gridX = gridX;
+  player.gridY = gridY;
+  player.px = gridX * GRID + (size * GRID) / 2;
+  player.py = gridY * GRID + (size * GRID) / 2;
+  player.x = player.px;
+  player.y = player.py;
   player.vx = 0; player.vy = 0;
-  player.hp = START_HP;
+  player.hp = player.maxHp;
   player.mass = RESPAWN_MASS;
   player.alive = true;
   player.invulUntil = Date.now() + RESPAWN_INVUL_MS;
   player.spawnAt = Date.now();
   player.effects = {};
+  // Reset the cell accumulator so a freshly-respawned tank doesn't
+  // immediately spend a fractional-cell credit left over from a prior
+  // life.
+  player.cellAccum = 0;
 }
 
 module.exports = {

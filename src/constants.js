@@ -11,6 +11,26 @@ const WALL_TILE = 32;          // wall tile = TILE (square brick)
 const TILES_X = Math.floor(WORLD_W / TILE);  // 125
 const TILES_Y = Math.floor(WORLD_H / TILE);  // 93
 
+// ─── Grid (Phase 1: TZ v0.6 §3.2 + §4.1) ────────────────────────────────
+// 1 grid cell = TILE px. Tanks occupy an integer number of cells
+// (scout 2×2, light 3×3, medium 4×4, heavy 5×5 — see TANK_TIERS below).
+// This is the foundation for grid-snapped movement, building, worms,
+// sand, and sharding (Phases 1–10). TILE remains the px-side alias; GRID
+// is the semantic name to use in player/world/systems code going forward.
+const GRID = TILE;
+
+// ─── Tank Tiers (TZ v0.6 §4.1) ─────────────────────────────────────
+// 4 fixed sizes. All tanks start as 'scout' (2×2). Upgrading to light /
+// medium / heavy is a Phase 3 mechanic — for Phase 1 we only define the
+// constants and initialise every player as scout.
+const TANK_TIERS = {
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0 },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000 },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000 },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000 },
+};
+const DEFAULT_TANK_TIER = 'scout';
+
 // ─── Server loop ──────────────────────────────────────────────────────────
 const TICK_HZ = 30;            // server tick rate
 const TICK_MS = 1000 / TICK_HZ;
@@ -131,7 +151,8 @@ const BUILD = {
 
 module.exports = {
   PROTOCOL_VERSION,
-  WORLD_W, WORLD_H, TILE, WALL_TILE, TILES_X, TILES_Y,
+  WORLD_W, WORLD_H, TILE, GRID, WALL_TILE, TILES_X, TILES_Y,
+  TANK_TIERS, DEFAULT_TANK_TIER,
   TICK_HZ, TICK_MS, SNAPSHOT_HZ, SNAPSHOT_MS, MAX_PLAYERS,
   TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TURRET_TURN_RATE,
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,

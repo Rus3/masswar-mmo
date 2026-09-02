@@ -171,6 +171,33 @@ function collideStaticCircle(staticMap, cx, cy, r) {
   return best;
 }
 
+// Phase 1: can a tank of the given `size` (cells per side, e.g. 2 for
+// scout, 3 for light, 4/5 for medium/heavy) occupy the (size × size)
+// square whose top-left cell is (gridX, gridY)? Returns false if the
+// map is missing, the square would run off the map, or any cell inside
+// the square is a blocking tile (brick=1, steel=2, water=3). Trees and
+// sand pass — they are visually busy but do not block grid movement.
+// This is the core grid-movement primitive used by player_motion.js
+// (and later by build-place for the 3×3 key-flag in Phase 3).
+function isWalkable(map, gridX, gridY, size) {
+  if (!map || typeof size !== 'number' || size < 1) return false;
+  if (gridX < 0 || gridY < 0) return false;
+  if (gridX + size > TILES_X || gridY + size > TILES_Y) return false;
+  const tiles = map.tiles;
+  for (let dy = 0; dy < size; dy++) {
+    const row = (gridY + dy) * TILES_X;
+    for (let dx = 0; dx < size; dx++) {
+      const t = tiles[row + gridX + dx];
+      // 1 = brick, 2 = steel, 3 = water — all block. (Tree=4 / sand=2 in
+      // the v0.6 numbering would be tile=2 / 1; current procedural map
+      // uses 0/1/2/3/4 so we explicitly enumerate the blockers.)
+      if (t === 1 || t === 2 || t === 3) return false;
+    }
+  }
+  return true;
+}
+
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
+  isWalkable,
 };

@@ -3,7 +3,6 @@
 const {
   WORLD_W, WORLD_H, TILE, BRICK_HP,
   MINE_RADIUS_DMG, MINE_DMG, BULLET_SPEED,
-  KNOCKBACK_PUSH_PX,
   EV,
 } = require('../constants');
 const { stepBullet } = require('../bullet');
@@ -11,8 +10,12 @@ const { damageWall, TYPE_MINE } = require('../wall');
 const { isSolid, damageTile } = require('../world');
 const { radiusForMass, applyDamage, addMass } = require('../player');
 
-// Clamp player position to map bounds (TILE..WORLD_W-TILE, TILE..WORLD_H-TILE).
-// Used after knockback/recoil impulses so we never leave the playable area.
+// Phase 1: knockback is no longer applied to players — grid-snapped
+// motion has no positional "push back" (the tank is either at a cell
+// or it isn't). The KNOCKBACK_PUSH_PX constant is kept in
+// src/constants.js (and remains exported) so PROTOCOL_VERSION stays 1;
+// a proper grid-bump comes in Phase 9 combat tuning. clampToMap is
+// kept here as a helper for that future phase (no current callers).
 function clampToMap(p) {
   if (p.x < TILE) p.x = TILE;
   else if (p.x > WORLD_W - TILE) p.x = WORLD_W - TILE;
@@ -76,7 +79,10 @@ function bulletsVsPlayers(game) {
     let hit = null;
     for (const p of game.players.values()) {
       if (!p.alive || p.id === b.owner) continue;
-      const r = radiusForMass(p.mass);
+      // Phase 1: pass p so radiusForMass uses the tier-locked size
+      // (scout r=32, light r=48, medium r=64, heavy r=80) instead of
+      // the legacy mass-based agar.io radius.
+      const r = radiusForMass(p.mass, p);
       const dx = p.x - b.x, dy = p.y - b.y;
       if (dx*dx + dy*dy < r*r) { hit = p; break; }
     }
@@ -90,13 +96,7 @@ function bulletsVsPlayers(game) {
     b.hp--;
     if (b.hp <= 0) game.bullets.splice(i, 1);
     game.emitEvent({ t: EV.HIT, x: b.x, y: b.y, by: b.owner, on: hit.id, dmg: Math.round(taken) });
-    // Knockback: push victim along bullet velocity direction (per-bullet).
-    if (taken > 0) {
-      const sp = Math.hypot(b.vx, b.vy) || BULLET_SPEED;
-      hit.x += (b.vx / sp) * KNOCKBACK_PUSH_PX;
-      hit.y += (b.vy / sp) * KNOCKBACK_PUSH_PX;
-      clampToMap(hit);
-    }
+    // Phase 1: knockback removed — see comment at top of file.
     if (hit.hp <= 0) {
       game.killPlayer(hit, game.players.get(b.owner), b);
     }
@@ -114,7 +114,8 @@ function tickMines(game) {
     let triggered = null;
     for (const p of game.players.values()) {
       if (!p.alive) continue;
-      const r = radiusForMass(p.mass);
+      // Phase 1: tier-locked radius (see comment in bulletsVsPlayers).
+      const r = radiusForMass(p.mass, p);
       const dx = p.x - (w.x + w.w/2), dy = p.y - (w.y + w.h/2);
       if (dx*dx + dy*dy < (r + w.w/2) * (r + w.h/2)) { triggered = p; break; }
     }
@@ -129,13 +130,7 @@ function tickMines(game) {
       const dx = victim.x - cx, dy = victim.y - cy;
       if (dx*dx + dy*dy < MINE_RADIUS_DMG * MINE_RADIUS_DMG) {
         const taken = applyDamage(victim, MINE_DMG);
-        // Knockback: push victim radially outward from mine center.
-        if (taken > 0) {
-          const sp = Math.hypot(dx, dy) || 1;
-          victim.x += (dx / sp) * KNOCKBACK_PUSH_PX;
-          victim.y += (dy / sp) * KNOCKBACK_PUSH_PX;
-          clampToMap(victim);
-        }
+        // Phase 1: knockback removed — see comment at top of file.
         if (victim.hp <= 0) game.killPlayer(victim, null, null);
       }
     }
