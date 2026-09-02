@@ -1,8 +1,10 @@
 # MassWar — Roadmap
 
-## v0.2.2 — Patches (post v0.2.1)
+> **Последняя ревизия**: 2026-09-02 23:10 PKT. TZ.md v0.6 (все 10 §14 Q резолвлены). Implementation Plan Phase 0..11 готов.
 
-- [x] **Dumb tank AI (bots)** — server-side AI players driven by
+## v0.2.2 - Patches (post v0.2.1)
+
+- [x] **Dumb tank AI (bots)** - server-side AI players driven by
       `src/bot.js`. Each bot is a regular `Player` record with
       `bot: true`; the same motion / collision / combat / snapshot
       path runs for them as for humans. `BOTS=N` env var spawns N bots
@@ -13,9 +15,9 @@
       across 5 cases (spawn, motion, target selection, empty world,
       snapshot integration).
 
-## v0.2.1 — Patches (post v0.2.0)
+## v0.2.1 - Patches (post v0.2.0)
 
-- [x] **Tank collides with static map terrain (brick/steel)** — pre-fix tanks
+- [x] **Tank collides with static map terrain (brick/steel)** - pre-fix tanks
       walked through the procedural map borders and corner bases; bullets
       already respected them via `world.isSolid`. New
       `world.collideStaticCircle()` + extended `player_motion.collideAndSlide`
@@ -23,7 +25,7 @@
       (brick/steel detection, in-tile hit, outside miss, destroyed-brick
       clears, steel stays solid, slide response, cold-start no-op).
 
-## v0.1 — MVP (done 2026-09-01)
+## v0.1 - MVP (done 2026-09-01)
 - 30 Hz tick, 15 Hz snapshot
 - 100 players
 - Agar.io mass + Battle City walls
