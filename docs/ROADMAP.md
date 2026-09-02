@@ -1,5 +1,18 @@
 # MassWar — Roadmap
 
+## v0.2.2 — Patches (post v0.2.1)
+
+- [x] **Dumb tank AI (bots)** — server-side AI players driven by
+      `src/bot.js`. Each bot is a regular `Player` record with
+      `bot: true`; the same motion / collision / combat / snapshot
+      path runs for them as for humans. `BOTS=N` env var spawns N bots
+      at non-solid tiles via `Game.spawnBots()`. AI is intentionally
+      simple: pick target (weaker player → food → centre), write
+      8-way move + FIRE flags, `updatePlayer` does the rest. Skips
+      threats (mass > 1.3 × own). `tests/bots.js` covers 12 assertions
+      across 5 cases (spawn, motion, target selection, empty world,
+      snapshot integration).
+
 ## v0.2.1 — Patches (post v0.2.0)
 
 - [x] **Tank collides with static map terrain (brick/steel)** — pre-fix tanks
