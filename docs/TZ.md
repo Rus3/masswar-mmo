@@ -1,7 +1,7 @@
 # MassWar — Техническое Задание v0.3
 
-> **Версия**: v0.4 (5/10 вопросов TZ v0.3 §14 резолвлены юзером 02.09.2026)
-> **Предыдущие**: v0.3 (объединённая — TZ v0.2 + структура Tank Wars pitch)
+> **Версия**: v0.5 (Concept Art integration + 5 design refinements)
+> **Предыдущие**: v0.4 (5/10 вопросов TZ v0.3 §14 резолвлены юзером 02.09.2026), v0.3 (объединённая — TZ v0.2 + структура Tank Wars pitch)
 > **Дата**: 2026-09-02
 > **Проект**: `Z:\_Tanks\` (MassWar)
 > **Автор концепта**: Дядя Руслан
@@ -63,10 +63,10 @@
 ### 3.2. Карта острова
 - **Сетка 32×32 px** (1 клетка = 32 px).
 - Размер острова: **128×128 клеток** (≈ 4096×4096 px).
-- **Твёрдая земля** (≈ 60% площади) — основная зона строительства и боёв.
-- **Песок** (≈ 30%) — по периметру и в случайных пустошах внутри.
-- **Вода** (≈ 5%) — непроходимая зона.
-- **Декорации** (≈ 5%) — камни, кусты. Блокируют движение, ломаются пулями.
+- **Твёрдая земля** (≈ **1%** площади) — **маленький островок** посреди бесконечных песков. (РЕФАЙНМЕНТ v0.5, дизайн-сессия 22:20 PKT: было 60%, **стало 1%** — земля редкость, **Dune-стиль**.)
+- **Песок** (≈ **99%** карты острова + бесконечное окружение) — основная среда. Тяжёлые танки тонут, лёгкие проезжают, черви охотятся.
+- **Вода** (≈ 0% — убрана, т.к. земля уже остров в океане песка).
+- **Декорации** (камни, кусты) — блокируют движение, ломаются пулями.
 - **Процедурная генерация** (seeded RNG, детерминированная выдача).
 
 ### 3.3. Пространственное разбиение (AOI)
@@ -179,12 +179,29 @@
 - **Coin** — спавнятся автоматически.
 
 **Слой 1 (Volumetric / Obstacle)** — блокируют движение:
-- **Wall (стена)** 1×1 — 10 ресурсов за 1 HP. **Макс. 1 000 000 HP**.
-- **Door (дверь)** 1×1 — 100 ресурсов за 1 HP (×10 к цене). Открывается ключом-флагом владельца.
+- **Wall (стена)** 1×1 — 10 ресурсов за 1 HP. **Прокачиваемая** (РЕФАЙНМЕНТ v0.5):
+  - **Макс. `hp_max` зависит от builder-tier построившего игрока**:
+    - Танк 2×2 (Scout): 1 000
+    - Танк 3×3 (Light): 1 000
+    - Танк 4×4 (Medium): 1 000 000
+    - Танк 5×5 (Heavy): **10 000 000 000** (10B, BigInt)
+  - **Initial `hp`** = `hp_max` при постройке
+  - **Ступенчатая прокачка**: тратишь ресурсы → увеличиваешь `hp_max` (не `hp`).
+    - 1 ресурс = +1 HP к `hp_max`
+    - 10 ресурсов = +10 HP (ступень ×10)
+    - 100 = +100, 1000 = +1000
+  - **Прокачка разрешена только владельцу** стены.
+- **Door (дверь)** 1×1 — 100 ресурсов за 1 HP (×10 к цене). Открывается ключом-флагом владельца. Также прокачиваемая (×10 к hp_max владельца).
 - **Factory (фабрика)** 2×2 — 1000 ресурсов. Запасная точка респавна.
 - **Gun (турель)** 1×1 — 500 ресурсов. Стреляет в радиусе 4 клеток.
-- **Mine (шахта)** 2×2 — 2000 ресурсов. Генерирует 1 ресурс/мин.
+- **Mine (шахта)** 2×2 — 2000 ресурсов. Генерирует **1 ресурс/мин** (подтверждено).
 - **Bot-Factory (завод ботов)** 3×3 — 10 000 ресурсов. Спавнит Scout-бота каждые 30 сек.
+
+#### 6.1.1. Лечилки (Healing) — РЕФАЙНМЕНТ v0.5
+- **НЕ ремонтируют урон**, а **увеличивают `hp_max`** (Вариант Б по выбору юзера).
+- Доступны как consumable item или постройка-аптечка.
+- Работают **только на целых стенах** (`hp == hp_max`).
+- **Игнорируют чужие стены** (нельзя лечить вражеские стены → бессмысленный эксплойт).
 
 ### 6.2. Уничтожение
 
@@ -357,6 +374,65 @@
 - **Object Pooling**: пули/частицы не создаются/удаляются, переиспользуются.
 - **Delta Compression**: передача только изменений (не всего состояния).
 - **AOI через QuadTree** (v1.0, не MVP).
+
+### 11.5. HP = BigInt (РЕФАЙНМЕНТ v0.5)
+- **Стены 5×5 могут иметь до 10 000 000 000 HP** (10B) — не влезает в Number.MAX_SAFE_INTEGER (2⁵³ ≈ 9×10¹⁵ — на самом деле влезает, но JS-арифметика теряет точность после 2⁵³).
+- **В БД**: `BIGINT NOT NULL` (PostgreSQL).
+- **В JS runtime**: `BigInt` тип.
+- **В JSON-протоколе**: **строка** (например `"10000000000"`), клиент парсит обратно через `BigInt()`.
+- **На клиенте рендер**: упрощённый HP-бар (логарифмическая шкала или % от hp_max), чтобы не показывать 13-значные числа.
+
+### 11.6. Реляционная БД (РЕФАЙНМЕНТ v0.5)
+- **Песок — отсутствие записи** в таблице (не enum, а `NULL` = sand, `0` = empty, `1` = ground, `2` = wall и т.д.).
+- **Схема**:
+
+```sql
+-- 1. Острова
+CREATE TABLE islands (
+  id BIGSERIAL PRIMARY KEY,
+  seed INTEGER NOT NULL,
+  created_at TIMESTAMP DEFAULT NOW(),
+  player_count INTEGER DEFAULT 0,
+  active BOOLEAN DEFAULT TRUE
+);
+
+-- 2. Объекты на острове (всё, что не песок)
+CREATE TABLE island_objects (
+  id BIGSERIAL PRIMARY KEY,
+  island_id BIGINT NOT NULL REFERENCES islands(id) ON DELETE CASCADE,
+  type SMALLINT NOT NULL,          -- 1=ground, 2=wall, 3=door, 4=mine, 5=spawn, ...
+  local_x SMALLINT NOT NULL,         -- 0..127
+  local_y SMALLINT NOT NULL,         -- 0..127
+  layer SMALLINT NOT NULL,           -- 0=flat, 1=volumetric
+  hp BIGINT NOT NULL DEFAULT 0,
+  hp_max BIGINT NOT NULL DEFAULT 0,
+  owner_id BIGINT,
+  meta JSONB,                        -- {kind, color, hp, etc}
+  updated_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX idx_obj_island_pos ON island_objects(island_id, local_x, local_y);
+CREATE INDEX idx_obj_owner ON island_objects(owner_id);
+
+-- 3. Игроки
+CREATE TABLE players (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(20) NOT NULL,
+  color VARCHAR(7),
+  tier VARCHAR(10) DEFAULT 'scout',  -- scout/light/medium/heavy
+  branch VARCHAR(10) DEFAULT 'green',-- green/blue/red
+  inventory JSONB DEFAULT '{}',      -- {uranium:0,plutonium:0,thorium:0}
+  vault JSONB DEFAULT '{}',          -- per-island vault
+  home_island BIGINT REFERENCES islands(id),
+  kills INT DEFAULT 0,
+  deaths INT DEFAULT 0,
+  last_seen TIMESTAMP DEFAULT NOW()
+);
+```
+
+- **Песок не хранится** — `island_objects` хранит только непустые клетки (sparse representation).
+- **При запросе карты**: `SELECT * FROM island_objects WHERE island_id = ?` → reconstruct map в RAM.
+- **При постройке**: `INSERT INTO island_objects (..., local_x, local_y) VALUES (...)`.
+- **При уничтожении**: `DELETE FROM island_objects WHERE ...`.
 
 ---
 
