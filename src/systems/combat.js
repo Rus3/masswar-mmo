@@ -1,5 +1,5 @@
 // MassWar — server: combat step (bullets step, bullet vs walls/players, mines).
-// Pure module. Mutates game.bullets, game.items (death-drop squares), and players.
+// Pure module. Mutates game.bullets, game.walls, and players.
 const {
   WORLD_W, WORLD_H, TILE, BRICK_HP,
   MINE_RADIUS_DMG, MINE_DMG, BULLET_SPEED,
@@ -10,7 +10,6 @@ const { stepBullet } = require('../bullet');
 const { damageWall, TYPE_MINE } = require('../wall');
 const { isSolid, damageTile } = require('../world');
 const { radiusForMass, applyDamage, addMass } = require('../player');
-const { makeDeathSquares } = require('../powerup');
 
 // Clamp player position to map bounds (TILE..WORLD_W-TILE, TILE..WORLD_H-TILE).
 // Used after knockback/recoil impulses so we never leave the playable area.

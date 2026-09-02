@@ -306,6 +306,9 @@ When a player dies (`killPlayer`), `KILL_MASS_FRACTION * mass` is scattered as
 pieces). Other shape kinds (crashers, pentagons, alpha) are never dropped on
 death.
 
+> **Removed in v0.3.0-pre0 (Phase 0)**: Death drops are disabled. Coin drops
+> (Uranium / Plutonium / Thorium) come in Phase 2 — see `docs/TZ.md` §5.2.
+
 ### Wire-format additions
 
 The `items` array in `SNAPSHOT (op:2)` carries shape entries with these
@@ -334,12 +337,18 @@ Alpha-kill is announced through the existing `KILL` event with `on: -1` and
 ### Backward compatibility
 
 - `PROTOCOL_VERSION` remains `1`.
-- `FOOD_COUNT` / `FOOD_MASS_MIN/MAX` / `FOOD_RADIUS` are kept as legacy
+- ~~`FOOD_COUNT` / `FOOD_MASS_MIN/MAX` / `FOOD_RADIUS` are kept as legacy
   aliases in `src/constants.js` (pointing at the new square shape), so any
-  external script that imported them still works.
-- Old `KIND_FOOD` / `makeFood` / `makeDeathFood` exports in `src/powerup.js`
-  are removed; only the new `makeSquare` / `makeDeathSquares` /
-  `KIND_SQUARE`/…/`KIND_ALPHA` symbols are exported.
+  external script that imported them still works.~~ **Removed in v0.3.0-pre0
+  (Phase 0)**: legacy `FOOD_*` aliases are gone along with the rest of the
+  diep.io shape system.
+- **Removed in v0.3.0-pre0 (Phase 0)**: `src/powerup.js` is deleted.
+  `KIND_FOOD` / `KIND_SQUARE` / `KIND_TRIANGLE` / `KIND_CRASHER` /
+  `KIND_PENTAGON` / `KIND_ALPHA` / `KIND_GREEN` / `KIND_AID` / `KIND_POWERUP`
+  no longer exist. `makeFood` / `makeSquare` / `makeDeathSquares` etc. are
+  gone. The coin system (U / P / T, denominations 1 / 10 / 100) is
+  introduced in Phase 2 — see `docs/TZ.md` §5.2.
 - New kinds are purely additive on the wire — old clients see `k: "square"`
   etc. and (if they have a generic renderer) draw nothing; new clients draw
-  them via `public/js/shapes.js`.
+  them via `public/js/shapes.js`. **(Phase 0: `public/js/shapes.js` is also
+  deleted — the entire shape section is gone until Phase 2.)**

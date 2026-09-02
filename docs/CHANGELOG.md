@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.3.0-pre0 — 2026-09-03 (Phase 0: pre-flight)
+
+- **Pre-flight cleanup** — drop diep.io legacy modules before TZ v0.6 refactor.
+- **DELETED**: `src/shapes.js` (server-side diep.io shape AI), `src/powerup.js` (spawnInitial, makeDeathSquares, makeAid, makePowerup, maybeRespawn), `public/js/shapes.js` (client-side shape renderer), `tests/shapes.js` (shape system test).
+- **REMOVED from `src/constants.js`**: all SHAPE_* constants (square/triangle/crasher/pentagon/alpha/green), legacy FOOD_* aliases, AID_*, POWERUP_*, PU_*. Coin system comes in Phase 2.
+- **REMOVED from `src/game.js`**: imports of `spawnInitial`, `makeDeathSquares`, `maybeRespawn`, `updateShapes`. Death drop disabled (no items dropped). Items array starts empty.
+- **`src/systems/items.js`**: `tickPickups` is now a no-op; coin pickups come in Phase 2.
+- **`src/systems/combat.js`**: dropped unused `makeDeathSquares` import.
+- **`public/js/render.js`**: dropped `drawShapes` import + call.
+- **Backup tag**: `v0.2.2-final` (safety net before deletion).
+- PROTOCOL_VERSION=1 unchanged. No opcodes changed. Server still runs on port 8080. Game still playable: tanks + walls + bots + combat, but no food/shapes/aid/powerups on the map (and no death drops). `tests/smoke.js` + `tests/stress.js` (N=40) green.
+
 ## v0.6.0 - 2026-09-02 (TZ v0.6: все 10 §14 Q резолвлены, автономный режим)
 
 ### Автономный режим (юзер отсутствует с 23:10 PKT 02.09.2026)

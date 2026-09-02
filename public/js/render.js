@@ -5,7 +5,6 @@ import { drawWalls, drawMines } from './wall.js';
 import { drawTanks } from './tank.js';
 import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
-import { drawShapes } from './shapes.js';
 import { drawParticles } from './particle.js';
 import { drawDmgFloats } from './dmgfloats.js';
 
@@ -54,8 +53,6 @@ export class Renderer {
     drawMines(ctx, this.camera, this.state);
     // aid + powerups still drawn by drawItems (their kinds are 'aid'/'powerup')
     drawItems(ctx, this.camera, this.state);
-    // diep.io-style shapes (square/triangle/crasher/pentagon/alpha)
-    drawShapes(ctx, this.camera, this.state, t);
     drawTanks(ctx, this.camera, this.state, dt);
     drawBullets(ctx, this.camera, this.state);
     drawParticles(ctx, dt);

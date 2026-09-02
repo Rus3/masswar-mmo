@@ -65,84 +65,17 @@ const MINE_RADIUS_DMG = 80;
 const MINE_DMG = 60;
 
 // ─── Items (shapes / diep.io port) ──────────────────────────────────────
-// Five diep.io-style shape kinds replace the old static food pile.
-// Server-authoritative: all AI (crashers chase, pentagons/alpha shoot) runs in
-// the game tick; clients only render `k` + `x/y/r/m/hp/a` from the snapshot.
-
-const SHAPE_SQUARE_COUNT = 300;
-const SHAPE_SQUARE_MASS_MIN = 1;
-const SHAPE_SQUARE_MASS_MAX = 2;
-const SHAPE_SQUARE_RADIUS = 5;
-
-const SHAPE_TRIANGLE_COUNT = 100;
-const SHAPE_TRIANGLE_MASS_MIN = 3;
-const SHAPE_TRIANGLE_MASS_MAX = 5;
-const SHAPE_TRIANGLE_RADIUS = 7;
-
-const SHAPE_CRASHER_COUNT = 70;
-const SHAPE_CRASHER_MASS_MIN = 4;
-const SHAPE_CRASHER_MASS_MAX = 6;
-const SHAPE_CRASHER_RADIUS = 8;
-const SHAPE_CRASHER_SPEED = 80;   // px/s
-const SHAPE_CRASHER_TURN = 1.5;   // rad/s max turn rate
-const SHAPE_CRASHER_VIEW = 350;   // px — aggro radius
-const SHAPE_CRASHER_DMG = 10;     // contact damage per tick
-const SHAPE_CRASHER_KNOCKBACK = 30; // px rebound on contact
-
-const SHAPE_PENTAGON_COUNT = 25;
-const SHAPE_PENTAGON_MASS_MIN = 8;
-const SHAPE_PENTAGON_MASS_MAX = 12;
-const SHAPE_PENTAGON_RADIUS = 12;
-const SHAPE_PENTAGON_RANGE = 200;   // px
-const SHAPE_PENTAGON_FIRE_HZ = 0.7; // shots/s
-const SHAPE_PENTAGON_DMG = 15;      // per bullet
-
-const SHAPE_ALPHA_COUNT = 1;        // spawned at map center
-const SHAPE_ALPHA_HP = 200;
-const SHAPE_ALPHA_MASS_MIN = 60;
-const SHAPE_ALPHA_MASS_MAX = 80;
-const SHAPE_ALPHA_RADIUS = 25;
-const SHAPE_ALPHA_RANGE = 600;
-const SHAPE_ALPHA_FIRE_HZ = 0.4;
-const SHAPE_ALPHA_DMG = 30;
-const SHAPE_ALPHA_BULLETS = 3;        // spread count
-const SHAPE_ALPHA_SPREAD = 0.18;      // rad half-spread (3 bullets ⇒ ±0.18)
-const SHAPE_ALPHA_RESPAWN_MS = 300000; // 5 min
-
-// Green shapes (×10 mass) — diep.io-style rare pickup.
-const SHAPE_GREEN_COUNT = 5;            // rare, scattered across map
-const SHAPE_GREEN_MASS_MIN = 30;        // ~×10 of triangle (3-5)
-const SHAPE_GREEN_MASS_MAX = 50;
-const SHAPE_GREEN_RADIUS = 10;          // slightly bigger than triangle
-const SHAPE_GREEN_RESPAWN_MS = 60000;   // 60s respawn so they don't farm easily
-
-// Legacy alias — kept so the game module's existing import (DEATH_FOOD_SCATTER)
-// still resolves. Used by alpha-kill reward logic and death scatter.
-const FOOD_COUNT = SHAPE_SQUARE_COUNT;          // legacy, deprecated
-const FOOD_MASS_MIN = SHAPE_SQUARE_MASS_MIN;
-const FOOD_MASS_MAX = SHAPE_SQUARE_MASS_MAX;
-const FOOD_RADIUS = SHAPE_SQUARE_RADIUS;
-const FOOD_RESPAWN_MS = 2500;
-
-const AID_COUNT = 30;
-const AID_HP = 40;
-const AID_RADIUS = 8;
-const AID_RESPAWN_MS = 8000;
-
-const POWERUP_COUNT = 6;
-const POWERUP_RESPAWN_MS = 15000;
-
-// Power-up types
-const PU_SPEED = 'speed';
-const PU_SHIELD = 'shield';
-const PU_DAMAGE = 'damage';
-const PU_RAPID = 'rapid';
-const POWERUP_TYPES = [PU_SPEED, PU_SHIELD, PU_DAMAGE, PU_RAPID];
-const POWERUP_DURATION_MS = 8000;
+// Removed in v0.3.0-pre0 (Phase 0). The diep.io shape system (square /
+// triangle / crasher / pentagon / alpha / green), AID kits, and powerups
+// are gone. The coin system (Uranium / Plutonium / Thorium, denominations
+// 1/10/100) is introduced in Phase 2 — see docs/TZ.md §5.2.
 
 // ─── Death / Respawn ──────────────────────────────────────────────────────
 const KILL_MASS_FRACTION = 0.5; // killer takes 50% of victim's mass
-const DEATH_FOOD_SCATTER = 0.5; // 50% of mass drops as food
+// DEATH_FOOD_SCATTER: legacy 50% drop fraction. Currently unused
+// (death drop is disabled in Phase 0). Phase 2 will reuse this for the
+// 70/30 split (70% of dropped mass on tile, 30% to vault — see TZ §6.3).
+const DEATH_FOOD_SCATTER = 0.5;
 const RESPAWN_INVUL_MS = 4000;  // spawn protection
 const RESPAWN_MASS = 50;        // respawn mass
 
@@ -208,23 +141,6 @@ module.exports = {
   RECOIL_PUSH_PX, KNOCKBACK_PUSH_PX,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL,
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
-  // Shapes (diep.io port)
-  SHAPE_SQUARE_COUNT, SHAPE_SQUARE_MASS_MIN, SHAPE_SQUARE_MASS_MAX, SHAPE_SQUARE_RADIUS,
-  SHAPE_TRIANGLE_COUNT, SHAPE_TRIANGLE_MASS_MIN, SHAPE_TRIANGLE_MASS_MAX, SHAPE_TRIANGLE_RADIUS,
-  SHAPE_CRASHER_COUNT, SHAPE_CRASHER_MASS_MIN, SHAPE_CRASHER_MASS_MAX, SHAPE_CRASHER_RADIUS,
-  SHAPE_CRASHER_SPEED, SHAPE_CRASHER_TURN, SHAPE_CRASHER_VIEW, SHAPE_CRASHER_DMG, SHAPE_CRASHER_KNOCKBACK,
-  SHAPE_PENTAGON_COUNT, SHAPE_PENTAGON_MASS_MIN, SHAPE_PENTAGON_MASS_MAX, SHAPE_PENTAGON_RADIUS,
-  SHAPE_PENTAGON_RANGE, SHAPE_PENTAGON_FIRE_HZ, SHAPE_PENTAGON_DMG,
-  SHAPE_ALPHA_COUNT, SHAPE_ALPHA_HP, SHAPE_ALPHA_MASS_MIN, SHAPE_ALPHA_MASS_MAX, SHAPE_ALPHA_RADIUS,
-  SHAPE_ALPHA_RANGE, SHAPE_ALPHA_FIRE_HZ, SHAPE_ALPHA_DMG, SHAPE_ALPHA_BULLETS, SHAPE_ALPHA_SPREAD,
-  SHAPE_ALPHA_RESPAWN_MS,
-  SHAPE_GREEN_COUNT, SHAPE_GREEN_MASS_MIN, SHAPE_GREEN_MASS_MAX,
-  SHAPE_GREEN_RADIUS, SHAPE_GREEN_RESPAWN_MS,
-  // legacy aliases (food → square) for backward compat with old imports
-  FOOD_COUNT, FOOD_MASS_MIN, FOOD_MASS_MAX, FOOD_RADIUS, FOOD_RESPAWN_MS,
-  AID_COUNT, AID_HP, AID_RADIUS, AID_RESPAWN_MS,
-  POWERUP_COUNT, POWERUP_RESPAWN_MS, POWERUP_TYPES, POWERUP_DURATION_MS,
-  PU_SPEED, PU_SHIELD, PU_DAMAGE, PU_RAPID,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
   OP, EV, INPUT, BUILD,

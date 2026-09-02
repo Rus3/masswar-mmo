@@ -5,7 +5,7 @@ const {
   WORLD_W, WORLD_H, TILE, TILES_X,
   FIRE_RATE_HZ, FIRE_COST_MASS,
   WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL, BUILD_COST_MINE,
-  KILL_MASS_FRACTION, DEATH_FOOD_SCATTER,
+  KILL_MASS_FRACTION,
   BRICK_HP,
   RECONNECT_GRACE_MS,
   RECOIL_PUSH_PX,
@@ -14,9 +14,7 @@ const {
 const { makePlayer, radiusForMass, addMass } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
-const { spawnInitial, makeDeathSquares, maybeRespawn } = require('./powerup');
 const { buildInitialMap, isSolid } = require('./world');
-const { updateShapes } = require('./shapes');
 const { tickBot, findEmptySpawn } = require('./bot');
 
 const { updatePlayer } = require('./systems/player_motion');
@@ -33,7 +31,7 @@ class Game {
     this.bullets = [];
     this.walls = [];            // dynamic player-built walls
     this.staticMap = null;      // tiles
-    this.items = [];            // shapes + aid + powerups
+    this.items = [];            // coin items (Phase 2+) — empty for now
     this.gridObj = null;
     this.tmpEvents = [];        // server → client events between snapshots
     this.lastTickAt = Date.now();
@@ -44,7 +42,7 @@ class Game {
   // ─── Setup ──────────────────────────────────────────────────────────
   init() {
     this.staticMap = buildInitialMap(42);
-    this.items = spawnInitial();
+    this.items = [];
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -191,8 +189,7 @@ class Game {
       if (p.bot) tickBot(this, p);
       updatePlayer(this, p, dt, now);
     }
-    // 2. Shape AI (crashers chase, pentagons/alpha fire)
-    updateShapes(this, this.items, this.players, this.bullets, dt, now);
+    // 2. (shape AI removed in Phase 0; coin items come in Phase 2)
     // 3. Bullets
     stepBullets(this, dt);
     bulletsVsWalls(this);
@@ -207,8 +204,7 @@ class Game {
     }
     // 7. Regen + effect decay
     tickRegen(this, dt);
-    // 8. Item / wall respawn / cleanup
-    maybeRespawn(this.items, Date.now());
+    // 8. Wall cleanup (item respawn removed in Phase 0)
     pruneDeadWalls(this.walls, this.gridObj);
     this.stats.tickCount++;
   }
@@ -229,9 +225,7 @@ class Game {
       this.emitEvent({ t: EV.KILL, on: p.id, mass: Math.round(p.mass) });
     }
     this.stats.kills++;
-    // Drop mass as squares (diep.io style death drop).
-    const drop = p.mass * DEATH_FOOD_SCATTER;
-    for (const s of makeDeathSquares(p.x, p.y, drop, 10)) this.items.push(s);
+    // Death drop removed in Phase 0 — coin drops come in Phase 2.
   }
 
   // ─── Snapshot (state serialization for client) ────────────────────
@@ -254,7 +248,6 @@ class Game {
     }
     const items = this.items.map(it => {
       if (it.kind === 'alpha' && it.consumedAt) return null; // hide dead alpha
-      if (it.kind === 'green' && it.consumedAt) return null; // hide consumed green (respawns 60s later via maybeRespawn)
       const out = { id: it.id, k: it.kind, x: Math.round(it.x), y: Math.round(it.y), r: it.radius, m: it.mass || 0, hp: it.hp || 0, t: it.type };
       if (it.kind === 'crasher') out.a = it.angle;
       return out;
