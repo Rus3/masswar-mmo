@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.3.0-pre1 — 2026-09-03 (Phase 1: grid-based movement)
+
+- **Foundation refactor** — replace pixel-physics tank movement with grid-snapped cells (32px). Per TZ v0.6 §3.2 + §4.1. All 4 tank tiers (scout/light/medium/heavy) defined; default `scout` (2×2, HP 100, speed 100%).
+- **`src/constants.js`**: additive `GRID = TILE`, `TANK_TIERS` (4 entries), `DEFAULT_TANK_TIER='scout'`. No existing constants removed.
+- **`src/world.js`**: new `isWalkable(map, gridX, gridY, size)` — checks all cells in tank bounding box, blocks on brick/steel/water, allows sand/trees/empty. Existing `tileAt`, `isSolid`, `isWater`, `damageTile`, `collideStaticCircle` preserved.
+- **`src/player.js`**: `makePlayer` now seeds `tier, branch=null, size=2, gridX/Y, px/py, maxHp=100, cellAccum=Math.random()`. `respawn(p, gridX, gridY)` takes grid coords. `radiusForMass / speedForMass / maxHpForMass` accept optional `p` for tier-locked lookups (legacy mass fallback kept).
+- **`src/systems/player_motion.js`**: **full rewrite**. 8-way input → 4-way cardinal, `tryGridMove` with corner-slide, fractional-cell accumulator (cap 8 cells/tick). `collideAndSlide` is a no-op stub (Phase 11 cleanup).
+- **`src/systems/spawn.js`**: `actualRespawn` re-snaps via `Game.snapPlayerToGrid`.
+- **`src/systems/regen.js`**: HP regen caps at `p.maxHp` (tier-locked) instead of legacy mass formula.
+- **`src/systems/combat.js`**: bullet & mine **knockback application removed** (grid has no impulse). `KNOCKBACK_PUSH_PX` constant kept (Phase 11 cleanup). `radiusForMass(p.mass, p)` for tier-locked hit radius.
+- **`src/game.js`**: `Game.snapPlayerToGrid(p, suggest)` + `findEmptyBaseSpawn()`. `addPlayer` + `spawnBots` snap to a valid walkable cell. Snapshot adds `tier, branch, size, gridX, gridY, maxHp` (additive — existing fields preserved). **Recoil push removed from `tryFire`** (`RECOIL_PUSH_PX` constant kept).
+- **`public/js/constants.js`**: mirrors `TILE, GRID` for renderer scaling.
+- **`public/js/tank.js`**: visual radius = `p.size * TILE / 2`, HP bar uses `p.maxHp`. Legacy mass fallback for old snapshots.
+- **Tests**:
+  - `tests/grid.js` NEW — 9 cases / 75 assertions: TANK_TIERS, isWalkable (basic/blockers/cold-start/OOB), tryGridMove (move-into-wall, axis slide, 3×3 corridor), makePlayer/respawn, tier helpers, cell accumulator. `GRID OK`.
+  - `tests/walls.js` updated — uses `tryGridMove` (grid-move-blocked + grid-slide). 9 cases. `WALLS OK`.
+  - `tests/bots.js` updated — uses `snapPlayerToGrid`. 5 cases. `BOTS OK` (5/5 bots move).
+  - `tests/smoke.js` — second WS handshake asserts `tier, size, gridX, gridY, maxHp` in first snapshot. `SMOKE OK`.
+  - `tests/stress.js` — per-client grid-field validation: 40/40 connected, 0 failed, 160k+ grid fields checked, 0 bad. `STRESS OK (N=40)`.
+- **PROTOCOL_VERSION=1 unchanged**, all 4 frozen files (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`) byte-identical. Port 8080, server still v0.2.2 (package.json not bumped — pre-release).
+- **Backup**: tag `v0.3.0-pre1`. Tag chain: `v0.1.0` → ... → `v0.2.2-final` (Phase 0 backup) → `v0.3.0-pre0` (Phase 0) → **`v0.3.0-pre1`**.
+- **Commit**: `0454ebf feat(phase1): grid-based movement - tanks now occupy cells (2x2 default)`.
+- **Next**: Phase 2 — 3 resource types (Uranium/Plutonium/Thorium) + physical coins 1/10/100.
+
+### Design deviations (worker, approved by verifier)
+- **`branch` field** (not `color: null`) — existing `color` is a hex string for body tint; kept for PROTOCOL_VERSION=1 stability. `branch` is null until Phase 3 unlocks 3×3 specializations.
+- **`cellAccum` fractional-cell accumulator** — at 30 Hz × 140 px/s = 0.146 cells/tick, naive `>= 1` never fires; accumulator is required. Cap 8 cells/tick bounds dt injection.
+- **RECOIL/KNOCKBACK constants kept** — frozen-files rule + PROTOCOL doc stability; application removed in `tryFire` and `combat.js`.
+
 ## v0.3.0-pre0 — 2026-09-03 (Phase 0: pre-flight)
 
 - **Pre-flight cleanup** — drop diep.io legacy modules before TZ v0.6 refactor.

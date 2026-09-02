@@ -55,8 +55,8 @@
 
 > **Supersedes** старую v0.3 (class tree 1→15→30→45). Полная спецификация: `docs/TZ.md` v0.5 (37KB, 16 разделов). Implementation plan: `docs/IMPLEMENTATION_PLAN.md` (11 фаз, ~19 cron-tick'ов).
 
-- [x] **Phase 0**: Pre-flight — удалить diep.io legacy (`shapes.js`, `powerup.js`) — `v0.3.0-pre0`
-- [ ] **Phase 1**: **Grid-based движение** (32×32 клетки) — фундамент, заменяет pixel-physics
+- [x] **Phase 0**: Pre-flight — удалить diep.io legacy (`shapes.js`, `powerup.js`) — `v0.3.0-pre0` (commit `86b7d3c`)
+- [x] **Phase 1**: **Grid-based движение** (32×32 клетки) — фундамент, заменяет pixel-physics — `v0.3.0-pre1` (commit `0454ebf`)
 - [ ] **Phase 2**: **3 типа ресурсов** (Uranium/Plutonium/Thorium) + физические монеты 1/10/100
 - [ ] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T)
 - [ ] **Phase 4**: **Строительство: 2 слоя**, 9 объектов (Spawn/Key-Flag/Wall/Door/Factory/Gun/Mine/Bot-Factory/Teleport/Conveyor)
