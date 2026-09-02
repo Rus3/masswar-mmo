@@ -1,6 +1,6 @@
 {
   "name": "masswar",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Mass-War — multiplayer tank battle royale with mass mechanic + buildable brick walls (agar.io + battle city)",
   "main": "server.js",

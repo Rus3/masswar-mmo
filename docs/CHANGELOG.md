@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.2.1 — 2026-09-02 (tank vs static terrain collision)
+
+### Fixed
+
+- **Tank walked through static map terrain (brick/steel)** — `player_motion`
+  only consulted `game.gridObj` (the spatial grid of player-placed walls)
+  for collision, while bullets already used `world.isSolid` to test the
+  static map. Result: a tank could drive straight through the procedural
+  brick borders, the corner bases and any in-map brick/steel cluster, even
+  though bullets respected them. Now `collideAndSlide` also tests the
+  static map. New `world.collideStaticCircle()` walks the solid tiles in
+  the tank's bounding box, finds the deepest circle-vs-AABB penetration,
+  and returns `{ nx, ny, depth }` for the same `slack=0.5` snap-out the
+  dynamic grid already used. Bricks destroyed by `damageTile()` flip
+  `tiles[idx]=0` and naturally stop being solid, so a wall that has been
+  shot out stops blocking movement on the same frame. Steel remains
+  indestructible and is `tiles[idx]=2` (untouched by `damageTile`), so it
+  keeps blocking forever — matches bullet behaviour.
+
+### Tests
+
+- New `tests/walls.js` — 8 assertions covering: procedural map contains
+  both brick and steel, `collideStaticCircle` reports a hit inside a brick,
+  reports no hit in clear space, ignores destroyed bricks, ignores damage
+  on steel, and `collideAndSlide` slides a tank back from an outside
+  approach without leaving it on a solid tile. Also covers the
+  no-static-map / no-grid cold-start path.
+
+### Backward compatibility
+
+- `PROTOCOL_VERSION` stays `1` — purely additive on the server, no
+  payload changes, no client work required.
+- Existing dynamic-wall behaviour (player-placed brick/steel/mine) is
+  unchanged; the new check runs only when the dynamic grid reports no hit.
+- Smoke (`tests/smoke.js`) and stress (`tests/stress.js`, N=40) green.
+
 ## v0.2.0 — 2026-09-02 (Polish + diep.io core port)
 
 First minor release. Aggregates 11 polish and gameplay-depth patches

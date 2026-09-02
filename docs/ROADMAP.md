@@ -1,5 +1,15 @@
 # MassWar — Roadmap
 
+## v0.2.1 — Patches (post v0.2.0)
+
+- [x] **Tank collides with static map terrain (brick/steel)** — pre-fix tanks
+      walked through the procedural map borders and corner bases; bullets
+      already respected them via `world.isSolid`. New
+      `world.collideStaticCircle()` + extended `player_motion.collideAndSlide`
+      to also test the static map. `tests/walls.js` covers 8 assertions
+      (brick/steel detection, in-tile hit, outside miss, destroyed-brick
+      clears, steel stays solid, slide response, cold-start no-op).
+
 ## v0.1 — MVP (done 2026-09-01)
 - 30 Hz tick, 15 Hz snapshot
 - 100 players
