@@ -29,7 +29,15 @@ export function buildingHpRatio(b) {
 // `serializeBuilding` in src/building.js. Layer 0 (spawn, key_flag,
 // factory) is rendered as a coloured shape with a label; layer 1
 // (wall, door) is a filled rect with a coloured HP bar.
-function drawBuilding(ctx, camera, b) {
+//
+// `me` is the local player object (state.me()). For doors, we check
+// the player's `allowedDoorOwners` set: if the door is owned by `me`
+// OR the door's owner is in `me.allowedDoorOwners` (i.e. me is
+// currently standing on that owner's key_flag), the door is rendered
+// in green with a bright green frame — visual feedback for "you can
+// walk through this door". A passable door is still solid to bullets
+// (server is authoritative); the visual is just an unlock indicator.
+function drawBuilding(ctx, camera, b, me) {
   if (!b || b.destroyedAt) return;
   const sx = b.px - camera.x;
   const sy = b.py - camera.y;
@@ -37,7 +45,8 @@ function drawBuilding(ctx, camera, b) {
   if (sx + sz < 0 || sy + sz < 0 || sx > camera.viewW || sy > camera.viewH) return;
   const color = b.color || BUILDING_COLORS[b.kind] || '#888';
   if (b.kind === 'wall') {
-    // Dark gray rectangle with HP bar.
+    // Dark gray rectangle with HP bar. Walls are NEVER passable (no
+    // green tint) — only doors can be unlocked by the key_flag.
     ctx.fillStyle = color;
     ctx.fillRect(sx, sy, sz, sz);
     ctx.strokeStyle = '#1a1a1a';
@@ -45,11 +54,16 @@ function drawBuilding(ctx, camera, b) {
     ctx.strokeRect(sx + 0.5, sy + 0.5, sz - 1, sz - 1);
     drawHpBar(ctx, sx, sy + sz - 4, sz, 3, buildingHpRatio(b), b);
   } else if (b.kind === 'door') {
-    // Brown rectangle (Phase 5 will paint green for unlocked). HP bar on top.
-    ctx.fillStyle = color;
+    // Phase 5: brown by default; green when passable for the local
+    // player (own door OR standing on the door-owner's key_flag).
+    const passable = isDoorPassableForPlayer(b, me);
+    const fillColor = passable ? '#66bb6a' : color;   // green when passable
+    const frameColor = passable ? '#2e7d32' : 'rgba(0,0,0,0.25)';
+    ctx.fillStyle = fillColor;
     ctx.fillRect(sx, sy, sz, sz);
-    // Door "frame" — a darker inset to suggest a door panel.
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    // Door "frame" — a darker inset to suggest a door panel; bright
+    // green inset when passable for the local player.
+    ctx.fillStyle = frameColor;
     ctx.fillRect(sx + 2, sy + 2, sz - 4, sz - 4);
     drawHpBar(ctx, sx, sy - 4, sz, 3, buildingHpRatio(b), b);
   } else if (b.kind === 'spawn') {
@@ -277,11 +291,27 @@ function drawHpBar(ctx, x, y, w, h, ratio, b) {
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
+// True iff the local player `me` can pass through this `door`. Mirrors
+// the server-side `isDoorPassable` in src/systems/doors.js — used only
+// for the green-frame visual indicator. Server is still authoritative
+// for actual passability; bullets always stop at doors regardless of
+// the green tint.
+function isDoorPassableForPlayer(door, me) {
+  if (!door || !me) return false;
+  if (door.destroyedAt) return true;
+  if (door.kind !== 'door') return true;
+  if (door.owner === me.id) return true;
+  if (!me.allowedDoorOwners) return false;
+  // allowedDoorOwners arrives as an array (Set serialised over JSON).
+  return me.allowedDoorOwners.includes(door.owner);
+}
+
 // Public entry point: draw all buildings in the snapshot. Called from
 // `public/js/render.js` between the legacy `drawWalls` and `drawTanks`
 // so walls render under tanks but the new buildings (which include
 // layer-0 markers like the spawn) sit on top of the map.
 export function drawBuildings(ctx, camera, state) {
   const buildings = (state && state.buildings) || [];
-  for (const b of buildings) drawBuilding(ctx, camera, b);
+  const me = state && state.me ? state.me() : null;
+  for (const b of buildings) drawBuilding(ctx, camera, b, me);
 }

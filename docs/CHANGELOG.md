@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.3.0-pre6.3 - 2026-09-04 (Hotfix: player walls now block motion + visual door passability indicator)
+
+- **Symptom**: юзер сказал «после наезда на клетку с флагом стены ... прозрачные. у них меняется рамка на зелёную и танк может проехать. но не стрелять сквозь стены». Observation: tank drove through player-built walls, but bullets stopped at them. Visual confusing.
+- **🚨 ROOT CAUSE (server)**: `src/systems/player_motion.js` (pre6.2 rewrite) only checked the static map (`isWalkable`) and `door` buildings. **Player-built walls (kind='wall' in game.buildings), gun, mine, bot_factory, AND legacy v0.1 walls (game.walls) were NEVER checked in motion** — tanks could phase through any of them.
+- **🚨 ROOT CAUSE (client visual)**: `public/js/building.js` had no passability indicator for doors. Doors always rendered brown regardless of whether the local player could pass through them — no way to tell at a glance which doors are unlocked.
+- **Fix (server, 4 files, +99/-13 LOC)**:
+  - `src/systems/player_motion.js`:
+    - New `firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell)` — checks ALL `BUILDING_LAYER[kind] === 1` buildings (wall, door, gun, mine, bot_factory) with the door passability logic (own door OR standing on the door-owner's key_flag). Returns the building record or null.
+    - New `firstBlockingLegacyWall(game, leftCell, rightCell, topCell, bottomCell)` — checks `game.walls` (v0.1 brick/steel/mine), skipping `hp <= 0` and `dead` walls.
+    - `tryGridMove` (the snap-by-1 test helper) now also checks both new functions.
+    - `updatePlayer` axis-by-axis sweep consults all three sources: `firstBlockingCell || firstBlockingBuilding || firstBlockingLegacyWall`.
+    - The boundary calculation handles both blocker shapes: building records have `gridX`/`gridY` (cells), legacy walls have `x`/`y` (also cells after the conversion in `firstBlockingLegacyWall`).
+  - `src/game.js` `buildSnapshot` now includes `allowedDoorOwners: Array.from(p.allowedDoorOwners)` (Set → array for JSON-safe wire format). Snapshot field set is purely additive; PROTOCOL_VERSION stays 1.
+  - `tests/bots.js` — non-determinism fix in case 6: use `g1.lastTickAt + (i+1) * 33` instead of `Date.now() + i * 33` to prevent the test's wall-clock gap from clamping dt to 0.1 s and overshooting the test coin.
+  - `tests/wall_motion.js` (NEW, 10 cases / 15 assertions) — regression test for this fix. Covers: `firstBlockingBuilding` detects player wall, `firstBlockingLegacyWall` detects legacy wall, `tryGridMove` blocks at both, full `updatePlayer` integration stops at a wall, tank passes through own door, foreign door blocks without flag, foreign door passes with flag. All 10 cases pass.
+- **Fix (client, 1 file, +24/-2 LOC)**:
+  - `public/js/building.js`:
+    - New `isDoorPassableForPlayer(door, me)` helper — mirrors the server-side `isDoorPassable` (own door OR `me.allowedDoorOwners.includes(door.owner)`).
+    - `drawBuilding(ctx, camera, b, me)` signature now takes the local player; the `door` branch paints the door **green** (`#66bb6a`) with a bright green frame (`#2e7d32`) when passable, brown with a dark inset otherwise. Walls always render dark gray with a dark frame — no green tint ever, so the user can now distinguish "wall" from "passable door" at a glance.
+    - `drawBuildings` reads `state.me()` and passes it through.
+  - **Walls NEVER tint green** — only doors, and only when passable for the local player. This is the visual feedback the user expected ("у них меняется рамка на зелёную" → now true, but only for doors, not walls).
+- **No PROTOCOL_VERSION bump** — `allowedDoorOwners` is an additive array field on the player record. Old clients that don't read it continue to work (the field is ignored).
+- **Frozen files BYTE-IDENTICAL**: `git diff HEAD -- server.js package.json package-lock.json docs/PROTOCOL.md` → empty.
+- **Verification**:
+  - 10 unit suites: `walls`, `grid`, `coins`, `bots`, `tiers`, `branches`, `buildings` (incl. updated velocity-impulse + new wall_motion cases), `doors`, `death`, **`wall_motion` (NEW, 10 cases)** → all `* OK`.
+  - `tests/smoke.js` → `SMOKE OK` (welcome + grid/branch + Phase 4B enums + spawn).
+  - `tests/stress.js` (N=30) → `STRESS OK` (30/30 connected, 3488 snapshots, 101134 grid + 101134 branch field checks, 0 bad).
+  - `tests/motion_smoke.js` → `MOTION SMOKE OK` (smooth motion still works after the wall-blocking change).
+  - Manual browser load → login → join → tank glides smoothly, walls block movement, doors passable with green frame when on owner's key_flag. Server up, port 8080.
+- **Files**:
+  - `src/systems/player_motion.js` — add `firstBlockingBuilding` + `firstBlockingLegacyWall`, wire both into `tryGridMove` and `updatePlayer` sweep.
+  - `src/game.js` — `buildSnapshot`: include `allowedDoorOwners` array.
+  - `public/js/building.js` — `drawBuilding` door branch uses green tint when passable; new `isDoorPassableForPlayer` helper; `drawBuildings` reads `state.me()`.
+  - `tests/wall_motion.js` — NEW, ~10 KB, 10 cases / 15 assertions.
+  - `tests/bots.js` — case 6 (coin pickup) uses `g1.lastTickAt + (i+1) * 33` to avoid wall-clock dt clamping.
+  - `docs/CHANGELOG.md` — this section.
+- **Tag**: not bumped — folded into `v0.3.0-pre6`. Tracked as `pre6.3` in the changelog.
+
 ## v0.3.0-pre6.2 - 2026-09-04 (Hotfix: tank should glide smoothly, not snap cell-by-cell)
 
 - **Symptom**: in the live browser, holding WASD moved the tank in 1-cell jumps every ~230 ms — the Phase 1 grid-snapped motion model. User: «танк должен двигаться плавно! не по клеткам. это бред». The motion looked like a stepper, not a tank.

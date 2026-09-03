@@ -419,6 +419,14 @@ class Game {
         // stays 1 because the field set is purely additive.
         inventory: { ...p.inventory },
         vault:     { ...p.vault },
+        // Phase 5 (additive): the player ids of door-owners whose key_flag
+        // this tank is currently overlapping. The client uses this to
+        // render passable doors in green (visual feedback for "you can
+        // walk through this door because you're on the owner's flag").
+        // Serialised as an array (Set is not JSON-safe).
+        allowedDoorOwners: p.allowedDoorOwners
+          ? Array.from(p.allowedDoorOwners)
+          : [],
       });
     }
     const items = this.items.map(it => {

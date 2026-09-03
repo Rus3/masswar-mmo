@@ -187,7 +187,13 @@ function main() {
     // muddy the assertion.
     g1.items = [testCoin];
 
-    for (let i = 0; i < 30; i++) g1.tick(Date.now() + i * 33);
+    for (let i = 0; i < 30; i++) {
+      // Use lastTickAt + step so dt is always 33 ms (not wall-clock-based,
+      // which would inherit the gap between case 1 and case 6 and clamp
+      // dt to 0.1 s, making the bot jump 14 px on tick 0 and overshoot
+      // the +5 px coin).
+      g1.tick(g1.lastTickAt + (i + 1) * 33);
+    }
     if (targetBot.inventory.thorium !== 10) {
       fail('bot-pickup', `expected thorium=10 after 30 ticks, got ${targetBot.inventory.thorium}`);
     } else {
