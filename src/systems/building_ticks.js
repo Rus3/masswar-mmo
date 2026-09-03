@@ -283,6 +283,14 @@ function tickBotFactories(game) {
     const bot = makePlayer(`Scout${b.id}`, null);
     bot.bot = true;
     bot.ownerId = owner.id;   // Phase 4b: marks the bot as owner-allied
+    // Phase 7: tag the bot as a 'factory' type so the AI excludes the
+    // owner from the target list and the combat-side friendly-fire
+    // skip (which uses `ownerId`) is supplemented by the aim-side
+    // guard. Also seed the AI tick accumulator so the first AI pass
+    // runs immediately, and clear the waypoint buffer.
+    bot.botType = 'factory';
+    bot.aiLastTickAt = 0;
+    bot.botWaypoints = [];
     const spot = findEmptySpawn(game.staticMap, owner.id);
     // spot may be {x,y} or {x,y,ownerPlayerId} — we don't need the
     // ownerPlayerId here because we already set bot.ownerId.

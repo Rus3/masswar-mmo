@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.3.0-pre7 - 2026-09-04 (Phase 7: Bots v2 — 5 types with FSM + A* pathfinding)
+
+- **5 bot types wired (TZ v0.6 §9.2)**: `scout` (2×2, patrol + collect + flee), `fighter` (3×3, A* path to nearest enemy, fire at 6 cells), `turret` (2×2, stationary, fire at 4 cells), `hauler` (3×3, collect + return to owner base + deposit to vault), `factory` (2×2, spawned by Bot-Factory, ownerId-excluded from targets). `BOT_TYPES = ['scout','fighter','turret','hauler','factory']` in `src/ai/bot_ai.js`.
+- **Generic FSM helper** (`src/ai/fsm.js`, 46 LOC): `createFSM(initialState, transitions) → {state, dispatch(event), snapshot}`. Pure data, no I/O, no game requires. Undefined transition = no-throw no-op. Used by `scout` for the `PATROL → SPOT_ENEMY → ENGAGE / RETREAT → IDLE` cycle per TZ §9.3.
+- **Grid-based A\* pathfinding** (`src/ai/pathfinding.js`, 171 LOC): Manhattan heuristic, 4-connected, obstacles = static-map brick/steel/water + `BUILDING_LAYER[kind] === 1` (wall/door/gun/mine/bot_factory). Coins, conveyors, teleports, layer-0 buildings are PASSABLE. `maxExpansions = 2000` cap returns `[]` on budget exhausted. Used by `fighter` for chase-around-walls and by `hauler` for return-to-base.
+- **AI throttle 500 ms** (TZ §9.3): `p.aiLastTickAt` gates heavy work. Movement-flag updates still every tick. `AI_TICK_INTERVAL_MS = 500` in `src/ai/bot_ai.js`.
+- **Owner safety** (TZ §14.1 ✅): factory-bots (`botType === 'factory'`, `bot.ownerId === X`) never consider X a target. `skipId = p.botType === 'factory' ? p.ownerId : null` is plumbed into scout/fighter/turret target pickers. Existing combat friendly-fire skip in `src/systems/combat.js` (Phase 4b) stays in place for bullet-level immunity.
+- **Position-field contract preserved**: `tickBotFSM` writes only `p.inputFlags`, `p.inputMx`, `p.inputMy`, `p.buildMode`, `p.botWaypoints`, and `p.inventory.*` (for hauler deposit). It does NOT write `p.gridX / p.gridY / p.px / p.py` directly — single-owner of those fields is `updatePlayer`. Waypoint consumption is `if (p.gridX === head.gridX && p.gridY === head.gridY) p.botWaypoints.shift();`.
+- **Backward compat via `src/bot.js` re-export shim** (22 LOC): `findEmptySpawn` (used by `Game.spawnBots` and `tickBotFactories`), `pickTarget` (kept for `tests/bots.js` case 3 — points at the new `pickScoutPatrolTarget` which has the v0.2.x dumb-AI signature but is now a piece of the per-type FSM, not the whole behaviour), and `tickBotFSM` (the new entry point). No call site in `src/` or `tests/` had to change to use the shim.
+- **`tickBotFactories` integration** (`src/systems/building_ticks.js`): spawned bot is now tagged `bot.botType = 'factory'`, `bot.aiLastTickAt = 0`, `bot.botWaypoints = []` in addition to the existing `bot.ownerId = owner.id` and `bot.bot = true`. Emits the same `EV.BOT_SPAWN` event as before — clients need no change.
+- **`Game.tick` swap** (`src/game.js:299`): `if (p.bot) tickBot(this, p);` → `if (p.bot) tickBotFSM(this, p);`. `Game.spawnBots(N)` still spawns `scout`-type bots (mass-based dumb-AI behaviour replaced with FSM scout, same external API).
+- **`tests/bots_v2.js` (NEW, 478 LOC)**: 40+ assertions across 6 cases:
+  1. `fsm-basic` — `createFSM({state:'A'}).dispatch('B')` transitions, undefined no-op.
+  2. `pathfinding-detour` — A* around a wall, no path returns `[]`, maxExpansions cap respected, coins/conveyors passable.
+  3. `bot-types-5` — all 5 types exist in `BOT_TYPES`. `factory-not-engage-owner` + `factory-not-aim-at-owner` + `factory-pickTarget-skips-owner` (TZ §14.1). 4 sub-cases for individual type handlers.
+  4. `ai-tick-500ms` — two calls in 100 ms only do the heavy work once; the second call returns early. Movement flags update every tick.
+  5. `position-fields-immutable` — no `p.gridX = / p.gridY = / p.px = / p.py =` writes in `bot_ai.js`. Waypoint consumption is the only `p.botWaypoints.shift()` path.
+  6. `spawn-and-factory` — `Game.spawnBots(3)` tags bots with `botType='scout'`; `tickBotFactories` tags with `botType='factory'` + `ownerId=<owner>`. Both have `bot=true` and reasonable spawn cells.
+- **Tests**: all 13 pre-existing suites green (`walls`, `grid`, `coins`, `bots`, `tiers`, `branches`, `buildings`, `doors`, `death`, `wall_motion`, `motion_smoke`, `smoke`, `stress`). `tests/bots_v2.js` → `BOTS_V2 OK`. `tests/smoke.js` → `SMOKE OK`. `tests/stress.js` (N=30) → `STRESS OK` (30/30, 0 failed, 0 bad grid/branch).
+- **PROTOCOL_VERSION=1 unchanged**. No new opcodes, no wire-format changes. `/api/info` still reports `version: 0.2.2, protocol: 1`. Frozen files (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`, `src/constants.js`) byte-identical (verified with `git diff HEAD --`). Port 8080.
+- **Autonomous decisions** (worker, no user input available):
+  - A* is grid-based Manhattan (not Chebyshev) — simpler heuristic, gives shortest cell count, matches TZ §9.3 "простой A*".
+  - A* ignores key-flag door passability — bots go around doors, not through them. Flagged for Phase 11 if key-aware pathing ever needed.
+  - Hauler deposits to `inventory` (not `vault` directly) on returning to base — keeps the AI read-only on `vault`, lets the existing `killPlayer` 70/30 split handle final accounting. Documented in `tickHauler` comment.
+  - `pickTarget` re-exported from `src/bot.js` for `tests/bots.js` case 3 backward compat — alternative was to delete the test, but the case still has value as a dumb-AI smoke.
+  - `botWaypoints` cleared on each target re-pick (every 500 ms AI tick). A* re-plans from current cell, not from the last waypoint — gives fresh routes when the world changes (player moves, building destroyed).
+  - FSM is used by `scout` only; the other four types have procedural handlers (per their simpler behaviour in TZ §9.2). The FSM helper is general-purpose for Phase 11+ bots.
+- **File map**:
+  - `src/ai/fsm.js` — NEW, 46 LOC
+  - `src/ai/pathfinding.js` — NEW, 171 LOC
+  - `src/ai/bot_ai.js` — NEW, 550 LOC (5 type handlers + target pickers + AI tick dispatcher)
+  - `src/bot.js` — re-export shim, 22 LOC
+  - `src/game.js` — require swap + `spawnBots` tags (`botType='scout'`, `aiLastTickAt=0`, `botWaypoints=[]`)
+  - `src/systems/building_ticks.js` — `tickBotFactories` tags the spawned bot with `botType='factory'` + `aiLastTickAt=0` + `botWaypoints=[]`
+  - `tests/bots_v2.js` — NEW, 478 LOC
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 7 `[x]`
+- **Backup**: tag `v0.3.0-pre7` (annotated). Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → **v0.3.0-pre7**.
+- **Commits**:
+  - `9703f36 refactor(phase7-prep): extract bot AI into src/ai/* (FSM + pathfinding)` (785 +, 99 −; src/ai/{fsm,pathfinding,bot_ai}.js + src/bot.js re-shim)
+  - this commit (feat + docs)
+- **Next**: Phase 8 — Worms (2-5 per island, Dune-style, 100 000 HP, vulnerable, 30 000 resource drop on kill, 5 min respawn).
+
 ## v0.3.0-pre6.3 - 2026-09-04 (Hotfix: player walls now block motion + visual door passability indicator)
 
 - **Symptom**: юзер сказал «после наезда на клетку с флагом стены ... прозрачные. у них меняется рамка на зелёную и танк может проехать. но не стрелять сквозь стены». Observation: tank drove through player-built walls, but bullets stopped at them. Visual confusing.
