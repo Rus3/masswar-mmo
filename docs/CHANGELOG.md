@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0-pre6.1 - 2026-09-04 (Hotfix: missing client export broke the page)
+
+- **Symptom**: opening `http://127.0.0.1:8080/` in the browser showed a blank canvas / no login screen. JS console: `SyntaxError: The requested module './constants.js' does not provide an export named 'BUILDING_COLORS'` (from `public/js/building.js:6`).
+- **Cause**: `public/js/building.js` (introduced in Phase 4a, 4b, 5, 6) imports `BUILDING_COLORS` from `./constants.js`, but the client-side `constants.js` was never updated to export it. `render.js` then fails to load → `main.js` never runs → `startLogin()` never called. The page looks dead even though `/api/health` and `/api/info` return 200.
+- **Fix**: added the `BUILDING_COLORS` map to `public/js/constants.js` (mirror of `src/constants.js:174-186`). 10 entries, one per building kind: `wall/door/spawn/key_flag/factory/conveyor/teleport/gun/mine/bot_factory`. The client uses the map only as a fallback when the snapshot's `building.color` field is missing — server is still authoritative.
+- **No server changes** — the bug was 100% client-side, no rebuild/restart required. The already-running v0.3.0-pre6 server (PID 48024, port 8080) was untouched.
+- **Verification**:
+  - Reload page → login screen renders (MASSWAR title, "В БОЙ" button, control hints, world preview)
+  - Browser console: 0 errors
+  - Click "В БОЙ" → tank appears in corner base, HUD shows HP 100/100 + mass 50, U/P/T inventory, leaderboard
+  - `tests/stress.js` N=30: `STRESS OK` (30/30 connected, 10333 snapshots, 0 bad grid/branch fields)
+- **Files**: `public/js/constants.js` +17 LOC. No other file touched.
+- **Tag**: not a new pre-release — folded into `v0.3.0-pre6` (the server code is unchanged). Call it `pre6.1` in the changelog for traceability.
+
 ## v0.3.0-pre6 - 2026-09-04 (Phase 6: Death & respawn)
 
 - **30s fixed respawn timer** — `killPlayer` stamps `p.respawnAt = Date.now() + RESPAWN_DELAY_MS` (was 2500 ms ad-hoc in Phase 2). The 30 Hz tick in `Game.tick` already watches `Date.now() >= p.respawnAt` and calls `actualRespawn()` — no new tick logic needed. `src/game.js:348`.

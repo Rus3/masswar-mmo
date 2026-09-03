@@ -74,6 +74,23 @@ export const BRANCH_DMG_MULT = { green: 1.0, blue: 0.7, red: 1.5 };
 export const BRANCH_RANGE_MULT = { green: 1.0, blue: 1.5, red: 0.7 };
 export const BRANCH_COLORS = { green: '#66bb6a', blue: '#29b6f6', red: '#ff5252' };
 
+// Phase 4a/4b: client-side colour hint per building kind. Server stores
+// the hex in each `building.color` and the snapshot carries it; this map
+// is the fallback for snapshots that omit the field (legacy clients /
+// older replays). Mirror of src/constants.js `BUILDING_COLORS`.
+export const BUILDING_COLORS = {
+  wall:        '#3a3a3a', // dark gray
+  door:        '#8d6e63', // brown
+  spawn:       '#26c6da', // cyan
+  key_flag:    '#66bb6a', // green
+  factory:     '#ffb300', // amber/yellow
+  conveyor:    '#9e9e9e', // light gray
+  teleport:    '#7e57c2', // purple
+  gun:         '#ef5350', // red
+  mine:        '#ffa726', // orange
+  bot_factory: '#26a69a', // teal
+};
+
 // Damage / range helpers (mirrors of src/player.js). Used by the
 // client for HUD readouts / damage-number colour cues; the server
 // remains authoritative for actual hit resolution.
