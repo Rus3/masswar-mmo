@@ -132,7 +132,32 @@ function makePlayer(name, pid) {
     // per-base stash on respawn.
     inventory: { uranium: 0, plutonium: 0, thorium: 0 },
     vault:     { uranium: 0, plutonium: 0, thorium: 0 },
+    // Phase 4a (TZ v0.6 §6.3): building system bookkeeping.
+    //   buildings           — id → building (for fast owner lookup, cap counting)
+    //   spawnBuildingId    — 1 per player (the Spawn); null until first build
+    //   keyFlagBuildingId  — 1 per player (the Key-Flag); null until first build
+    //   factoryBuildingIds — multi per player (array of ids)
+    //   maxBuildings       — hard cap mirror of MAX_BUILDINGS_PER_PLAYER
+    // These fields stay on the server only — the snapshot doesn't
+    // re-emit them (the snapshot's `buildings[]` is the canonical
+    // truth and is keyed by `id` + `owner`).
+    buildings: new Map(),
+    spawnBuildingId: null,
+    keyFlagBuildingId: null,
+    factoryBuildingIds: [],
+    maxBuildings: 200,
   };
+}
+
+// Phase 4a: does `p` own the building `b`? Pure helper for the
+// combat step (bullets fired by a player should ignore that player's
+// own buildings if desired) and for the HUD (highlight own walls).
+// `p` is the player object; `b` is a building record. Returns false
+// for null inputs to keep the helper safe in array.filter chains.
+function playerOwnsBuilding(p, b) {
+  if (!p || !b) return false;
+  if (b.owner == null) return false;
+  return p.id === b.owner;
 }
 
 // Phase 1: tank size drives the visual radius. scout 2×2 → r=32 px,
@@ -365,4 +390,5 @@ module.exports = {
   isInvul, applyDamage, addMass, respawn, randomName, randomColor, COLORS,
   totalResources, addToInventory, addToVault, takeInventoryFraction,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
+  playerOwnsBuilding,
 };

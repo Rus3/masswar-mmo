@@ -46,7 +46,17 @@
     <div class="row" data-mode="1"><b>BRICK</b><span>3 массы</span></div>
     <div class="row" data-mode="2"><b>STEEL</b><span>20 массы</span></div>
     <div class="row" data-mode="3"><b>MINE</b><span>12 массы</span></div>
-    <p>Tab/B/N/V/M — переключение. ЛКМ в режиме строит.</p>
+    <!-- Phase 4a: new building-system kinds (TZ v0.6 §6.1).
+         WALL_NEW hp_max зависит от builder-tier (10/10/1M/10B res/HP).
+         DOOR = ×10 wall; opens on owner's Key-Flag (Phase 5 раскрасит).
+         SPAWN / KEY_FLAG — unique per player (1 шт). KEY_FLAG auto-create (0 res).
+         FACTORY 2×2, 1000 res. Phase 4b добавит income. -->
+    <div class="row" data-mode="4"><b>WALL</b><span>10 res/HP</span></div>
+    <div class="row" data-mode="5"><b>DOOR</b><span>100 res/HP</span></div>
+    <div class="row" data-mode="6"><b>SPAWN</b><span>100 res</span></div>
+    <div class="row" data-mode="7"><b>FLAG</b><span>auto (0 res)</span></div>
+    <div class="row" data-mode="8"><b>FACTORY</b><span>1000 res</span></div>
+    <p>Tab/B/N/V/M — переключение. Y/U/I/O/P — новые виды. ЛКМ в режиме строит.</p>
   </div>
   <div id="reconnect-status" class="hidden">Переподключение…</div>
   <div id="login" class="hidden">
@@ -60,9 +70,10 @@
       <ul>
         <li><b>WASD</b> — движение</li>
         <li><b>Мышь</b> — прицел</li>
-        <li><b>ЛКМ</b> — стрельба</li>
+        <li><b>ЛКМ</b> — стрельба / стройка</li>
         <li><b>Tab</b> — режим (движение / стройка)</li>
         <li><b>1-3</b> — тип стены (brick/steel/mine)</li>
+        <li><b>Y/U/I/O/P</b> — WALL / DOOR / SPAWN / FLAG / FACTORY</li>
         <li><b>H</b> — отключить HUD</li>
       </ul>
     </div>

@@ -197,7 +197,37 @@ function isWalkable(map, gridX, gridY, size) {
   return true;
 }
 
+// Phase 4a: building-system "is this cell buildable?" predicate.
+// Same shape as `isWalkable` but stricter — bricks/steel/water block
+// (same as movement), AND tree=4 blocks (trees are visual cover only
+// for movement, but a wall can't be built on top of one). Returns true
+// only if every cell in the size×size footprint is `tile === 0`
+// (ground/empty).
+//
+// Note: buildings also must not overlap with existing buildings; that
+// check lives in src/systems/buildings.js#isCellBuildable, which calls
+// this function as its first stage. This standalone helper mirrors the
+// predicate on the static map only — useful for tests / debug.
+function canBuildOnCell(map, gridX, gridY, size) {
+  if (!map || typeof size !== 'number' || size < 1) return false;
+  if (gridX < 0 || gridY < 0) return false;
+  if (gridX + size > TILES_X || gridY + size > TILES_Y) return false;
+  const tiles = map.tiles;
+  for (let dy = 0; dy < size; dy++) {
+    const row = (gridY + dy) * TILES_X;
+    for (let dx = 0; dx < size; dx++) {
+      const t = tiles[row + gridX + dx];
+      // Tile 0 (ground/empty) is the only buildable cell in Phase 4a.
+      // Brick/steel/water/tree are all blockers. Phase 11 will allow
+      // sand tiles once the procedural map is regenerated to the
+      // 1%-ground / 99%-sand split (TZ §3.2).
+      if (t !== 0) return false;
+    }
+  }
+  return true;
+}
+
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
-  isWalkable,
+  isWalkable, canBuildOnCell,
 };

@@ -28,6 +28,10 @@ const state = {
   walls: [],
   bullets: [],
   staticBricks: [],
+  // Phase 4a: new building system — filled by net.snapshot handler.
+  // Each entry: { id, kind, layer, size, gridX, gridY, px, py, owner,
+  // builderTier, hp, hpMax, color, buildAt } with hp/hpMax as strings.
+  buildings: [],
   stats: null,
   me() { return this.players.get(this.myId); },
   alive() { const m = this.me(); return m && m.alive; },
@@ -103,6 +107,9 @@ net.on('snapshot', (msg) => {
   state.walls = msg.walls;
   state.bullets = msg.bullets;
   state.staticBricks = msg.staticBricks || [];
+  // Phase 4a: new building system (BigInt-hp walls/doors + flat
+  // spawn/key-flag/factory). Falls back to [] on older snapshots.
+  state.buildings = msg.buildings || [];
   hud.update();
 });
 

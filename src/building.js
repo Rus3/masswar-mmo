@@ -1,0 +1,187 @@
+// MassWar — building module (Phase 4a: TZ v0.6 §6.1 + §11.5).
+//
+// The legacy wall system in src/wall.js (TYPE_BRICK/STEEL/MINE) stays
+// frozen for v0.1 wire clients and the v0.2.x regression tests. This
+// module introduces a NEW building system — server-authoritative, with
+// HP = BigInt and the wire format carrying `hp` / `hpMax` as JSON
+// strings (per TZ §11.5). Old walls (src/wall.js) and new buildings
+// (this module) coexist on the server; the snapshot emits them as
+// separate arrays (`walls` and `buildings`).
+//
+// Building kinds in Phase 4a
+// --------------------------
+//   wall     1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
+//   door     1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
+//   spawn    1×1  layer=0  hp = 1 (indestructible except overlap)
+//   key_flag 3×3  layer=0  hp = 1 (auto-created on first build)
+//   factory  2×2  layer=0  hp = 1 (multi, mine income in Phase 4b)
+//
+// Cost
+// ----
+//   wall  : 10 res × hp_max  (initial = 10 res × tier hp_max)
+//   door  : wall cost × BUILDING_COST_DOOR_MULT (=×10)
+//   spawn : 100 res (fixed)
+//   key_flag : 0 res (auto-create on first build)
+//   factory : 1000 res (fixed)
+//
+// Serialization (wire)
+// --------------------
+// hp / hpMax are JSON strings. Server stores BigInt as string in
+// `hp` / `hpMax` fields; client parses with BigInt() for arithmetic
+// and converts to Number only for the HP-bar (TZ §11.5).
+const {
+  TILE, GRID, TILES_X, TILES_Y,
+  TANK_TIER_WALL_HPMAX, TANK_TIERS,
+  BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
+  BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
+  BUILDING_COLORS,
+} = require('./constants');
+
+let _id = 0;
+function nextId() { return ++_id; }
+
+// All building kinds supported in Phase 4a. The legacy 0..3 modes stay
+// in the BUILD enum but route to the old placeWall path.
+const BUILDING_KINDS = ['wall', 'door', 'spawn', 'key_flag', 'factory'];
+
+// Validate a kind string. Returns the kind or null. Used by placeBuilding
+// to reject unknown / misspelled kinds.
+function isValidKind(kind) {
+  return BUILDING_KINDS.indexOf(kind) >= 0;
+}
+
+// Cost of placing a brand-new building (HP = hp_max on first build).
+// Returns a Number (the regular `res` is integer; BigInt isn't needed
+// here because the cost is always small — the BIG tier is 10^10 HP, but
+// the *cost* is also 10^10 res which is well within Number.MAX_SAFE).
+//
+// For wall/door: cost = 10 res × hp_max (hp_max from TANK_TIER_WALL_HPMAX).
+// For door: multiply by BUILDING_COST_DOOR_MULT (= 10).
+// For spawn/key_flag/factory: fixed cost from BUILDING_FIXED_COST.
+function buildingCost(kind, builderTier) {
+  if (!isValidKind(kind)) return -1;
+  if (kind === 'wall' || kind === 'door') {
+    const hpMax = BigInt(TANK_TIER_WALL_HPMAX[builderTier] || TANK_TIER_WALL_HPMAX.scout);
+    let cost = BigInt(BUILDING_COST_PER_HP) * hpMax;
+    if (kind === 'door') cost = cost * BigInt(BUILDING_COST_DOOR_MULT);
+    // Convert to Number — safe because max cost is 10 × 10 × 10^10 = 10^12
+    // (well within Number.MAX_SAFE_INTEGER = 2^53 ≈ 9×10^15).
+    return Number(cost);
+  }
+  return BUILDING_FIXED_COST[kind];
+}
+
+// Static definition table — for the renderer / hotkey display.
+function buildingDef(kind) {
+  if (!isValidKind(kind)) return null;
+  return {
+    kind,
+    layer: BUILDING_LAYER[kind],
+    size: BUILDING_SIZE[kind],
+    color: BUILDING_COLORS[kind],
+    cost: kind === 'wall' || kind === 'door'
+      ? buildingCost(kind, 'scout')  // baseline (display)
+      : BUILDING_FIXED_COST[kind],
+  };
+}
+
+// Make a new Building record. `gridX, gridY` is the top-left cell. For
+// wall/door the `hp` and `hpMax` start equal (the TZ-stated initial
+// state); for layer-0 buildings hp = hpMax = '1' (string, indestructible
+// except via removeBuilding). Returns the new object.
+function makeBuilding(kind, gridX, gridY, ownerId, builderTier) {
+  if (!isValidKind(kind)) throw new Error(`invalid building kind: ${kind}`);
+  const size = BUILDING_SIZE[kind];
+  const layer = BUILDING_LAYER[kind];
+  let hp, hpMax;
+  if (kind === 'wall' || kind === 'door') {
+    const hpMaxStr = TANK_TIER_WALL_HPMAX[builderTier] || TANK_TIER_WALL_HPMAX.scout;
+    hp = hpMaxStr;
+    hpMax = hpMaxStr;
+  } else {
+    // Flat layer-0 buildings are functionally indestructible in 4a
+    // (overlap-removal only). hp = 1 in BigInt.
+    hp = '1';
+    hpMax = '1';
+  }
+  return {
+    id: nextId(),
+    kind,
+    layer,
+    size,
+    gridX,
+    gridY,
+    px: gridX * GRID,            // top-left px (renderer uses size*GRID)
+    py: gridY * GRID,
+    owner: ownerId,
+    builderTier: builderTier || 'scout',
+    hp,
+    hpMax,
+    color: BUILDING_COLORS[kind],
+    buildAt: Date.now(),
+  };
+}
+
+// Serialize a Building to its wire shape. BigInt-safe — `hp` and `hpMax`
+// are written as strings (TZ §11.5). All other fields are JSON-native.
+// Includes `destroyedAt: null` so the client can spot a soft-deleted
+// building even if the server forgets to filter it (defensive).
+function serializeBuilding(b) {
+  return {
+    id: b.id,
+    kind: b.kind,
+    layer: b.layer,
+    size: b.size,
+    gridX: b.gridX,
+    gridY: b.gridY,
+    px: b.px,
+    py: b.py,
+    owner: b.owner,
+    builderTier: b.builderTier,
+    hp: b.hp,           // string (BigInt wire format)
+    hpMax: b.hpMax,     // string
+    color: b.color,
+    buildAt: b.buildAt,
+    destroyedAt: b.destroyedAt || null,
+  };
+}
+
+// Is this building kind a layer-1 volumetric obstacle? Wall + door.
+// Layer-0 (spawn / key_flag / factory) are walkable in 4a. Phase 5 will
+// add the key-flag allowance to the door blocking check.
+function isBuildingBlocking(b) {
+  if (!b) return false;
+  return BUILDING_LAYER[b.kind] === 1;
+}
+
+// Sanity-check the grid footprint of `b` against the static map. A
+// "buildable" cell is one that is tile=0 (ground/empty). Returns true
+// if ALL cells in the size×size footprint are tile=0. The map argument
+// must have `.tiles` and the standard `TILES_X × TILES_Y` shape (the
+// same shape `buildInitialMap` returns).
+function isFootprintBuildable(map, gridX, gridY, size) {
+  if (!map || !map.tiles) return false;
+  if (size < 1) return false;
+  if (gridX < 0 || gridY < 0) return false;
+  if (gridX + size > TILES_X || gridY + size > TILES_Y) return false;
+  for (let dy = 0; dy < size; dy++) {
+    const row = (gridY + dy) * TILES_X;
+    for (let dx = 0; dx < size; dx++) {
+      const t = map.tiles[row + gridX + dx];
+      if (t !== 0) return false;  // 0 = empty/ground; anything else blocks
+    }
+  }
+  return true;
+}
+
+module.exports = {
+  nextId,
+  BUILDING_KINDS,
+  isValidKind,
+  buildingCost,
+  buildingDef,
+  makeBuilding,
+  serializeBuilding,
+  isBuildingBlocking,
+  isFootprintBuildable,
+};

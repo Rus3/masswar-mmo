@@ -10,9 +10,19 @@ export const OP = {
 export const EV = {
   KILL: 'kill', HIT: 'hit', PICKUP: 'pickup', POWERUP: 'powerup',
   PLACE: 'place', DAMAGE: 'damage', CHAT: 'chat',
+  // Phase 4a: new building-system event types.
+  PLACE_BUILDING: 'place_building',
+  BUILDING_DAMAGE: 'building_damage',
+  BUILDING_DESTROY: 'building_destroy',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
-export const BUILD = { DRIVE: 0, WALL_BRICK: 1, WALL_STEEL: 2, MINE: 3 };
+// Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
+// route to the BigInt-HP building system (WALL/DOOR/SPAWN/KEY_FLAG/FACTORY).
+export const BUILD = {
+  DRIVE: 0,
+  WALL_BRICK: 1, WALL_STEEL: 2, MINE: 3,
+  WALL_NEW: 4, DOOR: 5, SPAWN: 6, KEY_FLAG: 7, FACTORY: 8,
+};
 
 // Tank sizing (visual). Approx — server has truth.
 export const TANK_RADIUS_MIN = 14;

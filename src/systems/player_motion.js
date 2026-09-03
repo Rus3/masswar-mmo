@@ -145,7 +145,15 @@ function updatePlayer(game, p, dt, now) {
   if ((flags & INPUT.BUILD) && typeof p.inputMx === 'number') {
     if (now - (p.lastBuildAt || 0) > 90) {
       p.lastBuildAt = now;
-      game.placeWall(p, p.buildMode, p.inputMx, p.inputMy);
+      // Phase 4a: routes BUILD enum modes 4..8 to the new building
+      // system (Game.placeBuildingAt). Modes 1..3 keep the legacy
+      // path so v0.1 wire clients still work.
+      if (typeof game.placeBuildingAt === 'function' &&
+          p.buildMode >= 4) {
+        game.placeBuildingAt(p, p.buildMode, p.inputMx, p.inputMy);
+      } else {
+        game.placeWall(p, p.buildMode, p.inputMx, p.inputMy);
+      }
     }
   }
 }

@@ -115,6 +115,59 @@ const MINE_ARM_MS = 800;        // delay before arming
 const MINE_RADIUS_DMG = 80;
 const MINE_DMG = 60;
 
+// ─── Building Tiers (Phase 4a: TZ v0.6 §6.1) ──────────────────────────
+// Wall `hp_max` depends on the tier of the BUILDER (the tank that placed
+// it — stored on the building as `builderTier`). Doors are ×10 the wall
+// price but the tier drives the same hp_max as walls for the same builder.
+//
+// All values are stored as DECIMAL STRINGS in source — the wire format
+// (JSON) and the JS runtime use `BigInt()` for arithmetic. See TZ §11.5.
+const TANK_TIER_WALL_HPMAX = {
+  scout:  '1000',
+  light:  '1000',
+  medium: '1000000',
+  heavy:  '10000000000',  // 10B — requires BigInt on the client for arithmetic
+};
+
+// Building-system constants (TZ §6.1). All costs are in `res` (any of
+// uranium/plutonium/thorium — see `consumeResourceForShot` for the
+// subtraction order U → P → T).
+const BUILDING_COST_PER_HP = 10;          // res/HP for walls (TZ §6.1)
+const BUILDING_COST_DOOR_MULT = 10;       // doors cost ×10 wall (TZ §6.1)
+const MAX_BUILDINGS_PER_PLAYER = 200;     // hard cap per player (Phase 11 cal.)
+const BUILDING_PLACE_RANGE_PX = 220;      // mirror of WALL_PLACE_RANGE
+const BUILDING_FIXED_COST = {
+  spawn: 100,                              // TZ §6.1: 100 res, fixed
+  key_flag: 0,                             // auto-create, 0 res
+  factory: 1000,                           // TZ §6.1: 1000 res
+};
+
+// Visual size in cells for each building kind (TZ §6.1).
+const BUILDING_SIZE = {
+  wall: 1, door: 1, spawn: 1, key_flag: 3, factory: 2,
+};
+
+// Layer: 0 = flat/walkable, 1 = volumetric/blocking (TZ §6.1).
+const BUILDING_LAYER = {
+  wall: 1, door: 1, spawn: 0, key_flag: 0, factory: 0,
+};
+
+// Indestructible HP for layer-0 buildings (they can only be removed by
+// being overwritten). hp=1 keeps the BigInt path exercised but means
+// "destroyed" can only happen via removeBuilding().
+const BUILDING_FLAT_HP = 1;
+
+// Client-side colour hint per kind (additive — server stores hex, the
+// renderer fills the rect with this colour when the snapshot doesn't
+// include an explicit `color`).
+const BUILDING_COLORS = {
+  wall:      '#3a3a3a',   // dark gray
+  door:      '#8d6e63',   // brown
+  spawn:     '#26c6da',   // cyan
+  key_flag:  '#66bb6a',   // green
+  factory:   '#ffb300',   // amber/yellow
+};
+
 // ─── Resources (Phase 2: TZ v0.6 §5.2) ──────────────────────────────────
 // Three physical resources drop as coins on the map and are picked up
 // into the player's inventory. Vault (the player's per-base stash) is
@@ -197,6 +250,12 @@ const EV = {
   // from `tryAutoUpgrade` in src/player.js. Carries `from`, `to` and
   // (for scout→light) the randomly-selected `branch`.
   UPGRADE: 'upgrade',
+  // Phase 4a: building-system events. PLACE_BUILDING fires on a successful
+  // `placeBuilding`; BUILDING_DAMAGE fires on each bullet hit on a
+  // BigInt-hp building; BUILDING_DESTROY fires when hp reaches 0.
+  PLACE_BUILDING: 'place_building',
+  BUILDING_DAMAGE: 'building_damage',
+  BUILDING_DESTROY: 'building_destroy',
 };
 
 // Input flags (bitmask)
@@ -212,11 +271,21 @@ const INPUT = {
 };
 
 // Build modes
+// Phase 4a: new building kinds 4..8 are additive (legacy 1..3 still work
+// for clients on the v0.1 wire). Server routes modes 4..8 to the new
+// `placeBuilding` system; modes 1..3 still go through the old
+// `placeWall` path.
 const BUILD = {
   DRIVE: 0,
   WALL_BRICK: 1,
   WALL_STEEL: 2,
   MINE: 3,
+  // Phase 4a: TZ v0.6 §6.1 — new buildable kinds
+  WALL_NEW: 4,    // BigInt hp_max, cost = 10 res/HP
+  DOOR: 5,        // BigInt hp_max, cost = 100 res/HP (×10 wall)
+  SPAWN: 6,       // unique per player, 100 res
+  KEY_FLAG: 7,    // unique per player, auto-create (0 res)
+  FACTORY: 8,     // 2×2, 1000 res, multi
 };
 
 module.exports = {
@@ -234,6 +303,12 @@ module.exports = {
   RECOIL_PUSH_PX, KNOCKBACK_PUSH_PX,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL,
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
+  // Phase 4a (additive — exports for the new building system)
+  TANK_TIER_WALL_HPMAX,
+  BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
+  MAX_BUILDINGS_PER_PLAYER, BUILDING_PLACE_RANGE_PX,
+  BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
+  BUILDING_COLORS,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
   RESOURCE_TYPES, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,

@@ -2,6 +2,7 @@
 import { Camera } from './camera.js';
 import { drawWorld, drawStaticBricks } from './world.js';
 import { drawWalls, drawMines } from './wall.js';
+import { drawBuildings } from './building.js';
 import { drawTanks } from './tank.js';
 import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
@@ -51,6 +52,10 @@ export class Renderer {
     drawStaticBricks(ctx, this.camera, this.state);
     drawWalls(ctx, this.camera, this.state);
     drawMines(ctx, this.camera, this.state);
+    // Phase 4a: new building system (BigInt-hp walls/doors + flat
+    // spawn/key-flag/factory). Drawn after the legacy walls so the
+    // layer-0 markers (cyan X, green flag, amber gear) sit on top.
+    drawBuildings(ctx, this.camera, this.state);
     // aid + powerups still drawn by drawItems (their kinds are 'aid'/'powerup')
     drawItems(ctx, this.camera, this.state);
     drawTanks(ctx, this.camera, this.state, dt);

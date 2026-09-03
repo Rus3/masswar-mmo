@@ -10,19 +10,39 @@ const {
   RECONNECT_GRACE_MS,
   COIN_POOL_TARGET, COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
   RESOURCE_TYPES,
-  INPUT, BUILD, EV, OP,
+  BUILDING_PLACE_RANGE_PX, BUILD,
+  INPUT, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
-const { buildInitialMap, isSolid, isWalkable } = require('./world');
+const { buildInitialMap, isSolid, isWalkable, canBuildOnCell } = require('./world');
 const { tickBot, findEmptySpawn } = require('./bot');
 const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
+const { isValidKind, buildingCost } = require('./building');
+
+// Map a BUILD enum mode (4..8) to a building kind name. Returns null
+// for unknown / legacy modes. Used by placeBuildingAt.
+function buildingKindFromMode(mode) {
+  switch (mode) {
+    case BUILD.WALL_NEW: return 'wall';
+    case BUILD.DOOR:     return 'door';
+    case BUILD.SPAWN:    return 'spawn';
+    case BUILD.KEY_FLAG: return 'key_flag';
+    case BUILD.FACTORY:  return 'factory';
+    default: return null;
+  }
+}
 
 const { updatePlayer } = require('./systems/player_motion');
-const { stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines } = require('./systems/combat');
+const {
+  stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines,
+} = require('./systems/combat');
+const {
+  placeBuilding, bulletsVsBuildings, snapshotBuildings,
+} = require('./systems/buildings');
 const { tickPickups, seedCoinPool } = require('./systems/items');
 const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
@@ -33,7 +53,8 @@ class Game {
     this.players = new Map();   // id -> player
     this.bySocket = new Map();  // ws -> playerId
     this.bullets = [];
-    this.walls = [];            // dynamic player-built walls
+    this.walls = [];            // dynamic player-built walls (legacy v0.1)
+    this.buildings = [];        // Phase 4a: wall/door/spawn/key_flag/factory
     this.staticMap = null;      // tiles
     this.items = [];            // coin items (Phase 2+) — empty for now
     this.gridObj = null;
@@ -47,6 +68,7 @@ class Game {
   init() {
     this.staticMap = buildInitialMap(42);
     this.items = [];
+    this.buildings = [];    // Phase 4a: fresh building list per init
     this.lastCoinSpawnAt = 0;
     // Phase 2: seed the coin pool with COIN_POOL_TARGET coins on
     // walkable cells. Pool top-up after pickups/respawns is handled
@@ -200,6 +222,27 @@ class Game {
     return true;
   }
 
+  // Phase 4a (TZ v0.6 §6.1): wrapper around the new building system.
+  // Routes modes 4..8 to `placeBuilding` in src/systems/buildings.js.
+  // Returns true on success; false on rejection (range / cost / cell).
+  // The wire format is the same as `placeWall` — INPUT with f=32 (BUILD)
+  // and b ∈ {WALL_NEW=4, DOOR=5, SPAWN=6, KEY_FLAG=7, FACTORY=8}.
+  placeBuildingAt(player, kind, wx, wy) {
+    if (!player || !player.alive) return false;
+    // Range check (server-authoritative — the client can't extend it).
+    const dx = wx - player.px, dy = wy - player.py;
+    if (dx * dx + dy * dy > BUILDING_PLACE_RANGE_PX * BUILDING_PLACE_RANGE_PX) return false;
+    const gridX = Math.floor(wx / GRID);
+    const gridY = Math.floor(wy / GRID);
+    const kindName = buildingKindFromMode(kind);
+    if (!kindName) return false;
+    const result = placeBuilding(this, player, kindName, gridX, gridY);
+    if (result.ok) {
+      this.stats.builds++;
+    }
+    return result.ok;
+  }
+
   tryFire(player, now) {
     if (!player || !player.alive) return false;
     if (now - player.lastShotAt < 1000 / FIRE_RATE_HZ) return false;
@@ -245,6 +288,8 @@ class Game {
     // 3. Bullets
     stepBullets(this, dt);
     bulletsVsWalls(this);
+    // Phase 4a: bullets vs the NEW building system (BigInt-hp walls/doors).
+    bulletsVsBuildings(this);
     bulletsVsPlayers(this);
     // 4. Item pickups
     tickPickups(this);
@@ -373,7 +418,24 @@ class Game {
         staticBricks.push({ tx, ty, hp: bhp[i], maxHp: BRICK_HP });
       }
     }
-    return { op: OP.SNAPSHOT, t: Date.now(), serverStart: this.startedAt, players, items, walls, bullets, staticBricks, stats: { ...this.stats } };
+    return {
+      op: OP.SNAPSHOT,
+      t: Date.now(),
+      serverStart: this.startedAt,
+      players,
+      items,
+      walls,
+      bullets,
+      staticBricks,
+      // Phase 4a: new building system (TZ v0.6 §6.1). Serialized
+      // additively alongside the legacy `walls` array — clients on
+      // v0.1 ignore the new field. Each entry is the wire shape from
+      // `serializeBuilding` (id, kind, layer, size, owner, gridX/Y, hp,
+      // hpMax, color, buildAt) with hp / hpMax as JSON strings per
+      // TZ §11.5.
+      buildings: snapshotBuildings(this),
+      stats: { ...this.stats },
+    };
   }
 
   // ─── Event log (drained per snapshot) ──────────────────────────────

@@ -87,6 +87,15 @@ export class Input {
     if (k === 'KeyN') { this.buildMode = BUILD.WALL_STEEL; }
     if (k === 'KeyM') { this.buildMode = BUILD.MINE; }
     if (k === 'KeyV') { this.buildMode = BUILD.DRIVE; }
+    // Phase 4a: new building kinds (TZ v0.6 §6.1). Y/U/I/O/P mirror
+    // the build-menu rows 4..8 — WALL_NEW / DOOR / SPAWN / KEY_FLAG /
+    // FACTORY. Note: KeyM is the legacy mine hotkey above; KeyP
+    // (FACTORY) is below.
+    if (k === 'KeyY') { this.buildMode = BUILD.WALL_NEW; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'KeyU') { this.buildMode = BUILD.DOOR;     document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'KeyI') { this.buildMode = BUILD.SPAWN;    document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'KeyO') { this.buildMode = BUILD.KEY_FLAG; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'KeyP') { this.buildMode = BUILD.FACTORY;  document.getElementById('build-menu')?.classList.remove('hidden'); }
   }
   _onKeyUp(e) {
     this.keys.delete(e.code);

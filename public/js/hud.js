@@ -25,8 +25,24 @@ export class HUD {
     // build status
     const bs = $('build-status');
     if (me.buildMode !== BUILD.DRIVE) {
-      const names = ['', 'КИРПИЧ', 'СТАЛЬ', 'МИНА'];
-      bs.textContent = `[${names[me.buildMode]}] стоит: ${me.buildSlots}/${me.maxWalls}`;
+      // Phase 4a: 5 new kinds (4..8) on top of the legacy 1..3.
+      const names = [
+        '',                       // 0 = DRIVE
+        'КИРПИЧ',                 // 1 = WALL_BRICK
+        'СТАЛЬ',                  // 2 = WALL_STEEL
+        'МИНА',                   // 3 = MINE
+        'СТЕНА',                  // 4 = WALL_NEW (BigInt HP)
+        'ДВЕРЬ',                  // 5 = DOOR
+        'СПАВН',                  // 6 = SPAWN
+        'ФЛАГ',                   // 7 = KEY_FLAG
+        'ФАБРИКА',                // 8 = FACTORY
+      ];
+      // Phase 4a: buildSlots still counts legacy walls (v0.1 cap=80);
+      // for new kinds we use a generic `count` field which is the
+      // player's current number of buildings (server-authoritative in
+      // Phase 6 — for now we fall back to the legacy counter).
+      const count = (me.buildSlots != null) ? me.buildSlots : 0;
+      bs.textContent = `[${names[me.buildMode] || '?'}] стоит: ${count}/${me.maxWalls}`;
     } else {
       bs.textContent = '';
     }
