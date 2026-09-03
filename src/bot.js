@@ -78,15 +78,26 @@ function tickBot(game, p) {
 
 // Pick a non-solid spawn tile (rejection-sample the static map). Used by
 // Game.spawnBots so bots don't start inside a wall.
-function findEmptySpawn(staticMap) {
+//
+// Phase 4b: when `ownerPlayerId` is provided, the returned spawn object
+// also carries `ownerPlayerId` (the building-system pass-through), so
+// `makePlayer` can attach it as `bot.ownerId`. Default behaviour for
+// the legacy `spawnBots` path is unchanged (no ownerId on the record).
+function findEmptySpawn(staticMap, ownerPlayerId) {
   for (let attempt = 0; attempt < 100; attempt++) {
     const tx = 2 + Math.floor(Math.random() * (Math.floor(WORLD_W / TILE) - 4));
     const ty = 2 + Math.floor(Math.random() * (Math.floor(WORLD_H / TILE) - 4));
     const x = tx * TILE + TILE / 2;
     const y = ty * TILE + TILE / 2;
-    if (!isSolid(staticMap, x, y)) return { x, y };
+    if (!isSolid(staticMap, x, y)) {
+      return ownerPlayerId != null
+        ? { x, y, ownerPlayerId }
+        : { x, y };
+    }
   }
-  return { x: 200, y: 200 };
+  return ownerPlayerId != null
+    ? { x: 200, y: 200, ownerPlayerId }
+    : { x: 200, y: 200 };
 }
 
 module.exports = { tickBot, pickTarget, findEmptySpawn };

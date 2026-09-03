@@ -9,6 +9,7 @@ data/server.log
 data/server.err.log
 
 # runtime
+data/
 data/players.json
 data/world.bak.json
 

@@ -146,6 +146,18 @@ function makePlayer(name, pid) {
     keyFlagBuildingId: null,
     factoryBuildingIds: [],
     maxBuildings: 200,
+    // Phase 4b: per-player tick-driven state.
+    //   teleportCooldownAt — ms timestamp; blocked until Date.now() >= this
+    //   lastCombatAt       — ms timestamp of the last shot fired or damage
+    //                        taken; used to enforce the 5 s combat lock on
+    //                        teleport warps.
+    //   ownedBots          — Set<botId> of bot-factory-spawned bots owned
+    //                        by this player. Soft cap
+    //                        MAX_BOT_FACTORY_BOTS_PER_OWNER; new spawns
+    //                        are rejected when the cap is reached.
+    teleportCooldownAt: 0,
+    lastCombatAt: 0,
+    ownedBots: new Set(),
   };
 }
 
@@ -158,6 +170,27 @@ function playerOwnsBuilding(p, b) {
   if (!p || !b) return false;
   if (b.owner == null) return false;
   return p.id === b.owner;
+}
+
+// Phase 4b: track a bot-factory-spawned bot on its owner. Initialises
+// `ownedBots` lazily for legacy / deserialised players that came up
+// before the Set was added. Idempotent — adding the same id twice is
+// a no-op. The Set keeps strong refs to bot objects in the natural
+// game.players map; we just need the count for the cap check.
+function addOwnedBot(p, botId) {
+  if (!p || botId == null) return false;
+  if (!p.ownedBots) p.ownedBots = new Set();
+  if (p.ownedBots.has(botId)) return false;
+  p.ownedBots.add(botId);
+  return true;
+}
+
+// Phase 4b: drop a bot from the owner's tracker (used when the bot
+// dies or the factory is destroyed). Returns true if the id was
+// present, false otherwise.
+function removeOwnedBot(p, botId) {
+  if (!p || !p.ownedBots || botId == null) return false;
+  return p.ownedBots.delete(botId);
 }
 
 // Phase 1: tank size drives the visual radius. scout 2×2 → r=32 px,
@@ -210,6 +243,12 @@ function applyDamage(player, dmg) {
   player.hp -= taken;
   player.damageTaken += taken;
   player.lastHitAt = Date.now();
+  // Phase 4b: combat-lock tracking for the teleport gate. The teleport
+  // step refuses to warp any player who fired a shot OR took damage
+  // within the last TELEPORT_COMBAT_LOCK_MS (default 5 s). Updating
+  // here is the "took damage" half of that check; the firing half
+  // lives in Game.tryFire.
+  player.lastCombatAt = Date.now();
   return taken;
 }
 
@@ -390,5 +429,5 @@ module.exports = {
   isInvul, applyDamage, addMass, respawn, randomName, randomColor, COLORS,
   totalResources, addToInventory, addToVault, takeInventoryFraction,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
-  playerOwnsBuilding,
+  playerOwnsBuilding, addOwnedBot, removeOwnedBot,
 };

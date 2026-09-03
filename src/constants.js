@@ -140,16 +140,27 @@ const BUILDING_FIXED_COST = {
   spawn: 100,                              // TZ §6.1: 100 res, fixed
   key_flag: 0,                             // auto-create, 0 res
   factory: 1000,                           // TZ §6.1: 1000 res
+  // Phase 4b: 5 new building kinds (TZ v0.6 §6.1 — Conveyor/Teleport/
+  // Gun/Mine/Bot-Factory). All costs are in res (any of U/P/T).
+  conveyor:    50,                          // 1×1, layer 0
+  teleport:    200,                         // 1×1, layer 0
+  gun:         500,                         // 1×1, layer 1, BigInt hp
+  mine:        2000,                        // 2×2, layer 1, BigInt hp
+  bot_factory: 10000,                       // 3×3, layer 1
 };
 
 // Visual size in cells for each building kind (TZ §6.1).
 const BUILDING_SIZE = {
   wall: 1, door: 1, spawn: 1, key_flag: 3, factory: 2,
+  conveyor: 1, teleport: 1, gun: 1, mine: 2, bot_factory: 3,
 };
 
 // Layer: 0 = flat/walkable, 1 = volumetric/blocking (TZ §6.1).
 const BUILDING_LAYER = {
   wall: 1, door: 1, spawn: 0, key_flag: 0, factory: 0,
+  // Phase 4b: conveyor + teleport are flat (you can walk on them);
+  // gun + mine + bot-factory are volumetric obstacles like walls/doors.
+  conveyor: 0, teleport: 0, gun: 1, mine: 1, bot_factory: 1,
 };
 
 // Indestructible HP for layer-0 buildings (they can only be removed by
@@ -166,7 +177,46 @@ const BUILDING_COLORS = {
   spawn:     '#26c6da',   // cyan
   key_flag:  '#66bb6a',   // green
   factory:   '#ffb300',   // amber/yellow
+  // Phase 4b
+  conveyor:    '#9e9e9e', // light gray
+  teleport:    '#7e57c2', // purple
+  gun:         '#ef5350', // red
+  mine:        '#ffa726', // orange
+  bot_factory: '#26a69a', // teal
 };
+
+// ─── Phase 4b: tick-driven buildings ──────────────────────────────────
+// All values are server-authoritative and exported so client code / tests
+// can mirror them.
+
+// Conveyor: +N cells/sec impulse on a tank whose center sits on the
+// conveyor cell. Owner-only behaviour is OPTIONAL for 4b (any player
+// gets pushed; we'll add owner-only as a Phase 4c polish).
+const CONVEYOR_PUSH_CELLS_PER_SEC = 4;
+// Conveyor directions: stored as a string on the building record; the
+// tick resolves the string to a (dx, dy) tuple. 'N' = north (vy < 0).
+const CONVEYOR_DIRECTIONS = ['N', 'S', 'E', 'W'];
+
+// Teleport: per-player cooldown between uses; combat-lock blocks warp
+// for 5 s after the player fired a bullet or took damage.
+const TELEPORT_COOLDOWN_MS = 30000;
+const TELEPORT_COMBAT_LOCK_MS = 5000;
+
+// Gun: 1×1 turret, range in cells, fire interval ms, bullet damage.
+const GUN_RANGE_CELLS = 4;
+const GUN_FIRE_INTERVAL_MS = 1000;
+const GUN_BULLET_DMG = 20;                  // half a scout bullet (40/2)
+const GUN_HP = '500';                       // BigInt string (TZ §11.5)
+
+// Mine: 2×2 resource generator. Income interval and per-tick amount.
+const MINE_INCOME_INTERVAL_MS = 60000;      // 1 minute
+const MINE_INCOME_AMOUNT = 1;               // 1 res per tick (U → P → T)
+const MINE_HP = '1000';                     // BigInt string (TZ §11.5)
+
+// Bot-factory: 3×3 bot spawner. Per-building spawn interval, soft cap
+// on live bots per owner (over-cap spawns are rejected + event logged).
+const BOT_FACTORY_SPAWN_INTERVAL_MS = 30000; // 30 s
+const MAX_BOT_FACTORY_BOTS_PER_OWNER = 10;
 
 // ─── Resources (Phase 2: TZ v0.6 §5.2) ──────────────────────────────────
 // Three physical resources drop as coins on the map and are picked up
@@ -256,6 +306,12 @@ const EV = {
   PLACE_BUILDING: 'place_building',
   BUILDING_DAMAGE: 'building_damage',
   BUILDING_DESTROY: 'building_destroy',
+  // Phase 4b: tick-driven building events. TELEPORT fires on a successful
+  // warp; RESOURCE_GENERATED on each mine tick; BOT_SPAWN on each factory
+  // tick. All carry enough metadata for the client HUD to log them.
+  TELEPORT: 'teleport',
+  RESOURCE_GENERATED: 'resource_generated',
+  BOT_SPAWN: 'bot_spawn',
 };
 
 // Input flags (bitmask)
@@ -286,6 +342,12 @@ const BUILD = {
   SPAWN: 6,       // unique per player, 100 res
   KEY_FLAG: 7,    // unique per player, auto-create (0 res)
   FACTORY: 8,     // 2×2, 1000 res, multi
+  // Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1).
+  CONVEYOR: 9,    // 1×1, layer 0, 50 res
+  TELEPORT: 10,   // 1×1, layer 0, 200 res
+  GUN: 11,        // 1×1, layer 1, 500 res, BigInt hp=500
+  MINE_NEW: 12,   // 2×2, layer 1, 2000 res, BigInt hp=1000 (resource gen)
+  BOT_FACTORY: 13,// 3×3, layer 1, 10000 res (scout spawner)
 };
 
 module.exports = {
@@ -309,6 +371,12 @@ module.exports = {
   MAX_BUILDINGS_PER_PLAYER, BUILDING_PLACE_RANGE_PX,
   BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
   BUILDING_COLORS,
+  // Phase 4b (additive — tick-driven building constants)
+  CONVEYOR_PUSH_CELLS_PER_SEC, CONVEYOR_DIRECTIONS,
+  TELEPORT_COOLDOWN_MS, TELEPORT_COMBAT_LOCK_MS,
+  GUN_RANGE_CELLS, GUN_FIRE_INTERVAL_MS, GUN_BULLET_DMG, GUN_HP,
+  MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT, MINE_HP,
+  BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
   RESOURCE_TYPES, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,

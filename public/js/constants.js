@@ -14,14 +14,20 @@ export const EV = {
   PLACE_BUILDING: 'place_building',
   BUILDING_DAMAGE: 'building_damage',
   BUILDING_DESTROY: 'building_destroy',
+  // Phase 4b: tick-driven building event types.
+  TELEPORT: 'teleport',
+  RESOURCE_GENERATED: 'resource_generated',
+  BOT_SPAWN: 'bot_spawn',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
 // Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
 // route to the BigInt-HP building system (WALL/DOOR/SPAWN/KEY_FLAG/FACTORY).
+// Phase 4b: 9..13 add 5 tick-driven buildings.
 export const BUILD = {
   DRIVE: 0,
   WALL_BRICK: 1, WALL_STEEL: 2, MINE: 3,
   WALL_NEW: 4, DOOR: 5, SPAWN: 6, KEY_FLAG: 7, FACTORY: 8,
+  CONVEYOR: 9, TELEPORT: 10, GUN: 11, MINE_NEW: 12, BOT_FACTORY: 13,
 };
 
 // Tank sizing (visual). Approx — server has truth.

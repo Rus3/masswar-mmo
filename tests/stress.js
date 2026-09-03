@@ -158,6 +158,19 @@ async function main() {
   // Phase 3: server-authoritative damageForTier for a scout must be 40.
   if (damageForTier('scout') !== 40) { console.error(`STRESS FAIL: damageForTier('scout') !== 40 (got ${damageForTier('scout')})`); process.exit(1); }
 
+  // Phase 4b: BUILD enum exposes 5 new modes + EV has 3 new event types.
+  // No snapshot field is mandatory for the new kinds (they don't appear
+  // until a player builds one), so we just sanity-check that the enums
+  // are populated. PROTOCOL_VERSION must still be 1.
+  const { BUILD: BUILD_STRESS, EV: EV_STRESS, PROTOCOL_VERSION } = require('../src/constants');
+  for (const modeName of ['CONVEYOR', 'TELEPORT', 'GUN', 'MINE_NEW', 'BOT_FACTORY']) {
+    if (BUILD_STRESS[modeName] == null) { console.error(`STRESS FAIL: BUILD.${modeName} missing`); process.exit(1); }
+  }
+  for (const evName of ['TELEPORT', 'RESOURCE_GENERATED', 'BOT_SPAWN']) {
+    if (EV_STRESS[evName] == null) { console.error(`STRESS FAIL: EV.${evName} missing`); process.exit(1); }
+  }
+  if (PROTOCOL_VERSION !== 1) { console.error(`STRESS FAIL: PROTOCOL_VERSION must stay 1 (got ${PROTOCOL_VERSION})`); process.exit(1); }
+
   // Phase 1 grid-field sanity: every player in the snapshot must have
   // a valid gridX/gridY inside map bounds. The 40 stress clients are
   // already closed at this point, so we open a fresh WebSocket to grab

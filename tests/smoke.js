@@ -120,6 +120,22 @@ setTimeout(async () => {
     if (damageForTier('heavy') !== 70) throw new Error(`damageForTier('heavy') !== 70`);
     console.log('GRID + BRANCH FIELDS OK: ' + JSON.stringify({ tier: me.tier, size: me.size, branch: me.branch, gridX: me.gridX, gridY: me.gridY, maxHp: me.maxHp }));
 
+    // Phase 4b: BUILD enum exposes 5 new modes (9..13) and the event
+    // bus has TELEPORT / RESOURCE_GENERATED / BOT_SPAWN. The wire
+    // format is unchanged (PROTOCOL_VERSION=1); these are additive.
+    const { BUILD: BUILD_SMOKE, EV: EV_SMOKE } = require('../src/constants');
+    for (const modeName of ['CONVEYOR', 'TELEPORT', 'GUN', 'MINE_NEW', 'BOT_FACTORY']) {
+      if (BUILD_SMOKE[modeName] == null) throw new Error(`BUILD enum missing ${modeName}`);
+    }
+    for (const evName of ['TELEPORT', 'RESOURCE_GENERATED', 'BOT_SPAWN']) {
+      if (EV_SMOKE[evName] == null) throw new Error(`EV enum missing ${evName}`);
+    }
+    console.log('PHASE 4B ENUMS OK: ' + JSON.stringify({
+      CONVEYOR: BUILD_SMOKE.CONVEYOR, TELEPORT: BUILD_SMOKE.TELEPORT,
+      GUN: BUILD_SMOKE.GUN, MINE_NEW: BUILD_SMOKE.MINE_NEW, BOT_FACTORY: BUILD_SMOKE.BOT_FACTORY,
+      EV_TELEPORT: EV_SMOKE.TELEPORT, EV_RG: EV_SMOKE.RESOURCE_GENERATED, EV_BS: EV_SMOKE.BOT_SPAWN,
+    }));
+
     if (!got.closed) throw new Error('no close');
     console.log('SMOKE OK');
     cleanup(0);

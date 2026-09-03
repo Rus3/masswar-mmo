@@ -105,6 +105,159 @@ function drawBuilding(ctx, camera, b) {
     ctx.beginPath();
     ctx.arc(cx, cy, 4, 0, Math.PI * 2);
     ctx.fill();
+  } else if (b.kind === 'conveyor') {
+    // 1×1 gray box with a direction arrow (N/S/E/W) inside. Arrow
+    // colour comes from the building's color field; direction is
+    // stored as `conveyorDirection` on the wire record (default N).
+    const dir = b.conveyorDirection || 'N';
+    ctx.fillStyle = 'rgba(158, 158, 158, 0.20)';
+    ctx.fillRect(sx, sy, sz, sz);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
+    // Arrow body + head.
+    const cx = sx + sz / 2, cy = sy + sz / 2;
+    let dx = 0, dy = 0;
+    if (dir === 'N') dy = -1;
+    if (dir === 'S') dy = 1;
+    if (dir === 'E') dx = 1;
+    if (dir === 'W') dx = -1;
+    const len = sz / 2 - 6;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - dx * len, cy - dy * len);
+    ctx.lineTo(cx + dx * len, cy + dy * len);
+    ctx.stroke();
+    // Arrow head.
+    const head = 6;
+    ctx.beginPath();
+    if (dx !== 0) {
+      // horizontal arrow
+      ctx.moveTo(cx + dx * len, cy);
+      ctx.lineTo(cx + dx * (len - head), cy - head);
+      ctx.lineTo(cx + dx * (len - head), cy + head);
+    } else {
+      // vertical arrow
+      ctx.moveTo(cx, cy + dy * len);
+      ctx.lineTo(cx - head, cy + dy * (len - head));
+      ctx.lineTo(cx + head, cy + dy * (len - head));
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (b.kind === 'teleport') {
+    // 1×1 purple ring with two opposing arrowheads (entry/exit).
+    const cx = sx + sz / 2, cy = sy + sz / 2;
+    const r = sz / 2 - 4;
+    ctx.fillStyle = 'rgba(126, 87, 194, 0.18)';
+    ctx.fillRect(sx, sy, sz, sz);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    // Inner dot
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (b.kind === 'gun') {
+    // 1×1 red crosshair. HP bar on top (BigInt-aware).
+    const cx = sx + sz / 2, cy = sy + sz / 2;
+    const r = sz / 2 - 3;
+    ctx.fillStyle = 'rgba(239, 83, 80, 0.18)';
+    ctx.fillRect(sx, sy, sz, sz);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
+    // Outer circle (crosshair ring)
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    // Crosshair lines
+    ctx.beginPath();
+    ctx.moveTo(sx + 4, cy); ctx.lineTo(sx + sz - 4, cy);
+    ctx.moveTo(cx, sy + 4); ctx.lineTo(cx, sy + sz - 4);
+    ctx.stroke();
+    // Centre dot
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fill();
+    drawHpBar(ctx, sx, sy - 4, sz, 3, buildingHpRatio(b), b);
+  } else if (b.kind === 'mine') {
+    // 2×2 orange pickaxe (a vertical handle + a perpendicular head).
+    const cx = sx + sz / 2, cy = sy + sz / 2;
+    ctx.fillStyle = 'rgba(255, 167, 38, 0.15)';
+    ctx.fillRect(sx, sy, sz, sz);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
+    // Handle (vertical)
+    ctx.strokeStyle = '#5d4037';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx, sy + sz - 6);
+    ctx.lineTo(cx, cy - 2);
+    ctx.stroke();
+    // Pickaxe head (horizontal, at the top of the handle)
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(cx - sz * 0.25, cy - 4);
+    ctx.lineTo(cx + sz * 0.25, cy - 4);
+    ctx.stroke();
+    // Tips
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx - sz * 0.25, cy - 4);
+    ctx.lineTo(cx - sz * 0.25 - 4, cy - 4 - 4);
+    ctx.lineTo(cx - sz * 0.25 - 4, cy - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx + sz * 0.25, cy - 4);
+    ctx.lineTo(cx + sz * 0.25 + 4, cy - 4 - 4);
+    ctx.lineTo(cx + sz * 0.25 + 4, cy - 4);
+    ctx.closePath();
+    ctx.fill();
+    drawHpBar(ctx, sx, sy - 4, sz, 3, buildingHpRatio(b), b);
+  } else if (b.kind === 'bot_factory') {
+    // 3×3 teal gear + small bot icon. Indestructible in 4b (no HP bar).
+    const cx = sx + sz / 2, cy = sy + sz / 2;
+    const r = sz / 2 - 4;
+    ctx.fillStyle = 'rgba(38, 166, 154, 0.15)';
+    ctx.fillRect(sx, sy, sz, sz);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx + 1, sy + 1, sz - 2, sz - 2);
+    // Big gear
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Spokes
+    ctx.strokeStyle = '#00695c';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 6; i++) {
+      const a = i * Math.PI / 3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 4, cy + Math.sin(a) * 4);
+      ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      ctx.stroke();
+    }
+    // Inner hub (a tiny "bot" — small white square with a turret line)
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(cx - 6, cy - 6, 12, 12);
+    ctx.strokeStyle = '#00695c';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cx - 6, cy - 6, 12, 12);
+    // Turret line
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + 6, cy);
+    ctx.stroke();
   }
 }
 

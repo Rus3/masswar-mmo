@@ -96,6 +96,16 @@ export class Input {
     if (k === 'KeyI') { this.buildMode = BUILD.SPAWN;    document.getElementById('build-menu')?.classList.remove('hidden'); }
     if (k === 'KeyO') { this.buildMode = BUILD.KEY_FLAG; document.getElementById('build-menu')?.classList.remove('hidden'); }
     if (k === 'KeyP') { this.buildMode = BUILD.FACTORY;  document.getElementById('build-menu')?.classList.remove('hidden'); }
+    // Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1). Hotkeys
+    // are the unshifted punctuation keys on the same row as numbers —
+    // , . / ; ' — mirroring the build-menu rows 9..13 (CONVEYOR,
+    // TELEPORT, GUN, MINE_NEW, BOT_FACTORY). The keys are rarely used
+    // in chat-friendly text and don't collide with WASD/arrows.
+    if (k === 'Comma')     { this.buildMode = BUILD.CONVEYOR;    document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Period')    { this.buildMode = BUILD.TELEPORT;    document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Slash')     { this.buildMode = BUILD.GUN;         document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Semicolon') { this.buildMode = BUILD.MINE_NEW;    document.getElementById('build-menu')?.classList.remove('hidden'); }
+    if (k === 'Quote')     { this.buildMode = BUILD.BOT_FACTORY; document.getElementById('build-menu')?.classList.remove('hidden'); }
   }
   _onKeyUp(e) {
     this.keys.delete(e.code);

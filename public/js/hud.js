@@ -26,6 +26,7 @@ export class HUD {
     const bs = $('build-status');
     if (me.buildMode !== BUILD.DRIVE) {
       // Phase 4a: 5 new kinds (4..8) on top of the legacy 1..3.
+      // Phase 4b: 5 more kinds (9..13).
       const names = [
         '',                       // 0 = DRIVE
         'КИРПИЧ',                 // 1 = WALL_BRICK
@@ -36,6 +37,11 @@ export class HUD {
         'СПАВН',                  // 6 = SPAWN
         'ФЛАГ',                   // 7 = KEY_FLAG
         'ФАБРИКА',                // 8 = FACTORY
+        'КОНВЕЙЕР',               // 9 = CONVEYOR
+        'ТЕЛЕПОРТ',               // 10 = TELEPORT
+        'ПУШКА',                  // 11 = GUN
+        'ШАХТА',                  // 12 = MINE_NEW (resource gen)
+        'БОТ-ФАБ',                // 13 = BOT_FACTORY
       ];
       // Phase 4a: buildSlots still counts legacy walls (v0.1 cap=80);
       // for new kinds we use a generic `count` field which is the
@@ -129,6 +135,15 @@ export class HUD {
     } else if (ev.t === EV.POWERUP) {
       const who = this.state.players.get(ev.id);
       text = `${who ? who.name : '?'} подобрал ${ev.type}`;
+    } else if (ev.t === EV.TELEPORT) {
+      const who = this.state.players.get(ev.playerId);
+      text = who ? `🌀 ${who.name} телепортировался` : '🌀 телепорт';
+    } else if (ev.t === EV.RESOURCE_GENERATED) {
+      const who = this.state.players.get(ev.ownerId);
+      text = who ? `⛏ ${who.name} +${ev.amount} ${ev.type}` : `⛏ +${ev.amount} ${ev.type}`;
+    } else if (ev.t === EV.BOT_SPAWN) {
+      const who = this.state.players.get(ev.ownerId);
+      text = who ? `🤖 ${who.name} заспавнил Scout` : '🤖 Scout заспавнен';
     } else if (ev.t === EV.CHAT) {
       const cl = $('chat-log');
       const div = document.createElement('div');

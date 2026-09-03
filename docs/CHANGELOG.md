@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.3.0-pre4b - 2026-09-03 (Phase 4b: 5 tick-driven buildings)
+
+- **Conveyor** - 1x1 layer-0 building, 50 res, +4 cells/sec impulse to any player whose center cell sits on the conveyor's cell. Direction is stored on the building record (default N, configurable at placement). Layer-0 means the conveyor is walkable like the spawn marker. Owner-only behaviour is OPTIONAL in 4b (any player gets pushed; flagged as a Phase 4c polish item). Wire field: `conveyorDirection` ("N"/"S"/"E"/"W").
+- **Teleport** - 1x1 layer-0, 200 res, warps a player to the nearest unpaired teleport owned by the same player. Pairing is implicit (any two teleports of the same owner are a pair). 30s per-player cooldown + 5s combat lock (no warp within 5s of firing or taking damage). Emits `EV.TELEPORT {playerId, fromId, toId, fromX, fromY, toX, toY}`.
+- **Gun** - 1x1 layer-1, 500 res, BigInt HP=500 (`GUN_HP`). Autonomous turret: every `GUN_FIRE_INTERVAL_MS` (1000ms) finds the nearest enemy tank in `GUN_RANGE_CELLS` (4) and fires a bullet. Bullets are owner=building.id (not the player) with `GUN_BULLET_DMG=20` and range=4 cells. Damaged by enemy bullets via the existing `damageBuilding` path.
+- **Mine** - 2x2 layer-1, 2000 res, BigInt HP=1000 (`MINE_HP`). Resource generator: every `MINE_INCOME_INTERVAL_MS` (60s) adds 1 unit of the first available resource type (uranium) to the owner's inventory. Emits `EV.RESOURCE_GENERATED`. HP-tanked like the gun - bullets can break it.
+- **Bot-Factory** - 3x3 layer-1, 10000 res. Spawns a Scout bot for the owner every `BOT_FACTORY_SPAWN_INTERVAL_MS` (30s). Soft cap: `MAX_BOT_FACTORY_BOTS_PER_OWNER=10`; over-cap ticks are rejected. The bot is a regular `Player` record with `bot: true` and `ownerId: <owner.id>`; the new friendly-fire check in `bulletsVsPlayers` skips `p.ownerId === b.owner`. Emits `EV.BOT_SPAWN`.
+- **PROTOCOL_VERSION=1 unchanged** - all 5 new kinds are additive on the existing snapshot's `buildings[]` array. New event types (`EV.TELEPORT`, `EV.RESOURCE_GENERATED`, `EV.BOT_SPAWN`) flow through the existing EVENT drain.
+- **New BUILD enum modes**: CONVEYOR=9, TELEPORT=10, GUN=11, MINE_NEW=12, BOT_FACTORY=13. Legacy 4..8 (WALL/DOOR/SPAWN/KEY_FLAG/FACTORY) and 0..3 (DRIVE/BRICK/STEEL/MINE) still work for v0.1 wire clients.
+- **Per-player tick state** on `src/player.js`: `teleportCooldownAt: 0`, `lastCombatAt: 0`, `ownedBots: new Set()`. `applyDamage` and `Game.tryFire` both stamp `lastCombatAt` so the teleport gate sees a fresh combat timestamp on either side.
+- **File map**:
+  - `src/building.js` - 5 new kinds in `BUILDING_KINDS`; `makeBuilding` extended with BigInt hp for gun/mine and per-kind accumulator fields (`conveyorDirection`, `lastFireAt`, `lastIncomeAt`, `lastBotAt`); `serializeBuilding` emits `conveyorDirection` only when present.
+  - `src/systems/building_ticks.js` (NEW, 270 LOC) - 5 pure tick functions: `tickConveyors`, `tickTeleports`, `tickGuns`, `tickMines`, `tickBotFactories`. Each returns the number of impulses/warps/shots/incomes/spawns for the test suite.
+  - `src/systems/combat.js` - `bulletsVsPlayers` skips `p.bot && p.ownerId === b.owner` (additive friendly-fire for bot-factory bots).
+  - `src/bot.js` - `findEmptySpawn` accepts an optional `ownerPlayerId` pass-through; default behaviour (no ownerId) unchanged.
+  - `src/game.js` - `Game.tick` wires the 5 new ticks in the correct order (conveyors first, then bullets, teleports, guns, mines, bot-factories, pickups, legacy mines). `tryFire` stamps `lastCombatAt`. `buildingKindFromMode` extended for the 5 new modes.
+  - `src/constants.js` - additive constants: `CONVEYOR_PUSH_CELLS_PER_SEC=4`, `TELEPORT_COOLDOWN_MS=30000`, `TELEPORT_COMBAT_LOCK_MS=5000`, `GUN_RANGE_CELLS=4`, `GUN_FIRE_INTERVAL_MS=1000`, `GUN_BULLET_DMG=20`, `GUN_HP='500'`, `MINE_INCOME_INTERVAL_MS=60000`, `MINE_INCOME_AMOUNT=1`, `MINE_HP='1000'`, `BOT_FACTORY_SPAWN_INTERVAL_MS=30000`, `MAX_BOT_FACTORY_BOTS_PER_OWNER=10`. `BUILDING_FIXED_COST`, `BUILDING_SIZE`, `BUILDING_LAYER`, `BUILDING_COLORS` extended for the 5 new kinds. 3 new EV constants.
+  - `public/js/building.js` - 5 new renderers (arrow for conveyor, ring for teleport, crosshair for gun, pickaxe for mine, teal gear for bot-factory). BigInt-aware HP bars on gun and mine.
+  - `public/js/input.js` - 5 new hotkeys: `,`/`.`/`/`/`;`/`'` for conveyor/teleport/gun/mine/bot-factory.
+  - `public/js/hud.js` - 5 new build-mode name strings + 3 new event log lines (teleport swirl, mine pickaxe, bot-spawn bot icon).
+  - `public/index.html` - 5 new build-menu rows; controls list updated.
+- **Tests**:
+  - `tests/buildings.js` - 27 new cases (case 33..59) covering all 5 new kinds: makeBuilding shape, placeBuilding happy/sad paths, BigInt hp correctness for gun/mine, conveyor tick on/off cell, teleport cooldown + combat lock, mine income accumulation, bot-factory spawn + soft cap. `BUILDINGS OK` with 100+ new assertions.
+  - `tests/smoke.js` - `PHASE 4B ENUMS OK` line validates the 5 new BUILD modes + 3 new EV types.
+  - `tests/stress.js` (N=40) - `STRESS OK` with 183188 grid+branch field checks (0 bad). `PROTOCOL_VERSION=1` invariant asserted.
+
 ## v0.3.0-pre3 — 2026-09-03 (Phase 3: 4 tank tiers + 3 color branches)
 
 - **Auto-upgrade from coin pickups** — when a player's total inventory crosses the next tier's `TANK_TIERS[next].cost`, the player is automatically promoted. Per TZ v0.6 §4.1: scout→light (cost 10k), light→medium (cost 100k), medium→heavy (cost 1M). Heavy is terminal. The threshold is checked in `tickPickups` after every successful pickup. The cost is **NOT** subtracted from inventory — it's a "available capital" gate, not a "consume" action. [АВТОНОМНОЕ РЕШЕНИЕ]

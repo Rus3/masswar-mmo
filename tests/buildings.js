@@ -30,25 +30,64 @@
 //  25. bulletsVsBuildings — wall damaged, bullet loses 1 HP
 //  26. isValidKind — wall/door/spawn/key_flag/factory all valid; "foo" invalid
 //  27. BigInt integration — 10000000000n - 70n === 9999999930n (literal check)
+//
+// Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1):
+//  33. makeBuilding conveyor — direction default 'N', serialised
+//  34. makeBuilding gun — BigInt hp = '500' (GUN_HP), layer=1
+//  35. makeBuilding mine — BigInt hp = '1000' (MINE_HP), size=2
+//  36. makeBuilding teleport/bot_factory — size + layer metadata
+//  37. placeBuilding conveyor — 50 res, layer 0 (walkable)
+//  38. placeBuilding teleport — 200 res, layer 0
+//  39. placeBuilding gun — 500 res, BigInt hp
+//  40. placeBuilding mine — 2000 res, 2×2 footprint
+//  41. placeBuilding bot_factory — 10000 res, 3×3 footprint
+//  42. placeBuilding 4b — insufficient resources
+//  43. isBuildingBlocking 4b — gun/mine/bot_factory=true; conveyor/teleport=false
+//  44. conveyor tick — applies impulse to player on cell
+//  45. conveyor tick — no impulse when no player on cell
+//  46. teleport tick — no warp with 0 or 1 teleports
+//  47. teleport tick — warp between paired teleports
+//  48. teleport tick — cooldown blocks re-warp
+//  49. teleport tick — combat lock blocks warp
+//  50. gun tick — fires bullet at enemy in range
+//  51. gun tick — does NOT fire when cooldown not elapsed
+//  52. mine tick — adds 1 res to owner after interval
+//  53. mine tick — no income before interval
+//  54. bot-factory tick — spawns bot for owner
+//  55. bot-factory tick — respects soft cap
+//  56. isValidKind 4b — conveyor/teleport/gun/mine/bot_factory valid
+//  57. BUILDING_KINDS 4b — total 10 entries
+//  58. damageBuilding 4b — gun hp=500, dies at 0
+//  59. damageBuilding 4b — mine hp=1000, dies at 0
 const {
   TILE, GRID, TILES_X, TILES_Y,
   TANK_TIER_WALL_HPMAX, BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
   BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER,
-  EV,
+  EV, GUN_HP, MINE_HP,
+  CONVEYOR_PUSH_CELLS_PER_SEC,
+  TELEPORT_COOLDOWN_MS, TELEPORT_COMBAT_LOCK_MS,
+  GUN_RANGE_CELLS, GUN_FIRE_INTERVAL_MS, GUN_BULLET_DMG,
+  MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT,
+  BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
 } = require('../src/constants');
 const {
   BUILDING_KINDS, isValidKind, buildingCost, buildingDef,
   makeBuilding, serializeBuilding, isBuildingBlocking, isFootprintBuildable,
 } = require('../src/building');
 const {
-  canBuildOnCell, buildInitialMap,
+  canBuildOnCell, buildInitialMap, isWalkable,
 } = require('../src/world');
 const {
   placeBuilding, damageBuilding, removeBuilding,
   bulletsVsBuildings, isCellBuildable, buildingsOverlapping,
   snapshotBuildings, consumeResourcesForBuild,
 } = require('../src/systems/buildings');
-const { makePlayer } = require('../src/player');
+const {
+  tickConveyors, tickTeleports, tickGuns,
+  tickMines: tickMines4b, tickBotFactories,
+  conveyorDirVec,
+} = require('../src/systems/building_ticks');
+const { makePlayer, addOwnedBot } = require('../src/player');
 
 let exitCode = 0;
 function pass(name) { console.log(`  PASS  ${name}`); }
@@ -382,8 +421,8 @@ function main() {
   check(buildingDef('unknown') === null, 'def-unknown-null', 'expected null');
 
   // ── Case 30: BUILDING_KINDS
-  console.log('[buildings] case 30: BUILDING_KINDS — 5 entries');
-  check(BUILDING_KINDS.length === 5, 'kinds-count', `got ${BUILDING_KINDS.length}`);
+  console.log('[buildings] case 30: BUILDING_KINDS — 10 entries (Phase 4a + 4b)');
+  check(BUILDING_KINDS.length === 10, 'kinds-count', `got ${BUILDING_KINDS.length}`);
 
   // ── Case 31: consumeResourcesForBuild
   console.log('[buildings] case 31: consumeResourcesForBuild — U→P→T order');
@@ -409,6 +448,378 @@ function main() {
   const snap = gg.buildSnapshot();
   check(Array.isArray(snap.buildings), 'snap-has-buildings', `got ${typeof snap.buildings}`);
   check(snap.buildings.length === 0, 'snap-empty-buildings', `got ${snap.buildings.length}`);
+
+  // ════════════════════════════════════════════════════════════════════
+  // Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1).
+  // ════════════════════════════════════════════════════════════════════
+
+  // ── Case 33: makeBuilding — conveyor (direction default 'N')
+  console.log('[buildings] case 33: makeBuilding — conveyor (default direction N)');
+  const c33 = makeBuilding('conveyor', 40, 40, 1, 'scout');
+  check(c33.kind === 'conveyor', 'cv-kind', `got ${c33.kind}`);
+  check(c33.size === 1, 'cv-size', `got ${c33.size}`);
+  check(c33.layer === 0, 'cv-layer', `got ${c33.layer}`);
+  check(c33.hp === '1' && c33.hpMax === '1', 'cv-hp', `hp=${c33.hp} hpMax=${c33.hpMax}`);
+  check(c33.conveyorDirection === 'N', 'cv-default-dir-N', `got ${c33.conveyorDirection}`);
+  // Serialised form should expose conveyorDirection
+  const serC = serializeBuilding(c33);
+  check(serC.conveyorDirection === 'N', 'cv-serialise-dir', `got ${serC.conveyorDirection}`);
+  // Custom direction
+  const c33b = makeBuilding('conveyor', 41, 41, 1, 'scout', { conveyorDirection: 'E' });
+  check(c33b.conveyorDirection === 'E', 'cv-custom-dir-E', `got ${c33b.conveyorDirection}`);
+
+  // ── Case 34: makeBuilding — gun (BigInt hp = GUN_HP)
+  console.log('[buildings] case 34: makeBuilding — gun (BigInt hp)');
+  const g34 = makeBuilding('gun', 50, 50, 1, 'scout');
+  check(g34.kind === 'gun', 'gun-kind', `got ${g34.kind}`);
+  check(g34.size === 1, 'gun-size', `got ${g34.size}`);
+  check(g34.layer === 1, 'gun-layer', `got ${g34.layer}`);
+  check(g34.hp === GUN_HP, 'gun-hp-GUN_HP', `got ${g34.hp} expected ${GUN_HP}`);
+  check(g34.hpMax === GUN_HP, 'gun-hpMax-GUN_HP', `got ${g34.hpMax}`);
+  check(g34.lastFireAt === 0, 'gun-initial-lastFireAt', `got ${g34.lastFireAt}`);
+
+  // ── Case 35: makeBuilding — mine (BigInt hp = MINE_HP)
+  console.log('[buildings] case 35: makeBuilding — mine (BigInt hp)');
+  const m35 = makeBuilding('mine', 60, 60, 1, 'scout');
+  check(m35.kind === 'mine', 'mine-kind', `got ${m35.kind}`);
+  check(m35.size === 2, 'mine-size-2x2', `got ${m35.size}`);
+  check(m35.layer === 1, 'mine-layer', `got ${m35.layer}`);
+  check(m35.hp === MINE_HP, 'mine-hp-MINE_HP', `got ${m35.hp} expected ${MINE_HP}`);
+  check(m35.hpMax === MINE_HP, 'mine-hpMax-MINE_HP', `got ${m35.hpMax}`);
+  check(m35.lastIncomeAt === 0, 'mine-initial-lastIncomeAt', `got ${m35.lastIncomeAt}`);
+
+  // ── Case 36: makeBuilding — teleport + bot_factory
+  console.log('[buildings] case 36: makeBuilding — teleport + bot_factory');
+  const t36 = makeBuilding('teleport', 30, 30, 1, 'scout');
+  check(t36.kind === 'teleport', 'tp-kind', `got ${t36.kind}`);
+  check(t36.size === 1, 'tp-size', `got ${t36.size}`);
+  check(t36.layer === 0, 'tp-layer', `got ${t36.layer}`);
+  const bf36 = makeBuilding('bot_factory', 70, 70, 1, 'scout');
+  check(bf36.kind === 'bot_factory', 'bf-kind', `got ${bf36.kind}`);
+  check(bf36.size === 3, 'bf-size-3x3', `got ${bf36.size}`);
+  check(bf36.layer === 1, 'bf-layer', `got ${bf36.layer}`);
+  check(bf36.hp === '1', 'bf-hp-1', `got ${bf36.hp}`);
+  check(bf36.lastBotAt === 0, 'bf-initial-lastBotAt', `got ${bf36.lastBotAt}`);
+
+  // ── Case 37: placeBuilding conveyor — 50 res, layer 0
+  console.log('[buildings] case 37: placeBuilding — conveyor (50 res)');
+  const p37 = makeScout('P37', 'pid-37', { uranium: 100, plutonium: 0, thorium: 0 });
+  const g37 = makeFakeGame(p37);
+  p37._game = g37;
+  const r37 = placeBuilding(g37, p37, 'conveyor', 50, 50);
+  check(r37.ok === true, 'cv-place-ok', `got ${JSON.stringify(r37)}`);
+  check(g37.buildings.length === 1, 'cv-place-count', `got ${g37.buildings.length}`);
+  check(p37.inventory.uranium === 50, 'cv-place-cost-50', `got ${p37.inventory.uranium}`);
+  check(g37.buildings[0].layer === 0, 'cv-place-layer', `got ${g37.buildings[0].layer}`);
+
+  // ── Case 38: placeBuilding teleport — 200 res, layer 0
+  console.log('[buildings] case 38: placeBuilding — teleport (200 res)');
+  const p38 = makeScout('P38', 'pid-38', { uranium: 200, plutonium: 0, thorium: 0 });
+  const g38 = makeFakeGame(p38);
+  p38._game = g38;
+  const r38 = placeBuilding(g38, p38, 'teleport', 50, 50);
+  check(r38.ok === true, 'tp-place-ok', `got ${JSON.stringify(r38)}`);
+  check(p38.inventory.uranium === 0, 'tp-place-cost-200', `got ${p38.inventory.uranium}`);
+  check(g38.buildings[0].layer === 0, 'tp-place-layer', `got ${g38.buildings[0].layer}`);
+
+  // ── Case 39: placeBuilding gun — 500 res, BigInt hp
+  console.log('[buildings] case 39: placeBuilding — gun (500 res, BigInt hp)');
+  const p39 = makeScout('P39', 'pid-39', { uranium: 500, plutonium: 0, thorium: 0 });
+  const g39 = makeFakeGame(p39);
+  p39._game = g39;
+  const r39 = placeBuilding(g39, p39, 'gun', 50, 50);
+  check(r39.ok === true, 'gun-place-ok', `got ${JSON.stringify(r39)}`);
+  check(p39.inventory.uranium === 0, 'gun-place-cost-500', `got ${p39.inventory.uranium}`);
+  check(g39.buildings[0].hp === GUN_HP, 'gun-place-hp', `got ${g39.buildings[0].hp}`);
+
+  // ── Case 40: placeBuilding mine — 2000 res, 2×2 footprint
+  console.log('[buildings] case 40: placeBuilding — mine (2000 res, 2×2)');
+  const p40 = makeScout('P40', 'pid-40', { uranium: 2000, plutonium: 0, thorium: 0 });
+  const g40 = makeFakeGame(p40);
+  p40._game = g40;
+  const r40 = placeBuilding(g40, p40, 'mine', 50, 50);
+  check(r40.ok === true, 'mine-place-ok', `got ${JSON.stringify(r40)}`);
+  check(p40.inventory.uranium === 0, 'mine-place-cost-2000', `got ${p40.inventory.uranium}`);
+  check(g40.buildings[0].size === 2, 'mine-place-size-2x2', `got ${g40.buildings[0].size}`);
+
+  // ── Case 41: placeBuilding bot_factory — 10000 res, 3×3 footprint
+  console.log('[buildings] case 41: placeBuilding — bot_factory (10000 res, 3×3)');
+  const p41 = makeScout('P41', 'pid-41', { uranium: 10000, plutonium: 0, thorium: 0 });
+  const g41 = makeFakeGame(p41);
+  p41._game = g41;
+  const r41 = placeBuilding(g41, p41, 'bot_factory', 50, 50);
+  check(r41.ok === true, 'bf-place-ok', `got ${JSON.stringify(r41)}`);
+  check(p41.inventory.uranium === 0, 'bf-place-cost-10000', `got ${p41.inventory.uranium}`);
+  check(g41.buildings[0].size === 3, 'bf-place-size-3x3', `got ${g41.buildings[0].size}`);
+
+  // ── Case 42: placeBuilding 4b — insufficient resources
+  console.log('[buildings] case 42: placeBuilding 4b — insufficient resources');
+  const p42 = makeScout('P42', 'pid-42', { uranium: 49, plutonium: 0, thorium: 0 });
+  const g42 = makeFakeGame(p42);
+  p42._game = g42;
+  const r42a = placeBuilding(g42, p42, 'conveyor', 60, 60);
+  check(r42a.ok === false && r42a.reason === 'insufficient-resources', 'cv-poor',
+    `got ${JSON.stringify(r42a)}`);
+  const r42b = placeBuilding(g42, p42, 'bot_factory', 70, 70);
+  check(r42b.ok === false && r42b.reason === 'insufficient-resources', 'bf-poor',
+    `got ${JSON.stringify(r42b)}`);
+
+  // ── Case 43: isBuildingBlocking 4b
+  console.log('[buildings] case 43: isBuildingBlocking 4b — layer mapping');
+  check(isBuildingBlocking(makeBuilding('conveyor', 0, 0, 1, 'scout')) === false, 'cv-not-block',
+    'conveyor should not block');
+  check(isBuildingBlocking(makeBuilding('teleport', 0, 0, 1, 'scout')) === false, 'tp-not-block',
+    'teleport should not block');
+  check(isBuildingBlocking(makeBuilding('gun', 0, 0, 1, 'scout')) === true, 'gun-blocks',
+    'gun should block');
+  check(isBuildingBlocking(makeBuilding('mine', 0, 0, 1, 'scout')) === true, 'mine-blocks',
+    'mine should block');
+  check(isBuildingBlocking(makeBuilding('bot_factory', 0, 0, 1, 'scout')) === true, 'bf-blocks',
+    'bot_factory should block');
+
+  // ── Case 44: conveyor tick — applies impulse to player on cell
+  console.log('[buildings] case 44: conveyor tick — impulse on cell');
+  const p44 = makeScout('P44', 'pid-44', { uranium: 100, plutonium: 0, thorium: 0 });
+  p44.gridX = 30; p44.gridY = 30; p44.px = 30 * GRID + GRID; p44.py = 30 * GRID + GRID;
+  p44.x = p44.px; p44.y = p44.py; p44.cellAccum = 0;
+  const g44 = makeFakeGame(p44);
+  p44._game = g44;
+  placeBuilding(g44, p44, 'conveyor', 30, 30);
+  const before = p44.cellAccum;
+  const applied = tickConveyors(g44, 1.0);  // 1 second dt
+  check(applied === 1, 'cv-impulse-applied-1', `got ${applied}`);
+  // Expect ~CONVEYOR_PUSH_CELLS_PER_SEC * 1.0 = 4.0 added to cellAccum
+  const delta = p44.cellAccum - before;
+  check(Math.abs(delta - CONVEYOR_PUSH_CELLS_PER_SEC) < 0.001, 'cv-impulse-4cells',
+    `delta=${delta} expected ${CONVEYOR_PUSH_CELLS_PER_SEC}`);
+
+  // ── Case 45: conveyor tick — no impulse when no player on cell
+  console.log('[buildings] case 45: conveyor tick — no impulse off cell');
+  const p45 = makeScout('P45', 'pid-45', { uranium: 100, plutonium: 0, thorium: 0 });
+  p45.gridX = 30; p45.gridY = 30;
+  const g45 = makeFakeGame(p45);
+  p45._game = g45;
+  placeBuilding(g45, p45, 'conveyor', 50, 50);  // conveyor far away
+  const before45 = p45.cellAccum || 0;
+  const applied45 = tickConveyors(g45, 1.0);
+  check(applied45 === 0, 'cv-no-impulse', `got ${applied45}`);
+  check(p45.cellAccum === before45, 'cv-cellAccum-unchanged', `got ${p45.cellAccum}`);
+
+  // ── Case 46: teleport tick — no warp with < 2 teleports
+  console.log('[buildings] case 46: teleport tick — no warp with 0 or 1 teleport');
+  const p46 = makeScout('P46', 'pid-46', { uranium: 200, plutonium: 0, thorium: 0 });
+  p46.gridX = 20; p46.gridY = 20; p46.px = 20 * GRID + GRID; p46.py = 20 * GRID + GRID;
+  p46.x = p46.px; p46.y = p46.py;
+  const g46 = makeFakeGame(p46);
+  p46._game = g46;
+  placeBuilding(g46, p46, 'teleport', 20, 20);
+  const warped46 = tickTeleports(g46);
+  check(warped46 === 0, 'tp-no-warp-1', `got ${warped46}`);
+
+  // ── Case 47: teleport tick — warp between paired teleports
+  console.log('[buildings] case 47: teleport tick — warp on paired teleports');
+  const p47 = makeScout('P47', 'pid-47', { uranium: 500, plutonium: 0, thorium: 0 });
+  p47.gridX = 20; p47.gridY = 20; p47.px = 20 * GRID + GRID; p47.py = 20 * GRID + GRID;
+  p47.x = p47.px; p47.y = p47.py; p47.cellAccum = 0;
+  p47.teleportCooldownAt = 0; p47.lastCombatAt = 0;
+  const g47 = makeFakeGame(p47);
+  p47._game = g47;
+  placeBuilding(g47, p47, 'teleport', 20, 20);
+  placeBuilding(g47, p47, 'teleport', 50, 50);
+  const warped47 = tickTeleports(g47);
+  check(warped47 === 1, 'tp-warp-1', `got ${warped47}`);
+  check(p47.gridX === 50 && p47.gridY === 50, 'tp-warp-pos',
+    `got (${p47.gridX}, ${p47.gridY}) expected (50, 50)`);
+  // Cooldown should be set
+  check(p47.teleportCooldownAt > 0, 'tp-cooldown-set', `got ${p47.teleportCooldownAt}`);
+
+  // ── Case 48: teleport tick — cooldown blocks re-warp
+  console.log('[buildings] case 48: teleport tick — cooldown blocks re-warp');
+  const p48 = makeScout('P48', 'pid-48', { uranium: 500, plutonium: 0, thorium: 0 });
+  // Place the player on the SECOND teleport, so the warp would go back
+  // to the first one. Cooldown is set, so warp is blocked.
+  p48.gridX = 50; p48.gridY = 50; p48.px = 50 * GRID + GRID; p48.py = 50 * GRID + GRID;
+  p48.x = p48.px; p48.y = p48.py; p48.cellAccum = 0;
+  p48.teleportCooldownAt = Date.now() + TELEPORT_COOLDOWN_MS;  // future
+  p48.lastCombatAt = 0;
+  const g48 = makeFakeGame(p48);
+  p48._game = g48;
+  placeBuilding(g48, p48, 'teleport', 20, 20);
+  placeBuilding(g48, p48, 'teleport', 50, 50);
+  const warped48 = tickTeleports(g48);
+  check(warped48 === 0, 'tp-cd-blocks', `got ${warped48}`);
+  check(p48.gridX === 50 && p48.gridY === 50, 'tp-cd-pos-unchanged',
+    `got (${p48.gridX}, ${p48.gridY})`);
+
+  // ── Case 49: teleport tick — combat lock blocks warp
+  console.log('[buildings] case 49: teleport tick — combat lock blocks warp');
+  const p49 = makeScout('P49', 'pid-49', { uranium: 500, plutonium: 0, thorium: 0 });
+  p49.gridX = 20; p49.gridY = 20; p49.px = 20 * GRID + GRID; p49.py = 20 * GRID + GRID;
+  p49.x = p49.px; p49.y = p49.py; p49.cellAccum = 0;
+  p49.teleportCooldownAt = 0;
+  p49.lastCombatAt = Date.now() - 100;  // 100ms ago — within lock
+  const g49 = makeFakeGame(p49);
+  p49._game = g49;
+  placeBuilding(g49, p49, 'teleport', 20, 20);
+  placeBuilding(g49, p49, 'teleport', 50, 50);
+  const warped49 = tickTeleports(g49);
+  check(warped49 === 0, 'tp-combat-blocks', `got ${warped49}`);
+  check(p49.gridX === 20 && p49.gridY === 20, 'tp-combat-pos-unchanged',
+    `got (${p49.gridX}, ${p49.gridY})`);
+
+  // ── Case 50: gun tick — fires bullet at enemy in range
+  console.log('[buildings] case 50: gun tick — fires at enemy in range');
+  const p50 = makeScout('P50', 'pid-50', { uranium: 500, plutonium: 0, thorium: 0 });
+  const enemy = makeScout('E50', 'pid-e50', { uranium: 0, plutonium: 0, thorium: 0 });
+  // Position enemy within GUN_RANGE_CELLS cells of the gun.
+  // Gun is at (50, 50) → center (1616, 1616). Enemy at gridX=52 → center (1696, 1616).
+  enemy.gridX = 52; enemy.gridY = 50; enemy.px = 52 * GRID + GRID; enemy.py = 50 * GRID + GRID;
+  enemy.x = enemy.px; enemy.y = enemy.py;
+  const g50 = makeFakeGame(p50);
+  p50._game = g50;
+  g50.players.set(enemy.id, enemy);
+  placeBuilding(g50, p50, 'gun', 50, 50);
+  const gun = g50.buildings[0];
+  // Backdate the gun's lastFireAt so the cooldown has elapsed.
+  gun.lastFireAt = Date.now() - GUN_FIRE_INTERVAL_MS - 10;
+  const beforeBullets = g50.bullets.length;
+  const fired50 = tickGuns(g50);
+  check(fired50 === 1, 'gun-fires-1', `got ${fired50}`);
+  check(g50.bullets.length === beforeBullets + 1, 'gun-bullet-pushed',
+    `got ${g50.bullets.length} (was ${beforeBullets})`);
+  const bul = g50.bullets[g50.bullets.length - 1];
+  check(bul.dmg === GUN_BULLET_DMG, 'gun-bullet-dmg', `got ${bul.dmg}`);
+  check(bul.owner === gun.id, 'gun-bullet-owner-is-building', `got ${bul.owner}`);
+
+  // ── Case 51: gun tick — does NOT fire when cooldown not elapsed
+  console.log('[buildings] case 51: gun tick — cooldown gates fire');
+  const p51 = makeScout('P51', 'pid-51', { uranium: 500, plutonium: 0, thorium: 0 });
+  const enemy2 = makeScout('E51', 'pid-e51', { uranium: 0, plutonium: 0, thorium: 0 });
+  enemy2.gridX = 52; enemy2.gridY = 50; enemy2.px = 52 * GRID + GRID; enemy2.py = 50 * GRID + GRID;
+  enemy2.x = enemy2.px; enemy2.y = enemy2.py;
+  const g51 = makeFakeGame(p51);
+  p51._game = g51;
+  g51.players.set(enemy2.id, enemy2);
+  placeBuilding(g51, p51, 'gun', 50, 50);
+  // lastFireAt = Date.now() (just fired) → cooldown NOT elapsed
+  g51.buildings[0].lastFireAt = Date.now();
+  const fired51 = tickGuns(g51);
+  check(fired51 === 0, 'gun-no-fire-cd', `got ${fired51}`);
+
+  // ── Case 52: mine tick — adds 1 res to owner after interval
+  console.log('[buildings] case 52: mine tick — adds res after interval');
+  const p52 = makeScout('P52', 'pid-52', { uranium: 2000, plutonium: 0, thorium: 0 });
+  const g52 = makeFakeGame(p52);
+  p52._game = g52;
+  placeBuilding(g52, p52, 'mine', 50, 50);
+  // Backdate lastIncomeAt so the interval has elapsed.
+  g52.buildings[0].lastIncomeAt = Date.now() - MINE_INCOME_INTERVAL_MS - 10;
+  const generated52 = tickMines4b(g52);
+  check(generated52 === 1, 'mine-generated-1', `got ${generated52}`);
+  check(p52.inventory.uranium === MINE_INCOME_AMOUNT, 'mine-inv-u',
+    `got ${p52.inventory.uranium} expected ${MINE_INCOME_AMOUNT}`);
+  // Event should be emitted
+  const ev52 = (g52._events || []).find(e => e.t === EV.RESOURCE_GENERATED);
+  check(!!ev52, 'mine-event-emitted', `events: ${JSON.stringify((g52._events || []).map(e => e.t))}`);
+  check(ev52 && ev52.amount === MINE_INCOME_AMOUNT, 'mine-event-amount',
+    `got ${ev52 && ev52.amount}`);
+
+  // ── Case 53: mine tick — no income before interval
+  console.log('[buildings] case 53: mine tick — no income before interval');
+  const p53 = makeScout('P53', 'pid-53', { uranium: 2000, plutonium: 0, thorium: 0 });
+  const g53 = makeFakeGame(p53);
+  p53._game = g53;
+  placeBuilding(g53, p53, 'mine', 50, 50);
+  // Set lastIncomeAt to "now + half interval" so the next tick is
+  // still within the wait window. (lastIncomeAt=0 would trigger
+  // immediately because Date.now() is huge — see makeBuilding init.)
+  g53.buildings[0].lastIncomeAt = Date.now() + (MINE_INCOME_INTERVAL_MS / 2);
+  const generated53 = tickMines4b(g53);
+  check(generated53 === 0, 'mine-no-income-yet', `got ${generated53}`);
+  check(p53.inventory.uranium === 0, 'mine-inv-unchanged', `got ${p53.inventory.uranium}`);
+
+  // ── Case 54: bot-factory tick — spawns bot for owner
+  console.log('[buildings] case 54: bot-factory tick — spawns bot');
+  const p54 = makeScout('P54', 'pid-54', { uranium: 10000, plutonium: 0, thorium: 0 });
+  const g54 = makeFakeGame(p54);
+  p54._game = g54;
+  placeBuilding(g54, p54, 'bot_factory', 50, 50);
+  // Backdate lastBotAt
+  g54.buildings[0].lastBotAt = Date.now() - BOT_FACTORY_SPAWN_INTERVAL_MS - 10;
+  const playersBefore = g54.players.size;
+  const spawned54 = tickBotFactories(g54);
+  check(spawned54 === 1, 'bf-spawned-1', `got ${spawned54}`);
+  check(g54.players.size === playersBefore + 1, 'bf-player-added',
+    `got ${g54.players.size} (was ${playersBefore})`);
+  // Check the new bot has ownerId = p54.id
+  let newBot = null;
+  for (const pl of g54.players.values()) {
+    if (pl.id !== p54.id) newBot = pl;
+  }
+  check(!!newBot, 'bf-bot-exists', 'no new bot found');
+  check(newBot && newBot.bot === true, 'bf-is-bot', `got ${newBot && newBot.bot}`);
+  check(newBot && newBot.ownerId === p54.id, 'bf-ownerId',
+    `got ${newBot && newBot.ownerId}`);
+  // Event should be emitted
+  const ev54 = (g54._events || []).find(e => e.t === EV.BOT_SPAWN);
+  check(!!ev54, 'bf-event-emitted', `events: ${JSON.stringify((g54._events || []).map(e => e.t))}`);
+
+  // ── Case 55: bot-factory tick — respects soft cap
+  console.log('[buildings] case 55: bot-factory tick — soft cap');
+  const p55 = makeScout('P55', 'pid-55', { uranium: 10000, plutonium: 0, thorium: 0 });
+  const g55 = makeFakeGame(p55);
+  p55._game = g55;
+  placeBuilding(g55, p55, 'bot_factory', 50, 50);
+  // Pre-fill the cap with MAX_BOT_FACTORY_BOTS_PER_OWNER owned bots.
+  for (let i = 0; i < MAX_BOT_FACTORY_BOTS_PER_OWNER; i++) {
+    const fake = makePlayer(`FakeBot${i}`, null);
+    fake.bot = true; fake.ownerId = p55.id;
+    g55.players.set(fake.id, fake);
+    addOwnedBot(p55, fake.id);
+  }
+  g55.buildings[0].lastBotAt = Date.now() - BOT_FACTORY_SPAWN_INTERVAL_MS - 10;
+  const spawned55 = tickBotFactories(g55);
+  check(spawned55 === 0, 'bf-cap-blocks', `got ${spawned55}`);
+
+  // ── Case 56: isValidKind 4b — 5 new kinds
+  console.log('[buildings] case 56: isValidKind 4b — 5 new kinds');
+  for (const k of ['conveyor', 'teleport', 'gun', 'mine', 'bot_factory']) {
+    check(isValidKind(k) === true, `valid-4b-${k}`, `expected true for ${k}`);
+  }
+
+  // ── Case 57: BUILDING_KINDS 4b — total 10 entries
+  console.log('[buildings] case 57: BUILDING_KINDS — total 10');
+  check(BUILDING_KINDS.length === 10, 'kinds-total-10', `got ${BUILDING_KINDS.length}`);
+  for (const k of ['conveyor', 'teleport', 'gun', 'mine', 'bot_factory']) {
+    check(BUILDING_KINDS.indexOf(k) >= 0, `kinds-has-${k}`, `missing ${k}`);
+  }
+
+  // ── Case 58: damageBuilding 4b — gun hp=500
+  console.log('[buildings] case 58: damageBuilding 4b — gun dies at 0');
+  const p58 = makeScout('P58', 'pid-58', { uranium: 1000, plutonium: 0, thorium: 0 });
+  const g58 = makeFakeGame(p58);
+  p58._game = g58;
+  placeBuilding(g58, p58, 'gun', 50, 50);
+  const gun58 = g58.buildings[0];
+  check(gun58.hp === '500', 'gun-hp-500', `got ${gun58.hp}`);
+  const r58a = damageBuilding(g58, gun58, 200);
+  check(r58a.dead === false, 'gun-200-not-dead', `got ${r58a.dead}`);
+  check(gun58.hp === '300', 'gun-hp-300', `got ${gun58.hp}`);
+  const r58b = damageBuilding(g58, gun58, 1000);
+  check(r58b.dead === true, 'gun-overkill-dead', `got ${r58b.dead}`);
+  check(gun58.hp === '0', 'gun-hp-0', `got ${gun58.hp}`);
+
+  // ── Case 59: damageBuilding 4b — mine hp=1000
+  console.log('[buildings] case 59: damageBuilding 4b — mine dies at 0');
+  const p59 = makeScout('P59', 'pid-59', { uranium: 2000, plutonium: 0, thorium: 0 });
+  const g59 = makeFakeGame(p59);
+  p59._game = g59;
+  placeBuilding(g59, p59, 'mine', 50, 50);
+  const mine59 = g59.buildings[0];
+  check(mine59.hp === '1000', 'mine-hp-1000', `got ${mine59.hp}`);
+  const r59 = damageBuilding(g59, mine59, 1000);
+  check(r59.dead === true, 'mine-1000-dead', `got ${r59.dead}`);
+  check(mine59.hp === '0', 'mine-hp-0', `got ${mine59.hp}`);
 
   console.log(exitCode === 0 ? 'BUILDINGS OK' : 'BUILDINGS FAIL');
   process.exit(exitCode);

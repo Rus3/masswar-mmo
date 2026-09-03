@@ -1,4 +1,4 @@
-// MassWar — building module (Phase 4a: TZ v0.6 §6.1 + §11.5).
+// MassWar — building module (Phase 4a + 4b: TZ v0.6 §6.1 + §11.5).
 //
 // The legacy wall system in src/wall.js (TYPE_BRICK/STEEL/MINE) stays
 // frozen for v0.1 wire clients and the v0.2.x regression tests. This
@@ -8,13 +8,18 @@
 // (this module) coexist on the server; the snapshot emits them as
 // separate arrays (`walls` and `buildings`).
 //
-// Building kinds in Phase 4a
-// --------------------------
-//   wall     1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
-//   door     1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
-//   spawn    1×1  layer=0  hp = 1 (indestructible except overlap)
-//   key_flag 3×3  layer=0  hp = 1 (auto-created on first build)
-//   factory  2×2  layer=0  hp = 1 (multi, mine income in Phase 4b)
+// Building kinds in Phase 4a + 4b
+// ------------------------------
+//   wall        1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
+//   door        1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
+//   spawn       1×1  layer=0  hp = 1 (indestructible except overlap)
+//   key_flag    3×3  layer=0  hp = 1 (auto-created on first build)
+//   factory     2×2  layer=0  hp = 1 (multi, mine income in Phase 4b)
+//   conveyor    1×1  layer=0  hp = 1, has conveyorDirection (N/S/E/W)
+//   teleport    1×1  layer=0  hp = 1, warps tanks to nearest unpaired peer
+//   gun         1×1  layer=1  BigInt hp = 500 (GUN_HP), auto-fires
+//   mine        2×2  layer=1  BigInt hp = 1000 (MINE_HP), +1 res/60s
+//   bot_factory 3×3  layer=1  hp = 1, spawns Scout bot every 30s
 //
 // Cost
 // ----
@@ -23,6 +28,8 @@
 //   spawn : 100 res (fixed)
 //   key_flag : 0 res (auto-create on first build)
 //   factory : 1000 res (fixed)
+//   conveyor : 50 res, teleport : 200 res, gun : 500 res,
+//   mine : 2000 res, bot_factory : 10000 res — all fixed.
 //
 // Serialization (wire)
 // --------------------
@@ -35,14 +42,18 @@ const {
   BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
   BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
   BUILDING_COLORS,
+  GUN_HP, MINE_HP, CONVEYOR_DIRECTIONS,
 } = require('./constants');
 
 let _id = 0;
 function nextId() { return ++_id; }
 
-// All building kinds supported in Phase 4a. The legacy 0..3 modes stay
-// in the BUILD enum but route to the old placeWall path.
-const BUILDING_KINDS = ['wall', 'door', 'spawn', 'key_flag', 'factory'];
+// All building kinds supported across Phase 4a + 4b. The legacy 0..3
+// modes stay in the BUILD enum but route to the old placeWall path.
+const BUILDING_KINDS = [
+  'wall', 'door', 'spawn', 'key_flag', 'factory',
+  'conveyor', 'teleport', 'gun', 'mine', 'bot_factory',
+];
 
 // Validate a kind string. Returns the kind or null. Used by placeBuilding
 // to reject unknown / misspelled kinds.
@@ -86,10 +97,12 @@ function buildingDef(kind) {
 }
 
 // Make a new Building record. `gridX, gridY` is the top-left cell. For
-// wall/door the `hp` and `hpMax` start equal (the TZ-stated initial
-// state); for layer-0 buildings hp = hpMax = '1' (string, indestructible
-// except via removeBuilding). Returns the new object.
-function makeBuilding(kind, gridX, gridY, ownerId, builderTier) {
+// wall/door/gun/mine the `hp` and `hpMax` start equal (the TZ-stated
+// initial state); for layer-0 buildings hp = hpMax = '1' (string,
+// indestructible except via removeBuilding). Returns the new object.
+// `extras` is an optional bag of per-kind fields (conveyorDirection, …)
+// — unknown fields pass through into the building record.
+function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   if (!isValidKind(kind)) throw new Error(`invalid building kind: ${kind}`);
   const size = BUILDING_SIZE[kind];
   const layer = BUILDING_LAYER[kind];
@@ -98,13 +111,20 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier) {
     const hpMaxStr = TANK_TIER_WALL_HPMAX[builderTier] || TANK_TIER_WALL_HPMAX.scout;
     hp = hpMaxStr;
     hpMax = hpMaxStr;
+  } else if (kind === 'gun') {
+    hp = GUN_HP;
+    hpMax = GUN_HP;
+  } else if (kind === 'mine') {
+    hp = MINE_HP;
+    hpMax = MINE_HP;
   } else {
-    // Flat layer-0 buildings are functionally indestructible in 4a
-    // (overlap-removal only). hp = 1 in BigInt.
+    // Flat layer-0 buildings (spawn/key_flag/factory/conveyor/teleport)
+    // and bot_factory are functionally indestructible except via
+    // removeBuilding. hp = 1 in BigInt.
     hp = '1';
     hpMax = '1';
   }
-  return {
+  const b = {
     id: nextId(),
     kind,
     layer,
@@ -120,14 +140,33 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier) {
     color: BUILDING_COLORS[kind],
     buildAt: Date.now(),
   };
+  // Phase 4b: per-kind tick fields. `extras` overrides any defaults.
+  if (kind === 'conveyor') {
+    const dir = (extras && extras.conveyorDirection) || 'N';
+    b.conveyorDirection = CONVEYOR_DIRECTIONS.indexOf(dir) >= 0 ? dir : 'N';
+  } else if (kind === 'gun') {
+    // Per-building fire accumulator. Initialised so the first shot fires
+    // after GUN_FIRE_INTERVAL_MS, not immediately on placement.
+    b.lastFireAt = (extras && extras.lastFireAt) || 0;
+  } else if (kind === 'mine') {
+    // Per-building income accumulator (ms). First income fires after
+    // MINE_INCOME_INTERVAL_MS.
+    b.lastIncomeAt = (extras && extras.lastIncomeAt) || 0;
+  } else if (kind === 'bot_factory') {
+    // Per-building bot spawn accumulator.
+    b.lastBotAt = (extras && extras.lastBotAt) || 0;
+  }
+  return b;
 }
 
 // Serialize a Building to its wire shape. BigInt-safe — `hp` and `hpMax`
 // are written as strings (TZ §11.5). All other fields are JSON-native.
 // Includes `destroyedAt: null` so the client can spot a soft-deleted
-// building even if the server forgets to filter it (defensive).
+// building even if the server forgets to filter it (defensive). Per-kind
+// fields (conveyorDirection) are emitted only when present so the wire
+// stays minimal for the common case.
 function serializeBuilding(b) {
-  return {
+  const out = {
     id: b.id,
     kind: b.kind,
     layer: b.layer,
@@ -144,11 +183,14 @@ function serializeBuilding(b) {
     buildAt: b.buildAt,
     destroyedAt: b.destroyedAt || null,
   };
+  if (b.conveyorDirection) out.conveyorDirection = b.conveyorDirection;
+  return out;
 }
 
-// Is this building kind a layer-1 volumetric obstacle? Wall + door.
-// Layer-0 (spawn / key_flag / factory) are walkable in 4a. Phase 5 will
-// add the key-flag allowance to the door blocking check.
+// Is this building kind a layer-1 volumetric obstacle? Wall + door + gun
+// + mine + bot_factory block movement; layer-0 (spawn / key_flag /
+// factory / conveyor / teleport) are walkable. Phase 5 will add the
+// key-flag allowance to the door blocking check.
 function isBuildingBlocking(b) {
   if (!b) return false;
   return BUILDING_LAYER[b.kind] === 1;

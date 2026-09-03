@@ -79,6 +79,13 @@ function bulletsVsPlayers(game) {
     let hit = null;
     for (const p of game.players.values()) {
       if (!p.alive || p.id === b.owner) continue;
+      // Phase 4b: bot-factory bots are allied to their ownerId — a
+      // bullet fired by the owner must skip them. The bullet's owner
+      // (b.owner) is the entity that fired the shot (a player, a bot,
+      // or a building id); for player-fired bullets b.owner is a
+      // player.id; for bot-factory-spawned bots b.owner is also a
+      // player.id, and the same friendly-fire check applies.
+      if (p.bot && p.ownerId != null && p.ownerId === b.owner) continue;
       // Phase 1: pass p so radiusForMass uses the tier-locked size
       // (scout r=32, light r=48, medium r=64, heavy r=80) instead of
       // the legacy mass-based agar.io radius.

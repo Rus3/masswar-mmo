@@ -23,7 +23,7 @@ const { tickBot, findEmptySpawn } = require('./bot');
 const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
 const { isValidKind, buildingCost } = require('./building');
 
-// Map a BUILD enum mode (4..8) to a building kind name. Returns null
+// Map a BUILD enum mode (4..13) to a building kind name. Returns null
 // for unknown / legacy modes. Used by placeBuildingAt.
 function buildingKindFromMode(mode) {
   switch (mode) {
@@ -32,6 +32,11 @@ function buildingKindFromMode(mode) {
     case BUILD.SPAWN:    return 'spawn';
     case BUILD.KEY_FLAG: return 'key_flag';
     case BUILD.FACTORY:  return 'factory';
+    case BUILD.CONVEYOR:    return 'conveyor';
+    case BUILD.TELEPORT:    return 'teleport';
+    case BUILD.GUN:         return 'gun';
+    case BUILD.MINE_NEW:    return 'mine';
+    case BUILD.BOT_FACTORY: return 'bot_factory';
     default: return null;
   }
 }
@@ -43,6 +48,10 @@ const {
 const {
   placeBuilding, bulletsVsBuildings, snapshotBuildings,
 } = require('./systems/buildings');
+const {
+  tickConveyors, tickTeleports, tickGuns,
+  tickMines: tickMinesNew, tickBotFactories,
+} = require('./systems/building_ticks');
 const { tickPickups, seedCoinPool } = require('./systems/items');
 const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
@@ -252,6 +261,11 @@ class Game {
       if (!consumeResourceForShot(player)) return false;
     }
     player.lastShotAt = now;
+    // Phase 4b: combat-lock tracking. The teleport step refuses to warp
+    // any player who fired a shot within the last TELEPORT_COMBAT_LOCK_MS
+    // (5 s by default). Bots don't gate teleports so this is harmless on
+    // them, but the field is set anyway for symmetry with applyDamage().
+    player.lastCombatAt = now;
     const r = radiusForMass(player.mass, player);
     const mx = player.x + Math.cos(player.turret) * (r + 4);
     const my = player.y + Math.sin(player.turret) * (r + 4);
@@ -284,6 +298,11 @@ class Game {
       if (p.bot) tickBot(this, p);
       updatePlayer(this, p, dt, now);
     }
+    // 1b. Phase 4b — conveyor impulse FIRST, so a tank landing on a
+    //     conveyor cell this tick gets pushed by the same dt's worth
+    //     of motion the rest of step 1 just consumed. The impulse goes
+    //     into `cellAccum`, which the next motion step picks up.
+    tickConveyors(this, dt);
     // 2. (shape AI removed in Phase 0; coin items come in Phase 2)
     // 3. Bullets
     stepBullets(this, dt);
@@ -291,9 +310,19 @@ class Game {
     // Phase 4a: bullets vs the NEW building system (BigInt-hp walls/doors).
     bulletsVsBuildings(this);
     bulletsVsPlayers(this);
+    // 3b. Phase 4b — teleport (after motion, before gun fire) so a tank
+    //     that stepped onto a teleport this tick is warped immediately.
+    tickTeleports(this);
+    // 3c. Phase 4b — gun turret tick. Autonomous fire at ~1 Hz.
+    tickGuns(this);
+    // 3d. Phase 4b — mine income + bot-factory spawn. Long intervals so
+    //     these are cheap; the per-building `lastIncomeAt` / `lastBotAt`
+    //     accumulator gates the work.
+    tickMinesNew(this);
+    tickBotFactories(this);
     // 4. Item pickups
     tickPickups(this);
-    // 5. Mines
+    // 5. Mines (legacy wall-based mines from the v0.1 path)
     tickMines(this);
     // 6. Respawn dead
     for (const p of this.players.values()) {

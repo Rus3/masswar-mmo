@@ -59,7 +59,7 @@
 - [x] **Phase 1**: **Grid-based движение** (32×32 клетки) — фундамент, заменяет pixel-physics — `v0.3.0-pre1` (commit `0454ebf`)
 - [x] **Phase 2**: **3 типа ресурсов** (Uranium/Plutonium/Thorium) + физические монеты 1/10/100 + 70/30 death drop — `v0.3.0-pre2` (commit `99cf579`)
 - [x] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T) + tier-locked combat (damage = 20+size×10, range per tier) — `v0.3.0-pre3` (commit `971be88`)
-- [ ] **Phase 4**: **Строительство: 2 слоя**, 9 объектов (Spawn/Key-Flag/Wall/Door/Factory/Gun/Mine/Bot-Factory/Teleport/Conveyor)
+- [x] **Phase 4**: **�������������: 2 ����**, 10 �������� (Spawn/Key-Flag/Wall/Door/Factory + Conveyor/Teleport/Gun/Mine/Bot-Factory) � pre4 (4a, commit e21f6e7) + pre4b (4b, 5 tick-driven kinds)
 - [ ] **Phase 5**: **Key-Flag + двери** (зелёные двери при наезде на чужой флаг)
 - [ ] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер
 - [ ] **Phase 7**: **Боты v2** — 5 типов (Scout/Fighter/Turret/Hauler/Factory), FSM, ally-on-flag

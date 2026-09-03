@@ -56,7 +56,18 @@
     <div class="row" data-mode="6"><b>SPAWN</b><span>100 res</span></div>
     <div class="row" data-mode="7"><b>FLAG</b><span>auto (0 res)</span></div>
     <div class="row" data-mode="8"><b>FACTORY</b><span>1000 res</span></div>
-    <p>Tab/B/N/V/M — переключение. Y/U/I/O/P — новые виды. ЛКМ в режиме строит.</p>
+    <!-- Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1).
+         CONVEYOR 1×1 толкает танк в направлении N/S/E/W.
+         TELEPORT 1×1 пара: второй телепорт владельца.
+         GUN 1×1 турель, HP=500, стреляет 1×/сек.
+         MINE 2×2 генератор, HP=1000, +1 res/мин.
+         BOT_FACTORY 3×3 спавнер Scout-ботов, 1×/30с. -->
+    <div class="row" data-mode="9"><b>CONVEYOR</b><span>50 res</span></div>
+    <div class="row" data-mode="10"><b>TELEPORT</b><span>200 res</span></div>
+    <div class="row" data-mode="11"><b>GUN</b><span>500 res</span></div>
+    <div class="row" data-mode="12"><b>MINE</b><span>2000 res</span></div>
+    <div class="row" data-mode="13"><b>BOT-FACT</b><span>10000 res</span></div>
+    <p>Tab/B/N/V/M — переключение. Y/U/I/O/P — 4a. , . / ; ' — 4b. ЛКМ в режиме строит.</p>
   </div>
   <div id="reconnect-status" class="hidden">Переподключение…</div>
   <div id="login" class="hidden">
@@ -74,6 +85,7 @@
         <li><b>Tab</b> — режим (движение / стройка)</li>
         <li><b>1-3</b> — тип стены (brick/steel/mine)</li>
         <li><b>Y/U/I/O/P</b> — WALL / DOOR / SPAWN / FLAG / FACTORY</li>
+        <li><b>, . / ; '</b> — CONVEYOR / TELEPORT / GUN / MINE / BOT-FACTORY</li>
         <li><b>H</b> — отключить HUD</li>
       </ul>
     </div>
