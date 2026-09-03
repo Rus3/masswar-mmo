@@ -158,6 +158,13 @@ function makePlayer(name, pid) {
     teleportCooldownAt: 0,
     lastCombatAt: 0,
     ownedBots: new Set(),
+    // Phase 5: key-flag allowance. When the player's tank footprint
+    // overlaps a foreign key_flag building, the key_flag's owner is
+    // added to this set. The tank can pass through that owner's doors
+    // while standing on the flag. Allowed owners are reset every tick
+    // (see src/systems/doors.js#tickDoors) so leaving the flag re-locks
+    // the doors. Initialised lazily to an empty Set for legacy players.
+    allowedDoorOwners: new Set(),
   };
 }
 

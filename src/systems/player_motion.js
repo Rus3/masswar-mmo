@@ -35,6 +35,13 @@ const { isWater } = require('../world');
 // blocking tile or runs off the map. Dynamic walls (player-built bricks)
 // are NOT considered here — they also migrate to the grid in Phase 4;
 // tanks will collide with them once that lands.
+//
+// Phase 5: door passability. After the static-map walkability check, we
+// also scan the destination footprint for `door` buildings. A door
+// blocks movement unless the player is allowed to pass through it
+// (isDoorPassable → owned by self OR the player's allowedDoorOwners
+// set contains the door's owner, which happens while standing on that
+// owner's key_flag).
 function tryGridMove(game, p, dx, dy, size) {
   const newX = p.gridX + dx;
   const newY = p.gridY + dy;
@@ -42,6 +49,13 @@ function tryGridMove(game, p, dx, dy, size) {
   // production isWalkable is a pure function on (map, gx, gy, size).)
   const ok = require('../world').isWalkable(game.staticMap, newX, newY, size);
   if (!ok) return false;
+  // Phase 5: door passability. A door inside the destination footprint
+  // blocks movement unless the player is allowed (owned by self OR
+  // standing on the door-owner's key_flag).
+  const { doorsInFootprint, isDoorPassable } = require('./doors');
+  for (const door of doorsInFootprint(game, newX, newY, size)) {
+    if (!isDoorPassable(p, door)) return false;
+  }
   p.gridX = newX;
   p.gridY = newY;
   return true;

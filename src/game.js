@@ -48,6 +48,7 @@ const {
 const {
   placeBuilding, bulletsVsBuildings, snapshotBuildings,
 } = require('./systems/buildings');
+const { tickDoors } = require('./systems/doors');
 const {
   tickConveyors, tickTeleports, tickGuns,
   tickMines: tickMinesNew, tickBotFactories,
@@ -320,6 +321,10 @@ class Game {
     //     accumulator gates the work.
     tickMinesNew(this);
     tickBotFactories(this);
+    // 3f. Phase 5 — key_flag / door passability tracking. Rebuilds every
+    //     player's allowedDoorOwners from the current footprint BEFORE
+    //     pickups so a flag-driven door open is in effect the same tick.
+    tickDoors(this);
     // 4. Item pickups
     tickPickups(this);
     // 5. Mines (legacy wall-based mines from the v0.1 path)
