@@ -267,6 +267,19 @@ const KILL_MASS_FRACTION = 0.5; // killer takes 50% of victim's mass
 const DEATH_FOOD_SCATTER = 0.5;
 const RESPAWN_INVUL_MS = 4000;  // spawn protection
 const RESPAWN_MASS = 50;        // respawn mass
+// Phase 6 (TZ v0.6 §10.1): respawn timer — fixed 30 s. The killPlayer
+// path stamps p.respawnAt = Date.now() + RESPAWN_DELAY_MS; the next
+// tick that finds Date.now() >= p.respawnAt calls actualRespawn().
+const RESPAWN_DELAY_MS = 30000;
+// Phase 6 (§10.3): vault → inventory transfer rates by spawn tier.
+// spawn=1.0, factory=0.5, random=0.1. The value is applied per
+// resource type with a per-type floor (no fractional coins).
+const VAULT_TRANSFER_RATES = { spawn: 1.0, factory: 0.5, random: 0.1 };
+// Random-cell search budget for the "no Spawn, no Factory" fallback
+// in pickSpawnLocation. 200 attempts is enough to reliably hit a
+// walkable cell on the 125×93 seed=42 map (the map is dense with
+// scattered brick but a 2×2 footprint fits in plenty of empty cells).
+const RESPAWN_RANDOM_MAX_ATTEMPTS = 200;
 
 // ─── Reconnect slot ──────────────────────────────────────────────────────
 const RECONNECT_GRACE_MS = 30000;      // how long a disconnected player slot is kept
@@ -378,6 +391,8 @@ module.exports = {
   MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT, MINE_HP,
   BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
+  // Phase 6 (additive — death & respawn)
+  RESPAWN_DELAY_MS, VAULT_TRANSFER_RATES, RESPAWN_RANDOM_MAX_ATTEMPTS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
   RESOURCE_TYPES, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,
   COIN_DENOMS, COIN_DENOM_SIZES_PX, COIN_DENOM_WEIGHTS, COIN_PICKUP_RADIUS_PX,

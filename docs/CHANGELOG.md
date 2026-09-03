@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.3.0-pre6 - 2026-09-04 (Phase 6: Death & respawn)
+
+- **30s fixed respawn timer** — `killPlayer` stamps `p.respawnAt = Date.now() + RESPAWN_DELAY_MS` (was 2500 ms ad-hoc in Phase 2). The 30 Hz tick in `Game.tick` already watches `Date.now() >= p.respawnAt` and calls `actualRespawn()` — no new tick logic needed. `src/game.js:348`.
+- **Spawn → Factory → Random hierarchy (TZ v0.6 §10.2)** — `pickSpawnLocation(game, p)` in `src/systems/spawn.js` walks the player's owned buildings in order: `p.spawnBuildingId` (unique 1×1 Spawn) → `p.factoryBuildingIds[]` (multi 2×2 Factory) → random walkable cell on the static map. Stale IDs (destroyed/removed) are silently cleared on the player record so the next respawn attempt is fast. Last-ditch fallback: a legacy 4-corner base (defensive only — should never fire on the seed=42 map). `src/systems/spawn.js:46-79`.
+- **Vault → inventory transfer (TZ v0.6 §10.3)** — `transferVaultToInventory(player, rate)` in `src/player.js:330-352` moves `rate × vault` of each resource type into the inventory (per-type floor, no fractional coins). Rate by tier: **spawn=1.0 (100%)**, **factory=0.5 (50%)**, **random=0.1 (10%)**. Rates are defined in `VAULT_TRANSFER_RATES` (`src/constants.js:271-272`); the random-cell search budget (`RESPAWN_RANDOM_MAX_ATTEMPTS=200`) is in the same file. `src/player.js` exports the new helper.
+- **Random walkable cell helper (TZ v0.6 §10.2)** — `findRandomWalkableCell(map, size, maxAttempts=200)` in `src/world.js:230-247` rejection-samples the map for a `size × size` walkable footprint (uses the existing `isWalkable` so the same blockers apply: brick/steel/water). Returns `{ gridX, gridY }` or `null` when the budget is exhausted. Used by tier-3 of the respawn hierarchy.
+- **No spawn protection (TZ v0.6 §10.4)** — only physical walls (1M+ HP) protect the spawn. `RESPAWN_INVUL_MS = 4000` is the existing brief invul after spawn (legacy, not changed in Phase 6).
+- **`tests/death.js` (NEW, 18 cases / 65 assertions)**:
+  1. `RESPAWN_DELAY_MS === 30000` (constant frozen)
+  2. `VAULT_TRANSFER_RATES` frozen values
+  3. `transferVaultToInventory` happy path (rate 0.5 → half moved)
+  4. rate 0 → 0 moved, vault untouched
+  5. rate 1.0 → all moved
+  6. rate > 1 clamped to 1
+  7. per-type floor (`vault {u:7, p:1, t:0}` rate 0.5 → moved {3, 0, 0})
+  8. `findRandomWalkableCell` size=2 — 10 trials, all walkable
+  9. `findRandomWalkableCell` size > map → null
+  10. `findRandomWalkableCell` size=1 — 5 trials, all walkable
+  11. `pickSpawnLocation` with valid `p.spawnBuildingId` → tier='spawn' at the building's cell
+  12. `pickSpawnLocation` with stale spawn id → cleared, falls to factory/random
+  13. `pickSpawnLocation` no spawn, no factory → tier='random' on walkable cell
+  14. `pickSpawnLocation` no walkable cell + no buildings → fallback base, tier='random'
+  15. `killPlayer` stamps `respawnAt = Date.now() + 30000` (with `Date.now` stub)
+  16. `killPlayer` 70/30 split: inv {100,100,100} → 30 in vault, 0 in inventory, ~70 coins on map
+  17. `actualRespawn` at tier='spawn' rate=1.0 → all vault → inv
+  18. `actualRespawn` at tier='random' rate=0.1 → 10 each in inv (floor)
+- **Tests**:
+  - `tests/death.js` — 18/18 PASS, `DEATH OK`
+  - All 8 other unit suites (`walls`, `grid`, `coins`, `bots`, `tiers`, `branches`, `buildings`, `doors`) — `* OK` (no regression)
+  - `tests/smoke.js` — `SMOKE OK` (welcome + snapshot + grid/branch fields + Phase 4b enums)
+  - `tests/stress.js` (N=40) — `STRESS OK` (40/40 connected, 0 failed, 25204 snapshots, 910535 grid + 910535 branch field checks, 0 bad)
+- **PROTOCOL_VERSION=1 unchanged** — no new opcodes, no opcode-list changes. The existing `OP.RESPAWN = 12` is for client→server respawn requests, not death events. All 4 frozen files (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`) byte-identical (verified with `git diff HEAD --`). Port 8080. `package.json` version stays `0.2.2` (pre-release).
+- **Autonomous decision (worker)**: spec said `b.kind === BUILD.SPAWN` (a number `6`), but `b.kind` is a string `'spawn'` (per `makeBuilding` convention in `src/building.js`). Worker used the string literal `'spawn'` / `'factory'` for the kind check — matches the existing buildings.js / building_ticks.js convention. Spec-pinned wire format (PROTOCOL_VERSION=1) is unaffected.
+- **File map**:
+  - `src/constants.js` — +5 LOC (RESPAWN_DELAY_MS, VAULT_TRANSFER_RATES, RESPAWN_RANDOM_MAX_ATTEMPTS) + 1 export
+  - `src/player.js` — +22 LOC (transferVaultToInventory) + 1 export
+  - `src/world.js` — +18 LOC (findRandomWalkableCell) + 1 export
+  - `src/systems/spawn.js` — full rewrite (94 LOC, was 33 LOC legacy)
+  - `src/game.js` — +1 require + 1 line change in killPlayer (2 LOC diff)
+  - `tests/death.js` — NEW, 340 LOC, 65 assertions
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 6 [x]
+- **Backup**: tag `v0.3.0-pre6`. Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → `pre1` → `pre2` → `pre3` → `pre4` (4a) → `pre4b` (4b) → `v0.3.0-pre5` → **`v0.3.0-pre6`**.
+- **Next**: Phase 7 — Bots v2 (5 types: Scout / Fighter / Turret / Hauler / Factory, FSM, ally-on-flag).
+
 ## v0.3.0-pre5 - 2026-09-03 (Phase 5: Key-Flag + door passability)
 
 - **TZ v0.6 §6.1.1 / §6.2 semantics** — each player may build a single 3×3 key_flag. When a tank's N×N footprint overlaps a foreign key_flag, that flag's owner is added to the player's `allowedDoorOwners` set. The tank can then walk through that owner's `door` buildings. Walking off the flag clears the allowance (next tick). Own key_flag does not add self (own doors already passable via `door.owner === p.id`).

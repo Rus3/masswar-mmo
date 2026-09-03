@@ -61,7 +61,7 @@
 - [x] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T) + tier-locked combat (damage = 20+size×10, range per tier) — `v0.3.0-pre3` (commit `971be88`)
 - [x] **Phase 4**: **�������������: 2 ����**, 10 �������� (Spawn/Key-Flag/Wall/Door/Factory + Conveyor/Teleport/Gun/Mine/Bot-Factory) � pre4 (4a, commit e21f6e7) + pre4b (4b, 5 tick-driven kinds)
 - [x] **Phase 5**: **Key-Flag + двери** (зелёные двери при наезде на чужой флаг) — `v0.3.0-pre5` (commit `7386c7a`)
-- [ ] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер
+- [x] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер — `v0.3.0-pre6` (см. CHANGELOG)
 - [ ] **Phase 7**: **Боты v2** — 5 типов (Scout/Fighter/Turret/Hauler/Factory), FSM, ally-on-flag
 - [ ] **Phase 8**: **Черви** (Dune-стиль, 100k HP, уязвимы, 2-5 на остров)
 - [ ] **Phase 9**: **Combat tuning** — формулы урона 20+size×10, penetration, таран, sand penalty

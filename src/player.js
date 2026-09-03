@@ -328,6 +328,30 @@ function takeInventoryFraction(player, fraction) {
   return out;
 }
 
+// Phase 6 (TZ v0.6 §10.3): transfer a fraction of each vault resource
+// into the player's inventory. `rate` is one of VAULT_TRANSFER_RATES
+// values (0.0 .. 1.0; values > 1 are clamped to 1, and non-finite or
+// non-positive values short-circuit to a no-op). Per-type floor (no
+// fractional coins). The vault counter is decremented; the inventory
+// counter is incremented. Returns the transferred amounts as
+// `{uranium, plutonium, thorium}` for logging / event emission.
+// Safe for null / missing players and missing vault / inventory bags.
+function transferVaultToInventory(player, rate) {
+  const out = { uranium: 0, plutonium: 0, thorium: 0 };
+  if (!player || !player.vault || !player.inventory) return out;
+  if (!Number.isFinite(rate) || rate <= 0) return out;
+  const r = Math.min(1, rate);
+  for (const t of Object.keys(out)) {
+    const have = player.vault[t] || 0;
+    const moved = Math.floor(have * r);
+    if (moved <= 0) continue;
+    out[t] = moved;
+    player.vault[t] = have - moved;
+    player.inventory[t] = (player.inventory[t] || 0) + moved;
+  }
+  return out;
+}
+
 // ─── Phase 3: tier-locked combat + auto-upgrade ───────────────────────
 //
 // The legacy code path used `damageFromMass(mass)` (agar.io style) and
@@ -435,6 +459,7 @@ module.exports = {
   makePlayer, radiusForMass, speedForMass, maxHpForMass, effectiveSpeed,
   isInvul, applyDamage, addMass, respawn, randomName, randomColor, COLORS,
   totalResources, addToInventory, addToVault, takeInventoryFraction,
+  transferVaultToInventory,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
   playerOwnsBuilding, addOwnedBot, removeOwnedBot,
 };

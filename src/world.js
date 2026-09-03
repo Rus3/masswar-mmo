@@ -227,7 +227,26 @@ function canBuildOnCell(map, gridX, gridY, size) {
   return true;
 }
 
+// Phase 6 (TZ v0.6 §10.2): rejection-sampled random cell that fits a
+// (size × size) tank. Returns `{ gridX, gridY }` of the top-left cell
+// of the footprint, or `null` if `maxAttempts` fails (e.g. too small
+// map or fully-blocked cells). Uses `isWalkable` so it respects the
+// same blockers as movement (brick/steel/water). Trees and the
+// procedural border bases are walkable for this helper — we want a
+// spawn cell that the tank can actually stand on, not a "ground
+// only" predicate. The random-cell fallback is the "no Spawn, no
+// Factory, just throw me on the ground" tier-3 respawn location.
+function findRandomWalkableCell(map, size, maxAttempts = 200) {
+  if (!map || typeof size !== 'number' || size < 1) return null;
+  for (let i = 0; i < maxAttempts; i++) {
+    const gx = Math.floor(Math.random() * (TILES_X - size + 1));
+    const gy = Math.floor(Math.random() * (TILES_Y - size + 1));
+    if (isWalkable(map, gx, gy, size)) return { gridX: gx, gridY: gy };
+  }
+  return null;
+}
+
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
-  isWalkable, canBuildOnCell,
+  isWalkable, canBuildOnCell, findRandomWalkableCell,
 };

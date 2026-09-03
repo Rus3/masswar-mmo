@@ -11,6 +11,7 @@ const {
   COIN_POOL_TARGET, COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
   RESOURCE_TYPES,
   BUILDING_PLACE_RANGE_PX, BUILD,
+  RESPAWN_DELAY_MS,
   INPUT, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
@@ -345,7 +346,10 @@ class Game {
     if (!p.alive) return;
     p.alive = false;
     p.deaths++;
-    p.respawnAt = Date.now() + 2500;
+    // Phase 6 (TZ v0.6 §10.1): fixed 30 s respawn timer. The tick loop
+    // in Game.tick watches for Date.now() >= p.respawnAt and calls
+    // actualRespawn() which picks the Spawn → Factory → Random tier.
+    p.respawnAt = Date.now() + RESPAWN_DELAY_MS;
     p.spectateId = (killer && killer.id !== p.id) ? killer.id : null;
     if (killer && killer.id !== p.id) {
       killer.kills++;
