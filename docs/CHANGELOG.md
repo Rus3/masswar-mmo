@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.3.0-pre5 - 2026-09-03 (Phase 5: Key-Flag + door passability)
+
+- **TZ v0.6 §6.1.1 / §6.2 semantics** — each player may build a single 3×3 key_flag. When a tank's N×N footprint overlaps a foreign key_flag, that flag's owner is added to the player's `allowedDoorOwners` set. The tank can then walk through that owner's `door` buildings. Walking off the flag clears the allowance (next tick). Own key_flag does not add self (own doors already passable via `door.owner === p.id`).
+- **Tick order** — `tickDoors(this)` called in `Game.tick` AFTER `tickBotFactories` and BEFORE `tickPickups`, so a flag-driven door open is effective the same tick (no one-tick input lag).
+- **`src/systems/doors.js` (NEW, 134 LOC)**:
+  - `tickDoors(game)` — rebuilds every player's `allowedDoorOwners` from current footprint each tick (clear → re-add from `collectKeyFlagsUnderPlayer`); dead players excluded; idempotent; lazy-init for legacy players.
+  - `isOnForeignKeyFlag(game, p)` — single-flag fast check.
+  - `collectKeyFlagsUnderPlayer(game, p)` — returns array of `{flag, owner}` currently under the tank.
+  - `isDoorPassable(p, door)` — true for own door, destroyed door, non-door; true for foreign door iff door's owner is in `p.allowedDoorOwners`; false otherwise. Anonymous (null) players are blocked.
+  - `doorsInFootprint(game, gridX, gridY, size)` — enumerates `door` buildings in the destination footprint.
+  - `footprintContains(b, gridX, gridY, size)` — local AABB-overlap helper (kept local to avoid circular import with `buildings.js`).
+- **`src/player.js`** — `makePlayer` seeds `allowedDoorOwners: new Set()`. Lazy-init in `tickDoors` protects players deserialised from older snapshots.
+- **`src/systems/player_motion.js`** — `tryGridMove` now scans the destination footprint for `door` buildings after the static-map `isWalkable` check. If any door is not passable, `tryGridMove` returns `false` and does not mutate `p.gridX`/`p.gridY`.
+- **`src/game.js`** — `tickDoors(this)` wired into `Game.tick` at the right place (after building ticks, before pickups).
+- **`tests/doors.js` (NEW, 257 LOC, 12 cases)**:
+  1. foreign key_flag → owner added to `allowedDoorOwners`
+  2. walking off the flag → allowance cleared
+  3. own key_flag does not add self
+  4. own door → passable
+  5. foreign door without allowance → blocks
+  6. foreign door + on foreign flag → passable
+  7. destroyed door → passable
+  8. null player → foreign door blocks
+  9. `collectKeyFlagsUnderPlayer` returns overlapping flags
+  10. dead player → `allowedDoorOwners` empty
+  11. `tickDoors` is idempotent (two ticks produce the same set)
+  12. destroyed flag mid-tick → no allowance, no crash
+- **Tests**: `tests/doors.js` 12/12 PASS, all 8 unit suites green, `smoke.js` `SMOKE OK`, `stress.js` (N=40) `STRESS OK` (40/40 connected, 0 failed, 0 grid-bad, 0 branch-bad).
+- **PROTOCOL_VERSION=1 unchanged**, all 5 frozen files (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`, `src/constants.js`) byte-identical. Port 8080. `package.json` version stays `0.2.2` (pre-release).
+- **Wire-up smoke** (real `Game` instance via temp script): Alice off Bob's flag → blocked; Alice on Bob's flag → allowed; Alice back off → re-locked; Bob at own door → allowed. 4/4 PASS.
+- **File map**:
+  - `src/systems/doors.js` — 134 LOC
+  - `src/player.js` — +7 LOC (allowedDoorOwners seed)
+  - `src/game.js` — +5 LOC (tickDoors wire)
+  - `src/systems/player_motion.js` — +14 LOC (door passability check in tryGridMove)
+  - `tests/doors.js` — 257 LOC
+- **Backup**: tag `v0.3.0-pre5`. Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → `pre1` → `pre2` → `pre3` → `pre4` (4a) → `pre4b` (4b) → **`v0.3.0-pre5`**.
+- **Next**: Phase 6 — Death & respawn (70/30 split, Spawn→Factory→Random hierarchy, 30s timer, Sand 99% / Земля 1%).
+
 ## v0.3.0-pre4b - 2026-09-03 (Phase 4b: 5 tick-driven buildings)
 
 - **Conveyor** - 1x1 layer-0 building, 50 res, +4 cells/sec impulse to any player whose center cell sits on the conveyor's cell. Direction is stored on the building record (default N, configurable at placement). Layer-0 means the conveyor is walkable like the spawn marker. Owner-only behaviour is OPTIONAL in 4b (any player gets pushed; flagged as a Phase 4c polish item). Wire field: `conveyorDirection` ("N"/"S"/"E"/"W").
