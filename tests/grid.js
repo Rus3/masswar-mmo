@@ -223,17 +223,29 @@ function case9() {
   // cells (the accumulator is approximate but within 1 cell).
   const p = makePlayer('AccumTest', 'pid-accum');
   p.gridX = 50; p.gridY = 50;
+  // Smooth-movement model: px/py are the truth, gridX/gridY are derived.
+  // Set px/py from the desired grid coords so the test starts in sync.
+  const size = p.size || 2;
+  p.px = p.gridX * GRID + (size * GRID) / 2;
+  p.py = p.gridY * GRID + (size * GRID) / 2;
+  p.x = p.px; p.y = p.py;
+  p.vx = 0; p.vy = 0;
   // Lazy import updatePlayer — INPUT is already destructured at the top.
   const { updatePlayer } = require('../src/systems/player_motion');
   p.inputFlags = INPUT.RIGHT;
   const startX = p.gridX, startY = p.gridY;
   for (let i = 0; i < 30; i++) updatePlayer(game, p, 0.033, Date.now());
   const moved = p.gridX - startX;
+  // Smooth pixel motion at TANK_BASE_SPEED=140 px/s × 1 s = 140 px.
+  // gridX advances once per cell boundary crossed, so moved should be
+  // ~140/32 = 4.375 cells in 1 s. Allow 3..6 to absorb tick jitter and
+  // floating-point rounding.
   check(moved >= 3 && moved <= 6, 'accum-moved-cells', `expected 3..6 cells in 1s, got ${moved}`);
-  // No-input ticks must drain the accumulator (no burst on next press).
+  // No-input ticks must zero the velocity (no drift on next press).
   p.inputFlags = 0;
   for (let i = 0; i < 30; i++) updatePlayer(game, p, 0.033, Date.now());
-  check(p.cellAccum === 0, 'accum-drained-on-stop', `expected 0, got ${p.cellAccum}`);
+  check(p.vx === 0 && p.vy === 0, 'velocity-zeroed-on-stop',
+    `vx=${p.vx} vy=${p.vy}`);
   // Re-assert input — should NOT teleport the tank by a huge step.
   const beforeX = p.gridX;
   p.inputFlags = INPUT.RIGHT;

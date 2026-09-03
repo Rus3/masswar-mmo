@@ -89,13 +89,10 @@ function makePlayer(name, pid) {
     hp: tierData.hp,        // initial HP from tier
     maxHp: tierData.hp,     // tier-locked; legacy mass scaling no longer used
     mass: START_MASS,       // kept for legacy mass-based items / fire-cost
-    // Phase 1: fractional-cell accumulator for grid movement. The motion
-    // step adds `cellsPerSec * dt` each tick and consumes 1 cell whenever
-    // the accumulator crosses 1. Initialised to a small random fraction
-    // so a fleet of bots spawned in lockstep desyncs over time (otherwise
-    // they'd all snap on the same tick and the network would see an
-    // unnatural burst of identical moves).
-    cellAccum: Math.random(),
+    // Smooth motion is now velocity-based (vx, vy). The legacy
+    // `cellAccum` field is gone — tanks glide across cells instead of
+    // snapping one cell at a time. (Initialised to 0 here, mutated
+    // by updatePlayer on every tick.)
     kills: 0,
     deaths: 0,
     score: 0,
@@ -286,10 +283,10 @@ function respawn(player, gridX, gridY) {
   player.invulUntil = Date.now() + RESPAWN_INVUL_MS;
   player.spawnAt = Date.now();
   player.effects = {};
-  // Reset the cell accumulator so a freshly-respawned tank doesn't
-  // immediately spend a fractional-cell credit left over from a prior
-  // life.
-  player.cellAccum = 0;
+  // Zero velocity so a freshly-respawned tank doesn't drift away from
+  // the spawn cell on the first motion step.
+  player.vx = 0;
+  player.vy = 0;
 }
 
 // Phase 2: sum of all three resource counters in `player.inventory`.

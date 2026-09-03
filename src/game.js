@@ -278,11 +278,10 @@ class Game {
     const dmg = damageForTier(player.tier, player.branch);
     const rangePx = rangeForTierPx(player.tier, player.branch);
     this.bullets.push(makeBullet(player, mx, my, player.turret, dmg, undefined, rangePx));
-    // Recoil REMOVED in Phase 1: grid-snapped motion has no positional
-    // "push back" — the tank is either at a cell or it isn't. The
-    // RECOIL_PUSH_PX constant is kept in src/constants.js for now (and
-    // remains exported) so PROTOCOL_VERSION stays 1; it will be deleted
-    // in Phase 11 cleanup.
+    // Recoil REMOVED: smooth pixel motion now handles positional pushback
+    // naturally (the collision step absorbs any negative impulse). Kept
+    // here as a TODO marker — Phase 11 cleanup can delete the
+    // RECOIL_PUSH_PX constant if we decide it's not needed.
     return true;
   }
 
@@ -302,8 +301,10 @@ class Game {
     }
     // 1b. Phase 4b — conveyor impulse FIRST, so a tank landing on a
     //     conveyor cell this tick gets pushed by the same dt's worth
-    //     of motion the rest of step 1 just consumed. The impulse goes
-    //     into `cellAccum`, which the next motion step picks up.
+    //     of motion the rest of step 1 just consumed. The impulse adds
+    //     to p.vx / p.vy; the next motion step (next tick) consumes it
+    //     through the smooth-movement AABB sweep. One-frame latency
+    //     is visually imperceptible at 30 Hz / 15 Hz snapshot.
     tickConveyors(this, dt);
     // 2. (shape AI removed in Phase 0; coin items come in Phase 2)
     // 3. Bullets

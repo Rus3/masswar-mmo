@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.3.0-pre6.2 - 2026-09-04 (Hotfix: tank should glide smoothly, not snap cell-by-cell)
+
+- **Symptom**: in the live browser, holding WASD moved the tank in 1-cell jumps every ~230 ms — the Phase 1 grid-snapped motion model. User: «танк должен двигаться плавно! не по клеткам. это бред». The motion looked like a stepper, not a tank.
+- **Root cause**: `src/systems/player_motion.js` (Phase 1) used a 4-way cardinal `tryGridMove` per-tick + fractional `cellAccum`. Even with diagonal/8-way input the visual result was grid-locked because the tank only ever moved at integer cell boundaries. Phase 1 chose grid motion for simplicity; with Phase 4a/4b/5/6 in place the cost/benefit no longer justifies it.
+- **Fix**: switched `updatePlayer` to a velocity-based smooth pixel model with axis-by-axis AABB sweep against the static map and door buildings. The N×N cell footprint is still used for collision (walkability + door passability), but the position is now sub-cell (`p.px`, `p.py` in pixels, with `p.gridX`/`p.gridY` re-derived each tick for spawn/building/door consumers).
+  - 8-way input → unit `(dx, dy)` direction (normalised, so diagonals are not faster than cardinals).
+  - `p.vx = dx * TANK_BASE_SPEED * tier.speed * waterMult` (the same speed formula as before).
+  - X axis: compute `newPx = p.px + p.vx * dt`. If any cell in the new footprint is non-walkable OR a non-passable door, snap `p.px` to the blocker boundary and zero `p.vx`. Otherwise accept the integrated position. Same for Y, using the (possibly snapped) X.
+  - Recompute `p.gridX = floor(p.px / GRID)` and same for Y, so `pickSpawnLocation`, `tickDoors`, building placement, etc. keep working unchanged.
+  - Conveyor (`tickConveyors`) now adds to `p.vx` / `p.vy` instead of mutating the (removed) `cellAccum`; same physical effect, next-tick latency.
+  - Teleport now zeros `p.vx`/`p.vy` (replaces the old `cellAccum = 0`) so the warped tank sits still on the destination cell.
+- **Removed field**: `p.cellAccum` (Phase 1 fractional-cell accumulator). Initial value, respawn reset, conveyor increment, and tests all migrated.
+- **WATER + TIER speed multipliers unchanged** — `TANK_BASE_SPEED=140 px/s`, scout=1.0, light=0.9, medium=0.7, heavy=0.5, water=0.4. Visual feel: a scout crosses ~4.4 cells/s, smooth.
+- **No PROTOCOL_VERSION bump** — the wire format is unchanged. `p.x`/`p.y` (legacy aliases) are still emitted in the snapshot, and the client already reads them. No new fields.
+- **Frozen files BYTE-IDENTICAL**: `git diff HEAD -- server.js package.json package-lock.json docs/PROTOCOL.md` → empty.
+- **Verification**:
+  - 9 unit suites: `walls`, `grid`, `coins`, `bots`, `tiers`, `branches`, `buildings` (incl. new velocity-impulse conveyor check), `doors`, `death` → all `* OK`.
+  - `tests/smoke.js` → `SMOKE OK` (welcome + grid/branch + Phase 4B enums + spawn).
+  - `tests/stress.js` (N=30) → `STRESS OK` (30/30 connected, 0 failed, 3499 snapshots, 101517 grid + 101517 branch field checks, 0 bad).
+  - `tests/motion_smoke.js` (NEW) → `MOTION SMOKE OK` — 5+ sub-cell X deltas per run, **0 grid-snapped (±32px) deltas**, both axes checked, no drift >80 px on idle. This is the regression test for this fix.
+  - Manual browser load → login → join → tank glides smoothly. (`kill PID 48024` + `Start-Process node server.js` — server up, version `0.2.2`, port 8080.)
+- **Files**:
+  - `src/systems/player_motion.js` — rewrite (9700 B). Kept `tryGridMove` + `collideAndSlide` as test-helper exports for back-compat; the new exports `firstBlockingCell` / `firstBlockingDoor` are also available.
+  - `src/systems/building_ticks.js` — `tickConveyors` + `tickTeleports` (conveyor adds velocity; teleport zeros velocity).
+  - `src/player.js` — `makePlayer` no longer seeds `cellAccum`; `respawn` zeros `vx`/`vy`.
+  - `src/game.js` — comment update (recoil / conveyor).
+  - `tests/grid.js` — case 9 now sets `p.px`/`p.py` from `gridX`/`gridY` (smooth motion reads pixels, not cells) and checks `vx`/`vy` reset on idle.
+  - `tests/buildings.js` — case 44-45 (conveyor) now assert `p.vy` impulse = `CONVEYOR_PUSH_CELLS_PER_SEC * GRID` instead of `cellAccum` delta. Cases 47-49 (teleport) use `vx=0,vy=0` instead of `cellAccum=0`.
+  - `tests/motion_smoke.js` — NEW, 4700 B. Live-WS regression: holds RIGHT+UP for ~3 s, asserts all deltas are sub-cell.
+  - `docs/CHANGELOG.md` — this section.
+- **Tag**: not bumped — folded into `v0.3.0-pre6` (no protocol change). Tracked as `pre6.2` in the changelog.
+
 ## v0.3.0-pre6.1 - 2026-09-04 (Hotfix: missing client export broke the page)
 
 - **Symptom**: opening `http://127.0.0.1:8080/` in the browser showed a blank canvas / no login screen. JS console: `SyntaxError: The requested module './constants.js' does not provide an export named 'BUILDING_COLORS'` (from `public/js/building.js:6`).

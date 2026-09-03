@@ -45,11 +45,18 @@ function conveyorDirVec(dir) {
 }
 
 // ─── Conveyor tick ───────────────────────────────────────────────────
-// For every conveyor building, find any player whose center cell
-// equals the conveyor's gridX/gridY and add a per-tick impulse to their
-// motion. We push by mutating `cellAccum` — the same mechanism
-// player_motion.js uses — so the existing corner-slide + gridMove
-// collision logic keeps working unchanged.
+// For every conveyor building, find any player whose N×N footprint
+// overlaps the conveyor's cell and add a per-tick velocity impulse in
+// the conveyor's direction. The impulse is added to p.vx / p.vy; the
+// next motion step (next tick) consumes it through the smooth-movement
+// AABB sweep, so a tank landing on a conveyor cell this tick gets
+// pushed the following tick — same one-frame latency as the previous
+// cellAccum model and visually imperceptible at 30 Hz / 15 Hz snapshot.
+//
+// "Footprint overlap" matches the original semantic: a 2×2 tank at
+// gridX=30, gridY=30 covers cells (30,30), (30,31), (31,30), (31,31);
+// any conveyor in that rectangle pushes it. We use the player's
+// `gridX`/`gridY` (leftmost cell) plus `size` to scan the rectangle.
 //
 // Returns the number of impulses applied (mostly for tests).
 function tickConveyors(game, dt) {
@@ -59,16 +66,23 @@ function tickConveyors(game, dt) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'conveyor') continue;
     const v = conveyorDirVec(b.conveyorDirection);
-    // Tick-rate impulse: at 30 Hz, this gives roughly
-    // CONVEYOR_PUSH_CELLS_PER_SEC cells/sec.
-    const impulse = CONVEYOR_PUSH_CELLS_PER_SEC * dt;
+    // CONVEYOR_PUSH_CELLS_PER_SEC * GRID px/sec = velocity impulse.
+    // 4 cells/sec * 32 px/cell = 128 px/sec — pushes at almost the
+    // scout's full speed, the player still has to steer against it
+    // (or ride it if aligned).
+    const pushPxPerSec = CONVEYOR_PUSH_CELLS_PER_SEC * GRID;
     for (const p of game.players.values()) {
       if (!p.alive) continue;
-      if (p.gridX === b.gridX && p.gridY === b.gridY) {
-        // Add to the accumulator; the next motion step will see it.
-        p.cellAccum = (p.cellAccum || 0) + impulse;
-        applied++;
-      }
+      const size = p.size || 2;
+      const leftCell = p.gridX;
+      const rightCell = p.gridX + size - 1;
+      const topCell = p.gridY;
+      const bottomCell = p.gridY + size - 1;
+      if (b.gridX < leftCell || b.gridX > rightCell) continue;
+      if (b.gridY < topCell || b.gridY > bottomCell) continue;
+      p.vx = (p.vx || 0) + v.dx * pushPxPerSec;
+      p.vy = (p.vy || 0) + v.dy * pushPxPerSec;
+      applied++;
     }
   }
   return applied;
@@ -122,7 +136,11 @@ function tickTeleports(game) {
     p.px = p.gridX * GRID + (size * GRID) / 2;
     p.py = p.gridY * GRID + (size * GRID) / 2;
     p.x = p.px; p.y = p.py;
-    p.cellAccum = 0;
+    // Drop any pending conveyor / input velocity so the warped tank
+    // sits still on the destination cell (it'll re-accelerate from the
+    // player's WASD on the next motion step).
+    p.vx = 0;
+    p.vy = 0;
     p.teleportCooldownAt = now + TELEPORT_COOLDOWN_MS;
     if (typeof game.emitEvent === 'function') {
       game.emitEvent({

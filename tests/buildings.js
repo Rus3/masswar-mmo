@@ -577,33 +577,38 @@ function main() {
   check(isBuildingBlocking(makeBuilding('bot_factory', 0, 0, 1, 'scout')) === true, 'bf-blocks',
     'bot_factory should block');
 
-  // ── Case 44: conveyor tick — applies impulse to player on cell
-  console.log('[buildings] case 44: conveyor tick — impulse on cell');
+  // ── Case 44: conveyor tick — applies velocity impulse to player on cell
+  // Smooth-movement model: the conveyor adds to p.vx / p.vy (not the legacy
+  // cellAccum). Default direction is 'N' (dy=-1), and CONVEYOR_PUSH_CELLS_PER_SEC
+  // * GRID = 4 * 32 = 128 px/sec → p.vy should drop to -128 after a 1 s tick.
+  console.log('[buildings] case 44: conveyor tick — velocity impulse on cell');
   const p44 = makeScout('P44', 'pid-44', { uranium: 100, plutonium: 0, thorium: 0 });
   p44.gridX = 30; p44.gridY = 30; p44.px = 30 * GRID + GRID; p44.py = 30 * GRID + GRID;
-  p44.x = p44.px; p44.y = p44.py; p44.cellAccum = 0;
+  p44.x = p44.px; p44.y = p44.py; p44.vx = 0; p44.vy = 0;
   const g44 = makeFakeGame(p44);
   p44._game = g44;
   placeBuilding(g44, p44, 'conveyor', 30, 30);
-  const before = p44.cellAccum;
   const applied = tickConveyors(g44, 1.0);  // 1 second dt
   check(applied === 1, 'cv-impulse-applied-1', `got ${applied}`);
-  // Expect ~CONVEYOR_PUSH_CELLS_PER_SEC * 1.0 = 4.0 added to cellAccum
-  const delta = p44.cellAccum - before;
-  check(Math.abs(delta - CONVEYOR_PUSH_CELLS_PER_SEC) < 0.001, 'cv-impulse-4cells',
-    `delta=${delta} expected ${CONVEYOR_PUSH_CELLS_PER_SEC}`);
+  // Direction 'N' → (dx=0, dy=-1). Expected impulse on vy:
+  //   p.vy = 0 + (-1) * CONVEYOR_PUSH_CELLS_PER_SEC * GRID = -128.
+  const expectedImpulse = -CONVEYOR_PUSH_CELLS_PER_SEC * GRID;
+  check(Math.abs(p44.vy - expectedImpulse) < 0.001, 'cv-impulse-vy',
+    `vy=${p44.vy} expected ${expectedImpulse}`);
+  check(p44.vx === 0, 'cv-impulse-vx-unchanged', `vx=${p44.vx}`);
 
   // ── Case 45: conveyor tick — no impulse when no player on cell
   console.log('[buildings] case 45: conveyor tick — no impulse off cell');
   const p45 = makeScout('P45', 'pid-45', { uranium: 100, plutonium: 0, thorium: 0 });
-  p45.gridX = 30; p45.gridY = 30;
+  p45.gridX = 30; p45.gridY = 30; p45.px = 30 * GRID + GRID; p45.py = 30 * GRID + GRID;
+  p45.x = p45.px; p45.y = p45.py; p45.vx = 0; p45.vy = 0;
   const g45 = makeFakeGame(p45);
   p45._game = g45;
   placeBuilding(g45, p45, 'conveyor', 50, 50);  // conveyor far away
-  const before45 = p45.cellAccum || 0;
   const applied45 = tickConveyors(g45, 1.0);
   check(applied45 === 0, 'cv-no-impulse', `got ${applied45}`);
-  check(p45.cellAccum === before45, 'cv-cellAccum-unchanged', `got ${p45.cellAccum}`);
+  check(p45.vx === 0 && p45.vy === 0, 'cv-velocity-unchanged',
+    `vx=${p45.vx} vy=${p45.vy}`);
 
   // ── Case 46: teleport tick — no warp with < 2 teleports
   console.log('[buildings] case 46: teleport tick — no warp with 0 or 1 teleport');
@@ -620,7 +625,7 @@ function main() {
   console.log('[buildings] case 47: teleport tick — warp on paired teleports');
   const p47 = makeScout('P47', 'pid-47', { uranium: 500, plutonium: 0, thorium: 0 });
   p47.gridX = 20; p47.gridY = 20; p47.px = 20 * GRID + GRID; p47.py = 20 * GRID + GRID;
-  p47.x = p47.px; p47.y = p47.py; p47.cellAccum = 0;
+  p47.x = p47.px; p47.y = p47.py; p47.vx = 0; p47.vy = 0;
   p47.teleportCooldownAt = 0; p47.lastCombatAt = 0;
   const g47 = makeFakeGame(p47);
   p47._game = g47;
@@ -639,7 +644,7 @@ function main() {
   // Place the player on the SECOND teleport, so the warp would go back
   // to the first one. Cooldown is set, so warp is blocked.
   p48.gridX = 50; p48.gridY = 50; p48.px = 50 * GRID + GRID; p48.py = 50 * GRID + GRID;
-  p48.x = p48.px; p48.y = p48.py; p48.cellAccum = 0;
+  p48.x = p48.px; p48.y = p48.py; p48.vx = 0; p48.vy = 0;
   p48.teleportCooldownAt = Date.now() + TELEPORT_COOLDOWN_MS;  // future
   p48.lastCombatAt = 0;
   const g48 = makeFakeGame(p48);
@@ -655,7 +660,7 @@ function main() {
   console.log('[buildings] case 49: teleport tick — combat lock blocks warp');
   const p49 = makeScout('P49', 'pid-49', { uranium: 500, plutonium: 0, thorium: 0 });
   p49.gridX = 20; p49.gridY = 20; p49.px = 20 * GRID + GRID; p49.py = 20 * GRID + GRID;
-  p49.x = p49.px; p49.y = p49.py; p49.cellAccum = 0;
+  p49.x = p49.px; p49.y = p49.py; p49.vx = 0; p49.vy = 0;
   p49.teleportCooldownAt = 0;
   p49.lastCombatAt = Date.now() - 100;  // 100ms ago — within lock
   const g49 = makeFakeGame(p49);
