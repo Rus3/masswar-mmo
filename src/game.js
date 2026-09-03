@@ -8,17 +8,21 @@ const {
   KILL_MASS_FRACTION,
   BRICK_HP,
   RECONNECT_GRACE_MS,
+  COIN_POOL_TARGET, COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
+  RESOURCE_TYPES,
   INPUT, BUILD, EV, OP,
 } = require('./constants');
-const { makePlayer, radiusForMass, addMass } = require('./player');
+const { makePlayer, radiusForMass, addMass,
+  takeInventoryFraction, addToVault } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable } = require('./world');
 const { tickBot, findEmptySpawn } = require('./bot');
+const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
 
 const { updatePlayer } = require('./systems/player_motion');
 const { stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines } = require('./systems/combat');
-const { tickPickups } = require('./systems/items');
+const { tickPickups, seedCoinPool } = require('./systems/items');
 const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
 
@@ -42,6 +46,11 @@ class Game {
   init() {
     this.staticMap = buildInitialMap(42);
     this.items = [];
+    this.lastCoinSpawnAt = 0;
+    // Phase 2: seed the coin pool with COIN_POOL_TARGET coins on
+    // walkable cells. Pool top-up after pickups/respawns is handled
+    // inside tickPickups() (see src/systems/items.js).
+    seedCoinPool(this, COIN_POOL_TARGET);
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -258,7 +267,32 @@ class Game {
       this.emitEvent({ t: EV.KILL, on: p.id, mass: Math.round(p.mass) });
     }
     this.stats.kills++;
-    // Death drop removed in Phase 0 — coin drops come in Phase 2.
+
+    // Phase 2: 70% of inventory → coins on the death tile (3×3 cell
+    // scatter), 30% → vault. Each `breakIntoDenoms()` call returns a
+    // {100,10,1} breakdown; we then spawn one coin per count, each at
+    // a random walkable cell near the death tile. See TZ v0.6 §5.5 +
+    // §6.3. Vault is just a counter this phase; respawn-on-vault is a
+    // Phase 6 feature.
+    const dropped = takeInventoryFraction(p, COIN_DEATH_DROP_FRACTION);
+    for (const type of RESOURCE_TYPES) {
+      const amt = dropped[type];
+      if (amt <= 0) continue;
+      const denomBreakdown = breakIntoDenoms(amt);
+      for (const denomKey of Object.keys(denomBreakdown)) {
+        const count = denomBreakdown[denomKey];
+        if (count <= 0) continue;
+        const denom = Number(denomKey);
+        for (let k = 0; k < count; k++) {
+          const scatter = randomCellNear(this.staticMap, p.gridX, p.gridY, COIN_DEATH_DROP_AREA_CELLS);
+          this.items.push(makeCoin(type, denom, scatter.x, scatter.y));
+        }
+      }
+    }
+    const vaulted = takeInventoryFraction(p, 1.0);  // remaining 30%
+    for (const type of RESOURCE_TYPES) {
+      if (vaulted[type] > 0) addToVault(p, type, vaulted[type]);
+    }
   }
 
   // ─── Snapshot (state serialization for client) ────────────────────
@@ -286,10 +320,31 @@ class Game {
         invul: p.invulUntil - Date.now(),
         buildMode: p.buildMode, buildSlots: p.buildSlots, maxWalls: p.maxWalls,
         autoFire: !!p.autoFire,    // NEW — diep.io-style continuous fire toggle
+        // Phase 2 (additive): per-resource inventory + vault. Both are
+        // flat {uranium,plutonium,thorium} integer counters; PROTOCOL
+        // stays 1 because the field set is purely additive.
+        inventory: { ...p.inventory },
+        vault:     { ...p.vault },
       });
     }
     const items = this.items.map(it => {
-      if (it.kind === 'alpha' && it.consumedAt) return null; // hide dead alpha
+      // Phase 2: a "coin" item is identified by {type, denom} on the
+      // server-side object. Picked-up coins have pickedUpAt > 0 and
+      // are hidden from the snapshot — they will respawn at a new
+      // walkable cell after COIN_RESPAWN_DELAY_MS.
+      if (it.pickedUpAt) return null;
+      if (it.type && it.denom) {
+        return {
+          id: it.id,
+          type: it.type,
+          denom: it.denom,
+          x: Math.round(it.x),
+          y: Math.round(it.y),
+        };
+      }
+      // Legacy diep.io item shape (unused since Phase 0 but kept for
+      // forward-compatibility with the old `{ k, t, m, hp, r }` row).
+      if (it.kind === 'alpha' && it.consumedAt) return null;
       const out = { id: it.id, k: it.kind, x: Math.round(it.x), y: Math.round(it.y), r: it.radius, m: it.mass || 0, hp: it.hp || 0, t: it.type };
       if (it.kind === 'crasher') out.a = it.angle;
       return out;

@@ -167,6 +167,47 @@ function main() {
     pass(`snapshot-count (${snap.players.length} players, names=${snap.players.map(p => p.name).join(',')})`);
   }
 
+  // ── Case 6: bot picks up a coin. ──────────────────────────────────
+  // Phase 2 (TZ §5.2): place a coin 5 px from a bot's center, run
+  // tickPickups 30 times (= 1 s of server ticks). The bot should
+  // accumulate `denom` units of `type` in its inventory. The test
+  // uses g1 (already initialised, has 5 bots at scattered cells, and
+  // 200 seeded coins in its pool).
+  console.log('[bots] case 6: bot picks up a coin');
+  const targetBot = [...g1.players.values()].find(p => p.bot);
+  if (!targetBot) {
+    fail('bot-coin-present', 'no bot to test coin pickup on');
+  } else {
+    // Clear inventory + items for a clean probe.
+    targetBot.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
+    targetBot.vault     = { uranium: 0, plutonium: 0, thorium: 0 };
+    // Hand-place a known coin 5 px from the bot's center.
+    const testCoin = { id: 99999, type: 'thorium', denom: 10, x: targetBot.px + 5, y: targetBot.py + 5, pickedUpAt: 0 };
+    // Replace this slot in the coin pool so the existing seed doesn't
+    // muddy the assertion.
+    g1.items = [testCoin];
+
+    for (let i = 0; i < 30; i++) g1.tick(Date.now() + i * 33);
+    if (targetBot.inventory.thorium !== 10) {
+      fail('bot-pickup', `expected thorium=10 after 30 ticks, got ${targetBot.inventory.thorium}`);
+    } else {
+      pass(`bot-pickup (thorium=10)`);
+    }
+    if (testCoin.pickedUpAt === 0) {
+      fail('bot-pickup-coin-state', 'coin.pickedUpAt was not set');
+    } else {
+      pass('bot-pickup-coin-state (pickedUpAt set)');
+    }
+    // The bot's inventory should be reported on the snapshot.
+    const snap6 = g1.buildSnapshot();
+    const meOnSnap = snap6.players.find(p => p.id === targetBot.id);
+    if (!meOnSnap || !meOnSnap.inventory || meOnSnap.inventory.thorium !== 10) {
+      fail('bot-pickup-snapshot', `expected snapshot inventory.thorium=10, got ${JSON.stringify(meOnSnap && meOnSnap.inventory)}`);
+    } else {
+      pass('bot-pickup-snapshot (snapshot carries inventory)');
+    }
+  }
+
   console.log(exitCode === 0 ? 'BOTS OK' : 'BOTS FAIL');
   process.exit(exitCode);
 }

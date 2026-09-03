@@ -121,6 +121,14 @@ function makePlayer(name, pid) {
     lastHitAt: 0,
     // nickname
     pname: '',
+    // Phase 2: per-resource inventory + vault. Both are flat
+    // {uranium,plutonium,thorium} integer counters. Inventory is
+    // infinite (no cap); the death drop pulls 70% of inventory out
+    // as coins on the death tile and 30% into the vault. The vault
+    // is just a counter for now — Phase 6 will surface it as the
+    // per-base stash on respawn.
+    inventory: { uranium: 0, plutonium: 0, thorium: 0 },
+    vault:     { uranium: 0, plutonium: 0, thorium: 0 },
   };
 }
 
@@ -210,7 +218,44 @@ function respawn(player, gridX, gridY) {
   player.cellAccum = 0;
 }
 
+// Phase 2: sum of all three resource counters in `player.inventory`.
+function totalResources(player) {
+  if (!player || !player.inventory) return 0;
+  const inv = player.inventory;
+  return (inv.uranium || 0) + (inv.plutonium || 0) + (inv.thorium || 0);
+}
+
+function addToInventory(player, type, amount) {
+  if (!player || !type) return;
+  if (!player.inventory) player.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
+  player.inventory[type] = (player.inventory[type] || 0) + (amount || 0);
+}
+
+function addToVault(player, type, amount) {
+  if (!player || !type) return;
+  if (!player.vault) player.vault = { uranium: 0, plutonium: 0, thorium: 0 };
+  player.vault[type] = (player.vault[type] || 0) + (amount || 0);
+}
+
+// Take a fraction of every resource in `player.inventory`. Returns
+// {uranium, plutonium, thorium} of the taken amounts (floored so we
+// never hand out fractional coins) and decrements inventory by the
+// returned values. `fraction >= 1.0` returns and zeros everything.
+function takeInventoryFraction(player, fraction) {
+  const out = { uranium: 0, plutonium: 0, thorium: 0 };
+  if (!player || !player.inventory) return out;
+  const f = Math.max(0, Math.min(1, Number(fraction) || 0));
+  for (const t of Object.keys(out)) {
+    const have = player.inventory[t] || 0;
+    const taken = Math.floor(have * f);
+    out[t] = taken;
+    player.inventory[t] = have - taken;
+  }
+  return out;
+}
+
 module.exports = {
   makePlayer, radiusForMass, speedForMass, maxHpForMass, effectiveSpeed,
   isInvul, applyDamage, addMass, respawn, randomName, randomColor, COLORS,
+  totalResources, addToInventory, addToVault, takeInventoryFraction,
 };

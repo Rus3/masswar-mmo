@@ -84,11 +84,46 @@ const MINE_ARM_MS = 800;        // delay before arming
 const MINE_RADIUS_DMG = 80;
 const MINE_DMG = 60;
 
-// ─── Items (shapes / diep.io port) ──────────────────────────────────────
-// Removed in v0.3.0-pre0 (Phase 0). The diep.io shape system (square /
-// triangle / crasher / pentagon / alpha / green), AID kits, and powerups
-// are gone. The coin system (Uranium / Plutonium / Thorium, denominations
-// 1/10/100) is introduced in Phase 2 — see docs/TZ.md §5.2.
+// ─── Resources (Phase 2: TZ v0.6 §5.2) ──────────────────────────────────
+// Three physical resources drop as coins on the map and are picked up
+// into the player's inventory. Vault (the player's per-base stash) is
+// defined here for completeness; respawn-on-vault logic is a Phase 6
+// feature and the vault stays at zero this phase. Inventory is infinite.
+const RESOURCE_TYPES = ['uranium', 'plutonium', 'thorium'];
+const RESOURCE_COLORS = {
+  uranium: '#66bb6a',     // green
+  plutonium: '#29b6f6',   // blue
+  thorium: '#ff5252',     // red
+};
+const RESOURCE_INITIAL = 0;          // per-type starting inventory
+const VAULT_INITIAL = 0;             // per-type starting vault
+
+// Coin denominations + visual sizes (px diameter). 4 / 6 / 8 → drawn as
+// a circle with radius = size/2 by the client renderer.
+const COIN_DENOMS = [1, 10, 100];
+const COIN_DENOM_SIZES_PX = { 1: 4, 10: 6, 100: 8 };
+
+// Spawn distribution across denominations (must sum to 1.0): more 1s
+// and 10s, fewer 100s. Pick one of {1, 10, 100} uniformly weighted here.
+const COIN_DENOM_WEIGHTS = { 1: 0.40, 10: 0.40, 100: 0.20 };
+
+// Pickup geometry. Tank center within this radius of a coin centre →
+// coin transfers into inventory and is queued for respawn.
+const COIN_PICKUP_RADIUS_PX = 20;
+
+// Pool management: keep `COIN_POOL_TARGET` live coins on the map at all
+// times. Picked-up coins respawn after `COIN_RESPAWN_DELAY_MS`; if the
+// live count is below target, the system spawns 1 new coin every
+// `COIN_SPAWN_INTERVAL_MS` until the pool is full.
+const COIN_POOL_TARGET = 200;
+const COIN_RESPAWN_DELAY_MS = 5000;
+const COIN_SPAWN_INTERVAL_MS = 1000;
+
+// Death drop: 70% of inventory drops as coins on the death tile in a
+// 3×3 cell scatter; the remaining 30% goes to the vault (which Phase 6
+// will surface as a per-base stash). See TZ §6.3.
+const COIN_DEATH_DROP_FRACTION = 0.70;
+const COIN_DEATH_DROP_AREA_CELLS = 3;
 
 // ─── Death / Respawn ──────────────────────────────────────────────────────
 const KILL_MASS_FRACTION = 0.5; // killer takes 50% of victim's mass
@@ -164,5 +199,9 @@ module.exports = {
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
   KILL_MASS_FRACTION, DEATH_FOOD_SCATTER, RESPAWN_INVUL_MS, RESPAWN_MASS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
+  RESOURCE_TYPES, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,
+  COIN_DENOMS, COIN_DENOM_SIZES_PX, COIN_DENOM_WEIGHTS, COIN_PICKUP_RADIUS_PX,
+  COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
+  COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
   OP, EV, INPUT, BUILD,
 };

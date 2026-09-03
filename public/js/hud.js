@@ -43,6 +43,16 @@ export class HUD {
       }
     }
 
+    // Phase 2: per-resource inventory strip (Uranium / Plutonium /
+    // Thorium). Server-authoritative — read from the snapshot directly.
+    const inv = me.inventory || { uranium: 0, plutonium: 0, thorium: 0 };
+    const u = $('inv-uranium');
+    const p = $('inv-plutonium');
+    const th = $('inv-thorium');
+    if (u)  u.textContent  = String(inv.uranium  || 0);
+    if (p)  p.textContent  = String(inv.plutonium || 0);
+    if (th) th.textContent = String(inv.thorium || 0);
+
     // leaderboard
     const lb = [...this.state.players.values()].sort((a, b) => b.score - a.score).slice(0, 10);
     const meId = this.state.myId;

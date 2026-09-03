@@ -1,4 +1,10 @@
-// MassWar — render food / aid / powerups
+// MassWar — render food / aid / powerups / coins
+// Phase 2: coin items are { type, denom, x, y } from the server snapshot.
+// The renderer draws a filled circle of radius (denomSize/2) using the
+// per-type colour. Picked-up coins never reach the renderer — the server
+// filters them out in buildSnapshot().
+import { RESOURCE_COLORS, COIN_DENOM_SIZES_PX } from './constants.js';
+
 const POWERUP_COLORS = {
   speed: '#42a5f5',
   shield: '#26c6da',
@@ -11,7 +17,23 @@ export function drawItems(ctx, camera, state) {
   for (const it of state.items) {
     const sx = it.x - camera.x, sy = it.y - camera.y;
     if (sx < -20 || sy < -20 || sx > camera.viewW + 20 || sy > camera.viewH + 20) continue;
-    if (it.k === 'food') {
+    if (it.type && it.denom) {
+      // Phase 2: coin. Denom → radius (1→2, 10→3, 100→4 px).
+      const size = COIN_DENOM_SIZES_PX[it.denom] || 4;
+      const r = size / 2;
+      const c = RESOURCE_COLORS[it.type] || '#fff';
+      const pulse = 0.85 + 0.15 * Math.sin(t * 0.006 + it.id);
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      // Thin dark outline so coins are visible on the dark map background.
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    } else if (it.k === 'food') {
       const pulse = 0.85 + 0.15 * Math.sin(t * 0.005 + it.x);
       ctx.fillStyle = '#66bb6a';
       ctx.globalAlpha = pulse;

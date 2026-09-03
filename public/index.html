@@ -16,6 +16,13 @@
     <div id="stats"><span id="kills">0</span>☠ <span id="deaths">0</span>💀 <span id="score">0</span>★</div>
     <div id="build-status"></div>
     <div id="auto-fire-status" class="hidden"></div>
+    <!-- Phase 2: per-resource inventory strip. Server-authoritative; updated
+         from the SNAPSHOT's `me.inventory` each frame. -->
+    <div id="inv-strip">
+      <span class="inv" style="color:#66bb6a">U: <span id="inv-uranium">0</span></span>
+      <span class="inv" style="color:#29b6f6">P: <span id="inv-plutonium">0</span></span>
+      <span class="inv" style="color:#ff5252">T: <span id="inv-thorium">0</span></span>
+    </div>
   </div>
   <div id="leaderboard">
     <h3>Top 10</h3>

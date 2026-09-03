@@ -32,3 +32,13 @@ export const BULLET_HP_SHAPE = 1;
 // client only sees the new x/y in the next SNAPSHOT.
 export const RECOIL_PUSH_PX = 3.5;
 export const KNOCKBACK_PUSH_PX = 2.5;
+
+// Resources / coins (Phase 2: TZ v0.6 §5.2). Server is authoritative; the
+// client only uses these for rendering. See src/constants.js.
+export const RESOURCE_TYPES = ['uranium', 'plutonium', 'thorium'];
+export const RESOURCE_COLORS = {
+  uranium: '#66bb6a',
+  plutonium: '#29b6f6',
+  thorium: '#ff5252',
+};
+export const COIN_DENOM_SIZES_PX = { 1: 4, 10: 6, 100: 8 };
