@@ -58,7 +58,7 @@
 - [x] **Phase 0**: Pre-flight — удалить diep.io legacy (`shapes.js`, `powerup.js`) — `v0.3.0-pre0` (commit `86b7d3c`)
 - [x] **Phase 1**: **Grid-based движение** (32×32 клетки) — фундамент, заменяет pixel-physics — `v0.3.0-pre1` (commit `0454ebf`)
 - [x] **Phase 2**: **3 типа ресурсов** (Uranium/Plutonium/Thorium) + физические монеты 1/10/100 + 70/30 death drop — `v0.3.0-pre2` (commit `99cf579`)
-- [x] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T) + tier-locked combat (damage = 20+size×10, range per tier) — `v0.3.0-pre3` (commit `<see git log>`)
+- [x] **Phase 3**: **4 размера танков** (2×2/3×3/4×4/5×5) + 3 цветовые ветки 3×3 (U/P/T) + tier-locked combat (damage = 20+size×10, range per tier) — `v0.3.0-pre3` (commit `971be88`)
 - [ ] **Phase 4**: **Строительство: 2 слоя**, 9 объектов (Spawn/Key-Flag/Wall/Door/Factory/Gun/Mine/Bot-Factory/Teleport/Conveyor)
 - [ ] **Phase 5**: **Key-Flag + двери** (зелёные двери при наезде на чужой флаг)
 - [ ] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер
