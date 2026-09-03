@@ -4,7 +4,12 @@
 // based radius is kept as a fallback for any snapshot that arrives
 // without `size` (e.g. an old server during the upgrade window —
 // shouldn't happen with PROTOCOL_VERSION=1 but defensive).
-import { TILE, radiusForMass } from './constants.js';
+//
+// Phase 3 (TZ v0.6 §4.2): if a 3×3 light tank has a `branch`, the
+// body color is overridden by the branch's signature color
+// (green=#66bb6a / blue=#29b6f6 / red=#ff5252). All other tiers
+// (scout/medium/heavy) keep their random `p.color` hex.
+import { TILE, radiusForMass, BRANCH_COLORS } from './constants.js';
 
 export function drawTanks(ctx, camera, state, dt) {
   // sort by y for fake depth
@@ -25,10 +30,17 @@ export function drawTanks(ctx, camera, state, dt) {
     ctx.ellipse(sx, sy + r * 0.4, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Phase 3: 3×3 light tank with a branch gets the branch's signature
+    // body color. All other tiers / null-branch fall back to the
+    // random `p.color` hex chosen by the server at spawn.
+    const bodyColor = (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
+      ? BRANCH_COLORS[p.branch]
+      : (p.color || '#888');
+
     // body
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.fillStyle = p.color || '#888';
+    ctx.fillStyle = bodyColor;
     ctx.strokeStyle = '#000';
     ctx.lineWidth = 1.5;
 
@@ -44,7 +56,7 @@ export function drawTanks(ctx, camera, state, dt) {
     ctx.fillRect(-w/2 - 2, h/2 - 2, w + 4, 4);
 
     // turret base
-    ctx.fillStyle = shadeColor(p.color, -25);
+    ctx.fillStyle = shadeColor(bodyColor, -25);
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
     ctx.fill();

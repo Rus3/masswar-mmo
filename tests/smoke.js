@@ -98,7 +98,7 @@ setTimeout(async () => {
       throw new Error('no players in first snapshot');
     }
     const me = firstSnapshotPlayers[0];
-    const required = ['tier', 'size', 'gridX', 'gridY', 'maxHp'];
+    const required = ['tier', 'size', 'gridX', 'gridY', 'maxHp', 'branch'];
     for (const f of required) {
       if (me[f] === undefined) throw new Error(`snapshot missing field: ${f}`);
     }
@@ -107,7 +107,18 @@ setTimeout(async () => {
     if (!Number.isInteger(me.gridX) || me.gridX < 0) throw new Error(`bad gridX: ${me.gridX}`);
     if (!Number.isInteger(me.gridY) || me.gridY < 0) throw new Error(`bad gridY: ${me.gridY}`);
     if (me.maxHp !== 100) throw new Error(`expected maxHp=100 (scout), got ${me.maxHp}`);
-    console.log('GRID FIELDS OK: ' + JSON.stringify({ tier: me.tier, size: me.size, gridX: me.gridX, gridY: me.gridY, maxHp: me.maxHp }));
+    // Phase 3: scout tank must report branch=null (only 3×3 light has branch).
+    if (me.branch !== null) throw new Error(`expected branch=null for scout, got ${me.branch}`);
+    // Phase 3: damageForTier for the default scout must equal 40 (TZ §4.3).
+    // damageForTier is server-authoritative; the snapshot itself doesn't
+    // carry the value, but the constant + helper exist. We assert the
+    // formula directly via a require (smoke runs from the same checkout).
+    const { damageForTier } = require('../src/player');
+    if (damageForTier('scout') !== 40) throw new Error(`damageForTier('scout') !== 40`);
+    if (damageForTier('light') !== 50) throw new Error(`damageForTier('light') !== 50`);
+    if (damageForTier('medium') !== 60) throw new Error(`damageForTier('medium') !== 60`);
+    if (damageForTier('heavy') !== 70) throw new Error(`damageForTier('heavy') !== 70`);
+    console.log('GRID + BRANCH FIELDS OK: ' + JSON.stringify({ tier: me.tier, size: me.size, branch: me.branch, gridX: me.gridX, gridY: me.gridY, maxHp: me.maxHp }));
 
     if (!got.closed) throw new Error('no close');
     console.log('SMOKE OK');

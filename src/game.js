@@ -13,7 +13,8 @@ const {
   INPUT, BUILD, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
-  takeInventoryFraction, addToVault } = require('./player');
+  takeInventoryFraction, addToVault,
+  damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable } = require('./world');
@@ -202,13 +203,22 @@ class Game {
   tryFire(player, now) {
     if (!player || !player.alive) return false;
     if (now - player.lastShotAt < 1000 / FIRE_RATE_HZ) return false;
-    if (player.mass < FIRE_COST_MASS + 30) return false;
-    addMass(player, -FIRE_COST_MASS);
+    // Phase 3: resource cost = 1 unit of any type (TZ v0.6 §4.3).
+    // Bots have infinite ammo (TZ §9.1) and skip the consume step.
+    if (!player.bot) {
+      if (!consumeResourceForShot(player)) return false;
+    }
     player.lastShotAt = now;
     const r = radiusForMass(player.mass, player);
     const mx = player.x + Math.cos(player.turret) * (r + 4);
     const my = player.y + Math.sin(player.turret) * (r + 4);
-    this.bullets.push(makeBullet(player, mx, my, player.turret, damageFromMass(player.mass)));
+    // Phase 3: tier-locked damage + range (with branch multiplier for
+    // 3×3 light tanks). Legacy `damageFromMass` is kept for the
+    // shape / mass-based AI in src/bot.js (if/when it gets added back)
+    // but is no longer called from `tryFire`.
+    const dmg = damageForTier(player.tier, player.branch);
+    const rangePx = rangeForTierPx(player.tier, player.branch);
+    this.bullets.push(makeBullet(player, mx, my, player.turret, dmg, undefined, rangePx));
     // Recoil REMOVED in Phase 1: grid-snapped motion has no positional
     // "push back" — the tank is either at a cell or it isn't. The
     // RECOIL_PUSH_PX constant is kept in src/constants.js for now (and

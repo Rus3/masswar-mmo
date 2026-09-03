@@ -42,3 +42,40 @@ export const RESOURCE_COLORS = {
   thorium: '#ff5252',
 };
 export const COIN_DENOM_SIZES_PX = { 1: 4, 10: 6, 100: 8 };
+
+// Phase 3: tank tiers + color branches (TZ v0.6 §4.1 + §4.2). The
+// client uses these to (a) pick the body tint for a 3×3 light tank
+// (its `branch` overrides the random `color` hex) and (b) size the
+// HUD / name-tag layout. Damage / range math stays server-side.
+export const TANK_TIERS = {
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 4  },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 6  },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 8  },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 10 },
+};
+export const BRANCH_TYPES = ['green', 'blue', 'red'];
+export const BRANCH_DMG_MULT = { green: 1.0, blue: 0.7, red: 1.5 };
+export const BRANCH_RANGE_MULT = { green: 1.0, blue: 1.5, red: 0.7 };
+export const BRANCH_COLORS = { green: '#66bb6a', blue: '#29b6f6', red: '#ff5252' };
+
+// Damage / range helpers (mirrors of src/player.js). Used by the
+// client for HUD readouts / damage-number colour cues; the server
+// remains authoritative for actual hit resolution.
+export const BULLET_DMG_BASE_TIER = 20;
+export const BULLET_DMG_PER_SIZE = 10;
+export function damageForTier(tier, branch) {
+  const data = TANK_TIERS[tier];
+  if (!data) return 0;
+  const base = BULLET_DMG_BASE_TIER + data.size * BULLET_DMG_PER_SIZE;
+  const mult = (tier === 'light' && branch && BRANCH_DMG_MULT[branch] != null)
+    ? BRANCH_DMG_MULT[branch] : 1.0;
+  return Math.round(base * mult);
+}
+export function rangeForTierPx(tier, branch) {
+  const data = TANK_TIERS[tier];
+  if (!data) return 0;
+  const cells = data.range || 0;
+  const mult = (tier === 'light' && branch && BRANCH_RANGE_MULT[branch] != null)
+    ? BRANCH_RANGE_MULT[branch] : 1.0;
+  return Math.round(cells * TILE * mult);
+}

@@ -6,6 +6,9 @@ const {
   MASS_RADIUS_MIN, MASS_RADIUS_PER_MASS, MASS_RADIUS_MAX,
   MASS_SPEED_PENALTY_PER, RESPAWN_INVUL_MS, RESPAWN_MASS, BUILD,
   TANK_TIERS, DEFAULT_TANK_TIER,
+  BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_TYPES,
+  BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE,
+  RESOURCE_TYPES, RESOURCE_PER_SHOT, EV,
 } = require('./constants');
 
 let _id = 0;
@@ -254,8 +257,112 @@ function takeInventoryFraction(player, fraction) {
   return out;
 }
 
+// ─── Phase 3: tier-locked combat + auto-upgrade ───────────────────────
+//
+// The legacy code path used `damageFromMass(mass)` (agar.io style) and
+// `BULLET_LIFE_MS` as a proxy for bullet range. Phase 3 replaces both
+// with tier-locked formulas from TZ v0.6 §4.3:
+//   damage = 20 + (size × 10)              [× branchDmgMult if light]
+//   range  = tier.range cells * TILE       [× branchRangeMult if light]
+//
+// Bots have infinite ammo and skip `consumeResourceForShot` (TZ §9.1).
+
+// Damage per bullet at the given tier / branch. Rounded to integer so
+// the wire format stays small. Branch multiplier only applies to the
+// 3×3 'light' tier; scout/medium/heavy ignore it (1.0 effective).
+function damageForTier(tier, branch) {
+  const data = TANK_TIERS[tier];
+  if (!data) return 0;
+  const base = BULLET_DMG_BASE_TIER + data.size * BULLET_DMG_PER_SIZE;
+  const mult = (tier === 'light' && branch && BRANCH_DMG_MULT[branch] != null)
+    ? BRANCH_DMG_MULT[branch] : 1.0;
+  return Math.round(base * mult);
+}
+
+// Range in PIXELS for a bullet at the given tier / branch. Cells come
+// from TANK_TIERS[tier].range (scout=4, light=6, medium=8, heavy=10).
+// Branch multiplier only applies to the 3×3 'light' tier.
+function rangeForTierPx(tier, branch) {
+  const data = TANK_TIERS[tier];
+  if (!data) return 0;
+  const cells = data.range || 0;
+  const mult = (tier === 'light' && branch && BRANCH_RANGE_MULT[branch] != null)
+    ? BRANCH_RANGE_MULT[branch] : 1.0;
+  return Math.round(cells * GRID * mult);
+}
+
+// Consume 1 unit of any resource for a shot (TZ v0.6 §4.3). Order:
+// uranium → plutonium → thorium — the first non-empty counter that
+// has at least RESOURCE_PER_SHOT units. Returns true if a unit was
+// deducted; false if the player has no resources of any type (tryFire
+// must skip the shot). Bots have infinite ammo and always return true
+// (TZ §9.1) — `tryFire` short-circuits before calling this for bots.
+function consumeResourceForShot(player) {
+  if (!player || !player.inventory) return false;
+  const inv = player.inventory;
+  for (const t of RESOURCE_TYPES) {
+    if ((inv[t] || 0) >= RESOURCE_PER_SHOT) {
+      inv[t] -= RESOURCE_PER_SHOT;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Auto-upgrade: if `player.tier` can be promoted and the player's
+// available resources (sum of inventory) meet the next tier's cost,
+// promote the tank. Returns the new tier name on success, or null
+// when no upgrade happened (already at heavy, or insufficient
+// resources). For scout→light a random branch (green/blue/red) is
+// chosen uniformly. The cost is NOT subtracted from the inventory
+// (autonomous decision: cost is treated as "available capital",
+// not "consumed" — see commit body).
+//
+// Emits EV.UPGRADE via `emitFn({ t, playerId, from, to, branch? })` if
+// `emitFn` is provided. The caller (src/systems/items.js#tickPickups)
+// passes `game.emitEvent` so the event is delivered on the next
+// SNAPSHOT/EVENT cycle.
+//
+// IMPORTANT: caller is responsible for re-snapping the player to a
+// valid grid cell — a 2×2 scout can be on a tile that a 5×5 heavy
+// footprint does not fit on. We expose `tryAutoUpgrade` as a pure
+// function (it doesn't touch position) and let Game.snapPlayerToGrid
+// do the re-snap.
+function tryAutoUpgrade(player, emitFn) {
+  if (!player) return null;
+  const order = ['scout', 'light', 'medium', 'heavy'];
+  const idx = order.indexOf(player.tier);
+  if (idx < 0 || idx >= order.length - 1) return null;  // already heavy / unknown
+  const from = player.tier;
+  const to = order[idx + 1];
+  const cost = TANK_TIERS[to].cost;
+  if (totalResources(player) < cost) return null;
+
+  // Promote: new size + maxHp. HP is refilled to maxHp on upgrade
+  // (the player is rewarded for the achievement, not penalised).
+  player.tier = to;
+  player.size = TANK_TIERS[to].size;
+  player.maxHp = TANK_TIERS[to].hp;
+  player.hp = player.maxHp;
+
+  // Scout→light: pick a random branch (uniform across the 3 options).
+  // Other transitions keep `branch` as-is (null for non-light, or the
+  // pre-existing value if the data ever changes in Phase 11+).
+  if (from === 'scout' && to === 'light') {
+    player.branch = BRANCH_TYPES[Math.floor(Math.random() * BRANCH_TYPES.length)];
+  }
+
+  if (typeof emitFn === 'function') {
+    const ev = { t: EV.UPGRADE, playerId: player.id, from, to };
+    if (player.branch) ev.branch = player.branch;
+    emitFn(ev);
+  }
+  return to;
+}
+
 module.exports = {
   makePlayer, radiusForMass, speedForMass, maxHpForMass, effectiveSpeed,
   isInvul, applyDamage, addMass, respawn, randomName, randomColor, COLORS,
   totalResources, addToInventory, addToVault, takeInventoryFraction,
+  damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
 };

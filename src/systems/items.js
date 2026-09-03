@@ -4,6 +4,12 @@
 // times. Picked-up coins are hidden and respawn at a new walkable cell
 // after `COIN_RESPAWN_DELAY_MS`. If the live count falls below target,
 // the manager spawns 1 fresh coin every `COIN_SPAWN_INTERVAL_MS`.
+//
+// Phase 3: after each successful pickup we also call `tryAutoUpgrade`
+// (src/player.js) so a player who crosses the next tier's resource
+// threshold gets promoted on the same tick. The promotion re-snaps the
+// player to a valid grid cell via `Game.snapPlayerToGrid` (a 2×2 scout
+// might be on a cell that a 3×3 light footprint doesn't fit on).
 const {
   TILE, WORLD_W, WORLD_H,
   COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
@@ -11,6 +17,7 @@ const {
 } = require('../constants');
 const { isWalkable } = require('../world');
 const { makeCoin, randomCoin, pickupCoin } = require('../coins');
+const { tryAutoUpgrade } = require('../player');
 
 // Pick a random walkable pixel coordinate, with up to 50 retries. The
 // tank-footprint argument to isWalkable is 2 (standard scout size) so
@@ -102,6 +109,21 @@ function tickPickups(game) {
           denom: coin.denom,
           by: player.id,
         });
+        // Phase 3: after each pickup, check if the player has crossed
+        // the next tier's resource threshold and promote them. The
+        // upgrade may change `player.size` (footprint) so we re-snap
+        // to a valid grid cell before the next motion step. We loop
+        // in case a single pickup bumps the player across more than
+        // one threshold (e.g. +50k from a 100-coin, scout→light AND
+        // light→medium in one go — unlikely but cheap to handle).
+        let promoted = null;
+        let safety = 4;
+        while (safety-- > 0) {
+          const next = tryAutoUpgrade(player, (ev) => game.emitEvent(ev));
+          if (!next) break;
+          promoted = next;
+          game.snapPlayerToGrid(player, { gridX: player.gridX, gridY: player.gridY });
+        }
         break; // one pickup per coin per tick
       }
     }

@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.3.0-pre3 — 2026-09-03 (Phase 3: 4 tank tiers + 3 color branches)
+
+- **Auto-upgrade from coin pickups** — when a player's total inventory crosses the next tier's `TANK_TIERS[next].cost`, the player is automatically promoted. Per TZ v0.6 §4.1: scout→light (cost 10k), light→medium (cost 100k), medium→heavy (cost 1M). Heavy is terminal. The threshold is checked in `tickPickups` after every successful pickup. The cost is **NOT** subtracted from inventory — it's a "available capital" gate, not a "consume" action. [АВТОНОМНОЕ РЕШЕНИЕ]
+- **3×3 color branches (TZ v0.6 §4.2)** — scout→light upgrade picks a random branch from {green, blue, red} uniformly. The branch is preserved on light→medium and medium→heavy. Branch multipliers apply only to the 3×3 light tier:
+  - **green (uranium)** — ×1.0 dmg, ×1.0 range (default/balanced)
+  - **blue (plutonium)** — ×0.7 dmg, ×1.5 range (sniper)
+  - **red (thorium)** — ×1.5 dmg, ×0.7 range (assault)
+- **Tier-locked combat (TZ v0.6 §4.3)** — bullet damage and range are no longer mass-based. Damage = `20 + (size × 10) * branchDmgMult`, rounded to integer. Range = `cells × TILE × branchRangeMult`, in pixels. Per tier:
+  - scout (2×2): 40 dmg, 4 cells / 128 px
+  - light (3×3): 50 dmg × branch, 6 cells / 192 px × branch
+  - medium (4×4): 60 dmg, 8 cells / 256 px
+  - heavy (5×5): 70 dmg, 10 cells / 320 px
+- **Resource cost per shot (TZ v0.6 §4.3)** — 1 unit of ANY type per shot. `consumeResourceForShot(p)` tries uranium → plutonium → thorium, first non-empty wins. Returns `false` if the player has no resources at all (shot is rejected). Bots skip the check (TZ §9.1: infinite ammo).
+- **Distance-based bullet culling** — `makeBullet` accepts a new `rangePx` parameter. When provided, `b.maxDist` is set and `stepBullet` culls the bullet as soon as it has travelled that far (vector magnitude). The legacy `BULLET_LIFE_MS` time cap stays as a safety net. The legacy `BULLET_LIFE_MS`-only path is kept for shape / mass-based callers via `b.maxDist = null`. [АВТОНОМНОЕ РЕШЕНИЕ]
+- **`src/constants.js`** — additive `BRANCH_TYPES`, `BRANCH_RESOURCE`, `BRANCH_DMG_MULT`, `BRANCH_RANGE_MULT`, `BRANCH_COLORS`, `BULLET_DMG_BASE_TIER`, `BULLET_DMG_PER_SIZE`, `RESOURCE_PER_SHOT`, `EV.UPGRADE`. `TANK_TIERS` entries gain a `range` field (cells, per tier).
+- **`src/player.js`** — new helpers: `damageForTier(tier, branch)`, `rangeForTierPx(tier, branch)`, `consumeResourceForShot(p)`, `tryAutoUpgrade(p, emitFn)`. `makePlayer` already seeded `tier, branch, size, maxHp` (Phase 1 invariant preserved).
+- **`src/bullet.js`** — `makeBullet` now takes an optional 7th arg `rangePx`; `stepBullet` does vector-distance culling. `damageFromMass` is kept (legacy / bot callers) but is no longer called from `tryFire`.
+- **`src/game.js`** — `tryFire` now uses `consumeResourceForShot` (bots skip), `damageForTier(tier, branch)`, and passes `rangeForTierPx(tier, branch)` to `makeBullet`. Snapshot already carried `branch` (Phase 1) — no change.
+- **`src/systems/items.js`** — after every successful coin pickup, `tryAutoUpgrade` is called in a loop (up to 4 chained upgrades per pickup, defence against a single big pickup spanning multiple thresholds). On each promotion, `Game.snapPlayerToGrid` re-snaps the player to a valid grid cell (a 2×2 scout may have been on a cell that a 3×3 light footprint doesn't fit on).
+- **`public/js/constants.js`** — mirrors `TANK_TIERS`, `BRANCH_TYPES`, `BRANCH_DMG_MULT`, `BRANCH_RANGE_MULT`, `BRANCH_COLORS`, `damageForTier`, `rangeForTierPx`. Client uses these for the branch-tinted body color of a light tank and for HUD readouts.
+- **`public/js/tank.js`** — when `p.tier === 'light' && p.branch`, the body fill is overridden by `BRANCH_COLORS[branch]` (green/blue/red). All other tiers (scout/medium/heavy) keep the random `p.color` hex. Turret base color uses the same override so the branch tint is consistent.
+- **Tests**:
+  - `tests/tiers.js` NEW — 10 cases / 53 assertions: TANK_TIERS shape+range, damageForTier (4 tiers + unknown), rangeForTierPx (4 tiers + branch-ignored-on-non-light), tryAutoUpgrade (all 3 transitions + heavy-terminal + resource-preservation), consumeResourceForShot (order/empty/mixed), makePlayer Phase 1 invariant. `TIERS OK`.
+  - `tests/branches.js` NEW — 5 cases / 35 assertions: green balanced, blue sniper (×0.7 dmg / ×1.5 range), red assault (×1.5 dmg / ×0.7 range), non-light tiers ignore branch, snapshot carries `branch` for a light tank + cross-check `damageForTier`/`rangeForTierPx` values. `BRANCHES OK`.
+  - `tests/smoke.js` — adds `branch` to the required-fields check + asserts `damageForTier('scout') === 40`. `SMOKE OK`.
+  - `tests/stress.js` — per-snapshot `branch` field validation (must be `null` for scout, one of `{green,blue,red}` only for light); final-grid-check also verifies branch invariants. `STRESS OK (N=40)` — 40/40 connected, 143260 grid-field checks, 143260 branch-field checks, 0 bad.
+  - `tests/grid.js` / `tests/walls.js` / `tests/bots.js` / `tests/coins.js` — all green (no regression).
+- **PROTOCOL_VERSION=1 unchanged**, all 4 frozen files (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`) byte-identical. Port 8080. `package.json` version stays `0.2.2` (pre-release).
+- **Backup**: tag `v0.3.0-pre3`. Tag chain: `v0.1.0` → ... → `v0.2.2-final` → `v0.3.0-pre0` → `v0.3.0-pre1` → `v0.3.0-pre2` → **`v0.3.0-pre3`**.
+- **Next**: Phase 4 — 2-layer building system (9 objects: Spawn, Key-Flag, Wall, Door, Factory, Gun, Mine, Bot-Factory, Conveyor, Teleport).
+
+### Autonomous decisions (worker)
+1. **Auto-upgrade trigger**: called from `tickPickups` after each successful pickup. Loop bound to 4 chained upgrades per pickup (defensive — single big pickup spanning multiple thresholds is unlikely but cheap to handle).
+2. **Auto-upgrade cost is NOT subtracted**: `totalResources >= cost` is a threshold check, not a consume. Documented in the function header.
+3. **Branch selection (scout→light)**: random uniform from `{green, blue, red}`. `Math.floor(Math.random() * BRANCH_TYPES.length)`.
+4. **Bullet range propagation**: new `b.maxDist` (px) field, distance-based culling in `stepBullet`. Cleaner than converting tier range to time. `BULLET_LIFE_MS` still applies as a hard cap.
+5. **Damage formula**: `Math.round((20 + size*10) * branchDmgMult)`. Branch multiplier is 1.0 for non-light tiers (no special-casing needed in the helper — the `tier === 'light'` check handles it).
+6. **Legacy `damageFromMass` retained** for backward compat (mass-based AI / shape bullets), but `tryFire` no longer calls it.
+7. **Bots have infinite ammo**: `tryFire` short-circuits the `consumeResourceForShot` call when `p.bot` is true. Matches TZ §9.1.
+
 ## v0.3.0-pre1 — 2026-09-03 (Phase 1: grid-based movement)
 
 - **Foundation refactor** — replace pixel-physics tank movement with grid-snapped cells (32px). Per TZ v0.6 §3.2 + §4.1. All 4 tank tiers (scout/light/medium/heavy) defined; default `scout` (2×2, HP 100, speed 100%).

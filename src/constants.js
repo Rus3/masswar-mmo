@@ -21,15 +21,46 @@ const GRID = TILE;
 
 // ─── Tank Tiers (TZ v0.6 §4.1) ─────────────────────────────────────
 // 4 fixed sizes. All tanks start as 'scout' (2×2). Upgrading to light /
-// medium / heavy is a Phase 3 mechanic — for Phase 1 we only define the
-// constants and initialise every player as scout.
+// medium / heavy is a Phase 3 mechanic. `range` is the bullet travel
+// distance in CELLS at this tier — see `rangeForTier` in src/player.js
+// and §4.3 of TZ v0.6. 2×2 → 4 cells, 3×3 → 6, 4×4 → 8, 5×5 → 10.
 const TANK_TIERS = {
-  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0 },
-  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000 },
-  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000 },
-  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000 },
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 4  },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 6  },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 8  },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 10 },
 };
 const DEFAULT_TANK_TIER = 'scout';
+
+// ─── Color Branches (TZ v0.6 §4.2) — 3×3 light tanks only ──────────
+// 3 color specialisations applied to the 3×3 light tank tier. Heavy
+// (5×5) and medium (4×4) don't branch — `branch` stays `null` and
+// multipliers are effectively 1.0. See `BRANCH_DMG_MULT` /
+// `BRANCH_RANGE_MULT` below and `damageForTier` / `rangeForTierPx` in
+// src/player.js. Scout (2×2) also doesn't branch.
+const BRANCH_TYPES = ['green', 'blue', 'red'];
+const BRANCH_RESOURCE = { green: 'uranium', blue: 'plutonium', red: 'thorium' };
+// Damage / range multipliers applied at fire time. green = balanced
+// (1.0/1.0), blue = sniper (0.7 dmg, 1.5 range), red = assault
+// (1.5 dmg, 0.7 range). Multipliers for non-light tiers fall back to
+// 1.0 in `damageForTier` / `rangeForTierPx`.
+const BRANCH_DMG_MULT = { green: 1.0, blue: 0.7, red: 1.5 };
+const BRANCH_RANGE_MULT = { green: 1.0, blue: 1.5, red: 0.7 };
+// Branch colors (mirror of RESOURCE_COLORS for the body tint when a
+// light tank has a branch). Re-used by the client renderer.
+const BRANCH_COLORS = { green: '#66bb6a', blue: '#29b6f6', red: '#ff5252' };
+
+// Damage formula (TZ v0.6 §4.3): base 20 + (size × 10). 2×2 → 40,
+// 3×3 → 50, 4×4 → 60, 5×5 → 70. Branch multiplier is applied on top
+// of the base (only for the 3×3 light tier — see `damageForTier`).
+const BULLET_DMG_BASE_TIER = 20;
+const BULLET_DMG_PER_SIZE = 10;
+
+// Resource cost per shot (TZ v0.6 §4.3): 1 unit of ANY type. Consumed
+// from player.inventory in fixed order (uranium → plutonium → thorium
+// — the first non-empty counter that has at least 1 unit). Bots have
+// infinite ammo and skip the check (TZ §9.1).
+const RESOURCE_PER_SHOT = 1;
 
 // ─── Server loop ──────────────────────────────────────────────────────────
 const TICK_HZ = 30;            // server tick rate
@@ -162,6 +193,10 @@ const EV = {
   PLACE: 'place',
   DAMAGE: 'damage',
   CHAT: 'chat',
+  // Phase 3: tank tier upgrade (scout→light, light→medium, …). Emitted
+  // from `tryAutoUpgrade` in src/player.js. Carries `from`, `to` and
+  // (for scout→light) the randomly-selected `branch`.
+  UPGRADE: 'upgrade',
 };
 
 // Input flags (bitmask)
@@ -188,6 +223,8 @@ module.exports = {
   PROTOCOL_VERSION,
   WORLD_W, WORLD_H, TILE, GRID, WALL_TILE, TILES_X, TILES_Y,
   TANK_TIERS, DEFAULT_TANK_TIER,
+  BRANCH_TYPES, BRANCH_RESOURCE, BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_COLORS,
+  BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE, RESOURCE_PER_SHOT,
   TICK_HZ, TICK_MS, SNAPSHOT_HZ, SNAPSHOT_MS, MAX_PLAYERS,
   TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TURRET_TURN_RATE,
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,

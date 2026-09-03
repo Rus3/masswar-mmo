@@ -1,6 +1,7 @@
 // MassWar — stress test: spin up N fake clients, verify all get snapshots and see each other
 const WebSocket = require('ws');
 const http = require('http');
+const { damageForTier } = require('../src/player');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -28,7 +29,7 @@ async function main() {
 
   for (let i = 0; i < N; i++) {
     const ws = new WebSocket(`ws://${HOST}:${PORT}/ws`);
-    const c = { ws, name: names[i], id: null, snapshots: 0, peers: new Set(), errors: [], gridChecked: 0, gridBad: 0 };
+    const c = { ws, name: names[i], id: null, snapshots: 0, peers: new Set(), errors: [], gridChecked: 0, gridBad: 0, branchChecked: 0, branchBad: 0 };
     clients.push(c);
     await new Promise((res) => {
       ws.on('open', () => ws.send(JSON.stringify({ op: 'join', name: c.name })));
@@ -38,15 +39,27 @@ async function main() {
         if (m.op === 2) {
           c.snapshots++;
           for (const p of m.players) c.peers.add(p.id);
-          // Phase 1 grid-field inline check: every player in the snapshot
-          // must have a valid gridX/gridY (in-bounds, integer, scout tier).
-          // Tiles grid is 125×93. 2×2 tank fits in [0, 123]×[0, 92].
+          // Phase 1 + Phase 3 inline checks: every player in the snapshot
+          // must have a valid gridX/gridY (in-bounds, integer, scout tier)
+          // and a `branch` field (null for scout, one of {green,blue,red}
+          // for any upgraded light tank — usually still null in this short
+          // test, but the field MUST be present).
           for (const p of m.players) {
             c.gridChecked++;
             if (typeof p.gridX !== 'number' || typeof p.gridY !== 'number') { c.gridBad++; continue; }
             if (p.gridX < 0 || p.gridX > 123) { c.gridBad++; continue; }
             if (p.gridY < 0 || p.gridY > 92)  { c.gridBad++; continue; }
             if (p.tier !== 'scout') { c.gridBad++; continue; }
+            // Phase 3: branch must be a defined field. null for scout;
+            // one of {green, blue, red} only if light.
+            c.branchChecked++;
+            if (p.branch === undefined) { c.branchBad++; continue; }
+            if (p.branch !== null && !['green', 'blue', 'red'].includes(p.branch)) {
+              c.branchBad++; continue;
+            }
+            if (p.branch !== null && p.tier !== 'light') {
+              c.branchBad++; continue;   // branch on non-light tier is illegal
+            }
           }
         }
         if (m.op === 6) c.errors.push('full');
@@ -103,6 +116,7 @@ async function main() {
   let ok = 0, fail = 0, withFull = 0;
   let avgPeers = 0, totalSnaps = 0;
   let totalGridChecked = 0, totalGridBad = 0;
+  let totalBranchChecked = 0, totalBranchBad = 0;
   for (const c of clients) {
     if (c.errors.includes('full')) withFull++;
     if (c.id && c.snapshots > 0) {
@@ -111,6 +125,8 @@ async function main() {
       totalSnaps += c.snapshots;
       totalGridChecked += c.gridChecked;
       totalGridBad += c.gridBad;
+      totalBranchChecked += c.branchChecked;
+      totalBranchBad += c.branchBad;
     } else fail++;
   }
   avgPeers = ok ? Math.round(avgPeers / ok) : 0;
@@ -122,6 +138,8 @@ async function main() {
   console.log(`  total snapshots:     ${totalSnaps}`);
   console.log(`  grid fields checked: ${totalGridChecked}`);
   console.log(`  grid fields bad:     ${totalGridBad}`);
+  console.log(`  branch fields chk:   ${totalBranchChecked}`);
+  console.log(`  branch fields bad:   ${totalBranchBad}`);
 
   for (const c of clients) try { c.ws.close(); } catch {}
   // wait a bit for cleanup
@@ -135,6 +153,10 @@ async function main() {
   if (avgPeers < Math.max(1, Math.floor(ok / 2))) { console.error('STRESS FAIL: clients do not see each other'); process.exit(1); }
   if (totalGridBad > 0) { console.error(`STRESS FAIL: ${totalGridBad} player snapshots had invalid grid fields (checked ${totalGridChecked})`); process.exit(1); }
   if (totalGridChecked < N) { console.error(`STRESS FAIL: only ${totalGridChecked} grid-field checks recorded (expected >= ${N})`); process.exit(1); }
+  if (totalBranchBad > 0) { console.error(`STRESS FAIL: ${totalBranchBad} player snapshots had invalid branch fields (checked ${totalBranchChecked})`); process.exit(1); }
+  if (totalBranchChecked < N) { console.error(`STRESS FAIL: only ${totalBranchChecked} branch-field checks recorded (expected >= ${N})`); process.exit(1); }
+  // Phase 3: server-authoritative damageForTier for a scout must be 40.
+  if (damageForTier('scout') !== 40) { console.error(`STRESS FAIL: damageForTier('scout') !== 40 (got ${damageForTier('scout')})`); process.exit(1); }
 
   // Phase 1 grid-field sanity: every player in the snapshot must have
   // a valid gridX/gridY inside map bounds. The 40 stress clients are
@@ -163,13 +185,17 @@ async function main() {
         if (p.gridX < 0 || p.gridX > 123) { bad++; continue; }
         if (p.gridY < 0 || p.gridY > 92)  { bad++; continue; }
         if (p.tier !== 'scout') { bad++; continue; }
+        // Phase 3: branch field sanity.
+        if (p.branch === undefined) { bad++; continue; }
+        if (p.branch !== null && !['green', 'blue', 'red'].includes(p.branch)) { bad++; continue; }
+        if (p.branch !== null && p.tier !== 'light') { bad++; continue; }
       }
       clearTimeout(tmo);
       try { ws.close(); } catch {}
       if (bad > 0) {
-        reject(new Error(`grid check: ${bad} player(s) with invalid grid fields`));
+        reject(new Error(`grid check: ${bad} player(s) with invalid grid/branch fields`));
       } else {
-        console.log(`[stress] grid fields valid for all ${m.players.length} players`);
+        console.log(`[stress] grid + branch fields valid for all ${m.players.length} players`);
         resolve();
       }
     });
