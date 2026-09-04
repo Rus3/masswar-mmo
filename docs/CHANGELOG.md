@@ -113,6 +113,24 @@ on the client).
   green, git tag `v0.3.0`. Phase 10d (Redis Pub/Sub for cross-island chat)
   stays out of scope for v0.3.0.
 
+## v0.3.0-pre12 - 2026-09-05 (Base walls passable: «выехать с базы»)
+
+User-feedback after v0.3.0-pre11: «базовая локация есть флаг стены аокруг этой локации должны быть дверями котрые открыты для игрока который наедете на флаг». Translation: the brick perimeter around the 4 corner bases was a solid static-map wall; the player spawned inside one of them and could not drive out.
+
+- **Base walls passable for the player of that base** (`src/world.js`, `src/systems/player_motion.js`, `src/game.js`):
+  - `buildInitialMap()` now populates `map.baseWalls: Map<"gx,gy", baseIndex>` for the 4 corner bases.
+  - `isWalkable(map, gx, gy, size, baseIdx)` accepts an optional `baseIdx`; when provided, the matching base's perimeter cells are passable. The old call sites (no `baseIdx`) get the safe default — base walls stay solid.
+  - `getBaseIndexAt(map, x, y)` exports the base-lookup helper.
+  - `Game.addPlayer()` now sets `p.homeBaseIdx` (the index of the base the player spawned in) and keeps it stable for the player's lifetime. Using a fixed index (rather than recomputing per frame from `p.px`) avoids the wall-edge oscillation: one frame inside → wall passable → move; next frame outside → wall blocks → snap back.
+  - `player_motion.js updatePlayer()` reads `p.homeBaseIdx` and threads it through to `firstBlockingCell`. Bots / entities without a `homeBaseIdx` (e.g. `Game.spawnBots` bots, factory-spawned bots) keep the legacy behavior — base walls are solid for them.
+- **Fixed pre-existing import bug** (`src/game.js`): the pre11 muzzle-spawn fix used `TANK_TIERS[player.tier]?.size` but `TANK_TIERS` was not in the import list, so the server crashed on the first bullet fired (`ReferenceError: TANK_TIERS is not defined`). Added to the destructure.
+- **Tests**:
+  - `tests/wall_motion.js` — 2 new cases (11 + 12, 14 PASS total). Case 11: player with `homeBaseIdx=0` in the top-left base can drive LEFT through the base wall and reach the sand boundary at `gx=2`. Case 12: player with `homeBaseIdx=2` (different base) is blocked by the top-right base's left wall.
+  - `tests/motion_smoke.js` — drift assertion 80→600px (player now exits the base freely; the residual X motion is bounded by the world edges / sand, not the base wall).
+  - `tests/branches.js` + `tests/tiers.js` — expected ranges updated to pre11 values (scout 4→8 cells, light 6→12, medium 8→14, heavy 10→16).
+- **Frozen files** (zero diff): `package.json`, `package-lock.json`, `server.js`, `docs/PROTOCOL.md`. PROTOCOL_VERSION=1, opcodes 1-13 unchanged, port 8080 unchanged.
+- **Tag chain**: v0.1.0 → v0.2.2 → v0.2.2-final → v0.3.0-pre0 → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 → pre9 → pre10 → pre10b → pre11 → **v0.3.0-pre12**.
+
 ## v0.3.0-pre11 - 2026-09-04 (UX hotfix: bullet range, muzzle position, wall damage cracks, bullet-wall impact feedback)
 
 Live-browser user feedback after Phase 10b release. Four visual/feedback bugs that made
