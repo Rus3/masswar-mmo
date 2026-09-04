@@ -63,7 +63,7 @@
 - [x] **Phase 5**: **Key-Flag + двери** (зелёные двери при наезде на чужой флаг) — `v0.3.0-pre5` (commit `7386c7a`)
 - [x] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер — `v0.3.0-pre6` (см. CHANGELOG)
 - [x] **Phase 7**: **Боты v2** — 5 типов (Scout/Fighter/Turret/Hauler/Factory), FSM, ally-on-flag — `v0.3.0-pre7` (commits `9703f36` + this)
-- [ ] **Phase 8**: **Черви** (Dune-стиль, 100k HP, уязвимы, 2-5 на остров)
+- [x] **Phase 8**: **Черви** (Dune-стиль, 100k HP, immortal в v0.3.0, 2-5 на остров, 30k coin drop / 5 min) — `v0.3.0-pre8` (см. CHANGELOG)
 - [ ] **Phase 9**: **Combat tuning** — формулы урона 20+size×10, penetration, таран, sand penalty
 - [ ] **Phase 10**: **Шардинг** (1 остров = 1 инстанс, in-process Map для MVP)
 - [ ] **Phase 11**: Финализация — CHANGELOG, ROADMAP, smoke + stress 60, git tag v0.3.0

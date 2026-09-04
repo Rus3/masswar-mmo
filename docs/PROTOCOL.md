@@ -282,6 +282,68 @@ Two server-authoritative positional impulses give the game physical feel:
   (server is authoritative on `x/y`).
 - `PROTOCOL_VERSION` remains `1`.
 
+## Worms (additive, protocol v1)
+
+Phase 8 (TZ v0.6 §9): 2-5 sand worms per island. Spawn only on sand
+cells (tile id is `TILE_SAND` = 5 in the current procedural map — see
+autonomous decision note in `src/worm.js` and `docs/CHANGELOG.md` v0.3.0-pre8).
+HP 100 000, immune to player bullets, contact = instant tank death. Worms
+are **immortal** in v0.3.0 (autonomous decision — see CHANGELOG); the TZ's
+"5 min respawn" is reinterpreted as a per-worm drop cooldown. Drop happens
+every `WORM_DROP_COOLDOWN_MS = 5 min` IF the worm killed at least one
+tank in the previous cycle; a worm that wanders without biting anyone
+drops nothing (punishment for lazy worms). Each drop spawns 30 000
+resource coins (mixed U/P/T, denominations 1/10/100) on the worm's cell.
+
+### Event sub-type
+
+`EV.WORM_KILL = 'worm_kill'` (additive on the existing `EVENT` opcode 3).
+Carries one of two `kind` values:
+
+| `kind` | meaning | payload |
+|---|---|---|
+| `'kill'` | A worm ate a tank (no inventory drop — the worm eats everything per TZ §9). | `{ wormId, victimId, x, y, kind: 'kill' }` |
+| `'drop'` | A worm emitted its 30k coin drop (5-min cooldown elapsed AND ≥1 kill in cycle). | `{ wormId, x, y, kind: 'drop' }` |
+
+The dropped coins themselves are visible as items in the regular
+`items[]` snapshot array — the event is purely a notification so the
+client doesn't have to diff the items array to render a "worm dropped
+loot" particle or HUD log line.
+
+### Snapshot extension
+
+`SNAPSHOT (op:2)` now carries an additive `worms[]` field:
+
+```json
+{
+  "op": 2,
+  "worms": [
+    {
+      "id": 17,
+      "x": 720.5,
+      "y": 480.0,
+      "size": 4,            // 4×4 cell footprint
+      "hp": 100000,         // never decremented (immortal)
+      "killsThisCycle": 1,  // reset on drop; 0 on spawn
+      "nextDropAt": 1788500000000  // ms timestamp
+    }
+  ]
+}
+```
+
+Old clients simply ignore the `worms` field. `PROTOCOL_VERSION` remains `1`.
+
+### Backward compatibility
+
+- `WORM_DAMAGE_SOURCE = 'worm'` is the new `deathReason` value stamped
+  on a player record when a worm eats them. Old clients that don't read
+  this field continue to work (it's additive on the player record).
+- The 70/30 death drop is BYPASSED for worm-killed tanks (TZ §9: "no
+  loot drop"). The regular inventory → coins flow in `Game.killPlayer`
+  is short-circuited by the worm's direct kill path. Old clients that
+  only see the `kill` event won't notice the difference.
+- No new opcodes, no wire-format changes, no `PROTOCOL_VERSION` bump.
+
 ## Shapes (diep.io port)
 
 Static food (600 green dots) was replaced by five server-driven shape kinds.

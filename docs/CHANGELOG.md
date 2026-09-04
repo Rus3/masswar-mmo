@@ -1,5 +1,59 @@
 # Changelog
 
+## v0.3.0-pre8 - 2026-09-04 (Phase 8: Worms — Dune-style sand predators, 2-5 per island, 30 000 coin drop / 5 min)
+
+- **2-5 worms per island** (TZ v0.6 §9): spawned once at `Game.init()` on random sand cells, rejection-sampled with building + tank footprint exclusion. Default count `WORM_COUNT_DEFAULT = 3`, range `WORM_COUNT_MIN..MAX = 2..5` in `src/constants.js`.
+- **HP 100 000, immortal** (autonomous decision — see below). Stored as a regular `Number` (not BigInt) since 100k is well under 2^53. `WORM_HP = 100000` constant.
+- **Bullet immunity** (`src/systems/combat.js#bulletsVsPlayers`): a bullet whose center is within `WORM_RADIUS_PX` (64 px) of a worm center is `continue`d in the loop — the bullet passes through without dealing damage to the player behind the worm. Trivial to implement because worms are immortal; we just skip the damage application rather than decrement `b.hp` or remove the bullet.
+- **Contact kill** (Dune-style): every 30 Hz server tick, after the worm's motion step, any alive tank within `(worm.size + tank.size) / 2` cells of the worm center is killed instantly. `p.alive = false`, `p.deathReason = 'worm'` (WORM_DAMAGE_SOURCE constant), `p.respawnAt = now + 30000`, `p.spectateId = null`. The 70/30 inventory drop is BYPASSED (TZ §9: "no loot drop" on worm kills — the worm eats everything). The kills counter on the worm (`worm.killsThisCycle`) is incremented. An `EV.WORM_KILL` event with `kind: 'kill'` is emitted.
+- **30 000 coin drop / 5 min** (autonomous decision, see below). The drop is server-side: a new helper `dropCoinsAt(targetList, x, y, totalAmount)` in `src/coins.js` breaks 30 000 into the standard 1/10/100 denominations (largest first — so up to 300 hundred-coins, spread ±24 px around the worm's position) and pushes them onto `game.items`. The existing coin pool + top-up flow picks them up automatically.
+- **AI behaviour** (`src/worm.js`): every 500 ms, re-pick the closest alive tank in a 15-cell radius (Euclidean distance, 480 px). On a target, chase at 4 cells/sec (smooth pixel motion, not grid-snapped — same model as the player tank). Sand boundary clamp: a 4-step `clampToSand` in `src/world.js` (try XY → X-only → Y-only → blocked) keeps the worm inside the sand region. Walls of sand are impassable. No target → idle "patrol" (lastDir = 0,0).
+- **Sand tile id = 5** (autonomous decision — see below). The TZ v0.6 §3.4 table lists sand as tile 2, but the v0.3.0 procedural map predates sand and uses 1=brick / 2=steel / 3=water / 4=tree. Phase 8 INTRODUCES sand as a new tile id (5) and converts ~50% of the current empty (tile=0) cells to sand via a deterministic seeded pass (`applySandLayer` in `src/world.js`). The 99%-sand / 1%-ground map regen from TZ §3.2 is a Phase 11 task that will require a wholesale tile-code refactor.
+- **Server snapshot extension** (additive, no protocol bump): `SNAPSHOT (op:2)` now carries a `worms[]` field. Each entry: `{id, x, y, size, hp, killsThisCycle, nextDropAt}`. Old clients ignore the field. `PROTOCOL_VERSION` remains `1`.
+- **New event sub-type** `EV.WORM_KILL = 'worm_kill'` on the existing `EVENT` (op:3) channel. Two `kind` values: `'kill'` (worm ate a tank) and `'drop'` (worm emitted its 30k coin drop). Payload: `{wormId, victimId?, x, y, kind}`.
+- **Client renderer** (`public/js/worm.js`, NEW, 4.5 KB): `drawWorms(ctx, camera, state)` reads `state.worms` and draws each worm as 4 stacked circles (head + 3 body segments) in brown, with a single yellow eye on the head, a soft shadow ellipse under the head, and a partial "ready to drop" yellow ring under the head when `nextDropAt` is < 5 min away. Drawn AFTER tanks + bullets (predator-on-top layering). `public/js/main.js` and `public/js/render.js` wire the snapshot field + the new draw call in.
+- **New helpers in `src/world.js`**: `isSandCell(map, tx, ty)`, `findCellsByType(map, type)`, `clampToSand(map, curX, curY, newX, newY)`, `applySandLayer(map, seed)` — all additive, no existing exports changed.
+- **New helper in `src/coins.js`**: `dropCoinsAt(targetList, x, y, totalAmount, typeFn?)` — splits an amount into 1/10/100 coins, randomises resource type (U/P/T) per coin, scatter ±24 px. Pure function (no game reference).
+- **Worm AI wrapper** (`src/systems/worm_ai.js`, NEW, 35 LOC): `tickWorms(game, dt, now)`, `spawnWorms(game, count)`, `snapshotWorms(game)` — thin shim around `WormManager` that mirrors the per-system layout (buildings.js, doors.js, building_ticks.js).
+- **`Game` wiring** (`src/game.js`): `this.worms = new WormManager()` in the constructor. `init()` calls `applySandLayer(this.staticMap, 42)` + `spawnWorms(this, WORM_COUNT_DEFAULT)`. `tick()` calls `tickWorms(this, dt, now)` after `tickBotFactories` and before `tickDoors`. `buildSnapshot()` returns `worms: snapshotWorms(this)` alongside `buildings`.
+- **Combat integration** (`src/systems/combat.js`): one new branch in `bulletsVsPlayers` checks the bullet's center against every worm's 64-px circle; if it overlaps, `continue` to the next bullet. Worms therefore pass through bullets with no HP loss. No change to the `bulletsVsWalls` / `bulletsVsBuildings` loops.
+- **Autonomous decisions** (worker, no user input available):
+  - **Worms are immortal in v0.3.0** (per the kickoff's [АВТОНОМНОЕ РЕШЕНИЕ] D). The TZ §9 specifies a 5-min respawn after death; in v0.3.0 we don't have a worm-HP damage flow, and adding one would mean another damage system that has to interact with BigInt walls + bullet pierce math. Instead, the "5 min" becomes a per-worm **drop cooldown**: every 5 min, IF the worm killed at least one tank in the previous cycle, drop 30 000 coins. Lazy worms (0 kills) drop nothing. Documented at the top of `src/worm.js`.
+  - **Drop = 30 000 coins, not inventory items** (per the kickoff). Worms emit physical coins via the existing `game.items` pool — they show up as normal pickup-able coins in the next snapshot. No new item kind, no new event for "item spawned at (x, y)".
+  - **Sand tile id = 5** (NOT tile 2 as the TZ says). The v0.3.0 procedural map already uses 2=steel. Renumbering the map to match TZ §3.4 (0=empty, 1=ground, 2=sand, 3=water, 4=rock, 5=bush) would break every test that checks specific tile codes. Phase 8 introduces a new tile id (5=sand) and uses a deterministic 50% pass to convert "empty" cells to sand. The Phase 11 99%-sand regen will use the proper TZ numbering.
+  - **Worm motion is smooth pixel, not grid-snapped**. The worm's target is a pixel coordinate; the chase integration is `px += vx*dt, py += vy*dt` with a per-tick `clampToSand` for the sand boundary. The 4×4 cell "size" is only used for the contact-kill threshold (`(worm.size + tank.size) / 2` cells) and the visual radius (64 px).
+  - **`nextDropAt = 0` initial state means "drop fires on first kill"**. The first window is open immediately; a worm that kills a tank on tick 1 drops 30 000 coins and resets `nextDropAt = now + 300_000`. A worm that never kills drops nothing.
+  - **Contact kill bypasses `Game.killPlayer`**. The regular kill flow has a 70/30 inventory split, which contradicts TZ §9 ("no loot drop"). The worm's tick writes `p.alive = false`, `p.deathReason = 'worm'`, `p.respawnAt = now + 30000` directly, then bumps `game.stats.kills` and emits the event. Vault → inventory transfer is unaffected.
+  - **No new opcode** for the drop event — `EV.WORM_KILL` re-uses the existing EVENT (op:3) channel with a `kind` discriminator (`'kill'` vs `'drop'`).
+  - **No client-side prediction**. The client just reads the `worms[]` array and the per-worm position. There is no interpolation because worm movement is server-authoritative and the snapshot is the only source of truth.
+- **File map**:
+  - `src/worm.js` — NEW, 280 LOC (`Worm` + `WormManager`)
+  - `src/systems/worm_ai.js` — NEW, 35 LOC (tick/spawn/snapshot shim)
+  - `src/constants.js` — additive `WORM_*` constants + `TILE_SAND` + `WORM_DAMAGE_SOURCE` + `EV.WORM_KILL`
+  - `src/world.js` — additive `applySandLayer` + `isSandCell` + `findCellsByType` + `clampToSand`
+  - `src/coins.js` — additive `dropCoinsAt` helper
+  - `src/game.js` — `this.worms` field, `init()` applies sand + spawns worms, `tick()` calls `tickWorms`, `buildSnapshot()` includes `worms[]`
+  - `src/systems/combat.js` — worm-immune branch in `bulletsVsPlayers`
+  - `public/js/worm.js` — NEW, 130 LOC (4-segment renderer)
+  - `public/js/main.js` — `state.worms` field, snapshot handler reads `msg.worms`
+  - `public/js/render.js` — `drawWorms` call after `drawBullets`
+  - `tests/worms.js` — NEW, 14 cases / 26 assertions, all PASS
+  - `docs/PROTOCOL.md` — additive "## Worms (additive, protocol v1)" section
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 8 `[x]`
+- **Tests** (all green):
+  - `node tests/worms.js` → `WORMS OK` (26/26 assertions across 7 case groups)
+  - `node tests/smoke.js` → `SMOKE OK` (welcome + snapshot + grid/branch + Phase 4B enums)
+  - `node tests/stress.js` (N=40) → `STRESS OK` (40/40 connected, 4897 snapshots, 187669 grid + 187669 branch field checks, 0 bad)
+  - `node tests/bots_v2.js` → `BOTS_V2 OK` (no regression on Phase 7)
+  - `node tests/buildings.js` → `BUILDINGS OK` (no regression on Phase 4)
+  - `node tests/death.js` → `DEATH OK` (no regression on Phase 6)
+  - `node tests/grid.js` → `GRID OK` (no regression on Phase 1)
+  - `node tests/coins.js` → `COINS OK` (no regression on Phase 2)
+  - **No new opcodes, no PROTOCOL_VERSION bump** (`PROTOCOL_VERSION=1` unchanged). `/api/info` still reports `version: 0.2.2, protocol: 1`.
+- **Backup**: tag `v0.3.0-pre8` (annotated). Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → **v0.3.0-pre8**.
+- **Next**: Phase 9 — Combat tuning (formulas 20+size×10, penetration, ram, sand DOT penalty).
+
 ## v0.3.0-pre7 - 2026-09-04 (Phase 7: Bots v2 — 5 types with FSM + A* pathfinding)
 
 - **5 bot types wired (TZ v0.6 §9.2)**: `scout` (2×2, patrol + collect + flee), `fighter` (3×3, A* path to nearest enemy, fire at 6 cells), `turret` (2×2, stationary, fire at 4 cells), `hauler` (3×3, collect + return to owner base + deposit to vault), `factory` (2×2, spawned by Bot-Factory, ownerId-excluded from targets). `BOT_TYPES = ['scout','fighter','turret','hauler','factory']` in `src/ai/bot_ai.js`.
