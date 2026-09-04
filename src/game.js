@@ -304,9 +304,17 @@ class Game {
     // (5 s by default). Bots don't gate teleports so this is harmless on
     // them, but the field is set anyway for symmetry with applyDamage().
     player.lastCombatAt = now;
-    const r = radiusForMass(player.mass, player);
-    const mx = player.x + Math.cos(player.turret) * (r + 4);
-    const my = player.y + Math.sin(player.turret) * (r + 4);
+    // Muzzle spawn point. The bullet must originate AT the front edge of
+    // the tank, not inside it (where it would self-collide). The legacy
+    // formula used `radiusForMass + 4` which is the visual radius (~17
+    // px for a scout) — the bullet was spawning 17 px from the center,
+    // well INSIDE the 32-px-halfSize body. New formula uses the tier's
+    // halfSize (full cell extent) + a small offset so the bullet starts
+    // just past the tank's edge.
+    const halfSize = (TANK_TIERS[player.tier]?.size || 2) * GRID / 2;
+    const muzzleOffset = halfSize + 4;
+    const mx = player.x + Math.cos(player.turret) * muzzleOffset;
+    const my = player.y + Math.sin(player.turret) * muzzleOffset;
     // Phase 3: tier-locked damage + range (with branch multiplier for
     // 3×3 light tanks). Legacy `damageFromMass` is kept for the
     // shape / mass-based AI in src/bot.js (if/when it gets added back)

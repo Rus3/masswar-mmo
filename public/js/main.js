@@ -178,8 +178,13 @@ function inputLoop() {
       const now = performance.now() / 1000;
       if (now - _lastMuzzleAt >= MUZZLE_FLASH_MIN_INTERVAL) {
         _lastMuzzleAt = now;
-        const r = 18;
-        muzzleFlash(me.x + Math.cos(me.turret) * r, me.y + Math.sin(me.turret) * r, me.turret);
+        // Muzzle position: just past the FRONT EDGE of the tank, not
+        // 18 px from the center (which was inside the 32-px-halfSize
+        // body for a scout). halfSize = (size * GRID) / 2 from the
+        // server snapshot, +6 for the visual offset past the edge.
+        const halfSize = ((me.size || 2) * 32) / 2;
+        const muzzleR = halfSize + 6;
+        muzzleFlash(me.x + Math.cos(me.turret) * muzzleR, me.y + Math.sin(me.turret) * muzzleR, me.turret);
       }
     }
   }

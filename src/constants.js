@@ -25,10 +25,15 @@ const GRID = TILE;
 // distance in CELLS at this tier — see `rangeForTier` in src/player.js
 // and §4.3 of TZ v0.6. 2×2 → 4 cells, 3×3 → 6, 4×4 → 8, 5×5 → 10.
 const TANK_TIERS = {
-  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 4  },
-  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 6  },
-  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 8  },
-  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 10 },
+  // Range in CELLS (32 px each). Phase 5 UX feedback (snap 40): 4 cells
+  // for scout (~0.25 s flight at 520 px/s) was way too short — bullets
+  // vanished mid-air before they reached a target across a small room.
+  // Doubled scout/light, +50% on medium/heavy. Still tier-locked; larger
+  // tier still feels meaningfully punchier.
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 8  },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 12 },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 14 },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 16 },
 };
 const DEFAULT_TANK_TIER = 'scout';
 

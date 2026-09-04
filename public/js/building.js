@@ -47,12 +47,72 @@ function drawBuilding(ctx, camera, b, me) {
   if (b.kind === 'wall') {
     // Dark gray rectangle with HP bar. Walls are NEVER passable (no
     // green tint) — only doors can be unlocked by the key_flag.
-    ctx.fillStyle = color;
+    // Phase 5 UX (snap 40): progressive damage cracks overlaid on top
+    // of the fill. More cracks + darker fill as HP drops. Pure visual
+    // cue — collision logic is unchanged.
+    const hpRatio = buildingHpRatio(b);
+    // Wall "blink" on hit — transient field set by event_fx.js when a
+    // BUILDING_DAMAGE event lands. Brighten the wall for ~180ms so the
+    // impact is visible on the wall itself (not just the spark at the
+    // hit point). Linear decay back to base color.
+    const hitAge = b.lastHitAt ? (performance.now() - b.lastHitAt) : Infinity;
+    const blink = hitAge < 180 ? (1 - hitAge / 180) : 0;   // 0..1, 1 = just hit
+    // Base fill: full HP = #3a3a3a (BUILDING_COLORS.wall). Darken with
+    // damage (linear lerp toward #1a1a1a). Blink re-brightens toward
+    // #ffeb3b (yellow) so the hit is unmistakable.
+    const darken = (1 - hpRatio) * 0.55;
+    const baseR = 0x3a, baseG = 0x3a, baseB = 0x3a;
+    const fillR = Math.max(0, Math.floor(baseR * (1 - darken)));
+    const fillG = Math.max(0, Math.floor(baseG * (1 - darken)));
+    const fillB = Math.max(0, Math.floor(baseB * (1 - darken)));
+    // Blink override: lerp fill toward yellow (#ffeb3b = 255,235,59)
+    // proportional to `blink`. A value of 1 makes the wall fully yellow
+    // for a single frame; 0.5 mixes halfway.
+    const br = Math.min(255, Math.floor(fillR + (255 - fillR) * blink));
+    const bg = Math.min(255, Math.floor(fillG + (235 - fillG) * blink));
+    const bb = Math.min(255, Math.floor(fillB + (59 - fillB) * blink));
+    ctx.fillStyle = b.color && b.color !== color ? b.color : `rgb(${br},${bg},${bb})`;
     ctx.fillRect(sx, sy, sz, sz);
-    ctx.strokeStyle = '#1a1a1a';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = blink > 0.3 ? `rgba(255,235,59,${0.4 + blink * 0.6})` : '#1a1a1a';
+    ctx.lineWidth = blink > 0.5 ? 2 : 1;
     ctx.strokeRect(sx + 0.5, sy + 0.5, sz - 1, sz - 1);
-    drawHpBar(ctx, sx, sy + sz - 4, sz, 3, buildingHpRatio(b), b);
+    // Damage cracks: 1..4 black lines drawn over the wall based on
+    // (1 - hpRatio). Deterministic per (id, gridX, gridY) so they
+    // don't shimmer between frames. Lines cover ≤ 75% damage; < 25%
+    // shows 1 crack, > 50% adds a second, > 75% a third+fourth.
+    if (hpRatio < 1) {
+      const seed = ((b.id || 0) * 73 + b.gridX * 11 + b.gridY * 17) | 0;
+      const r1 = ((seed * 1103515245 + 12345) >>> 0) / 0xFFFFFFFF;
+      const r2 = ((seed * 22695477 + 1) >>> 0) / 0xFFFFFFFF;
+      const r3 = ((seed * 1664525 + 1013904223) >>> 0) / 0xFFFFFFFF;
+      const r4 = ((seed * 2147483647) >>> 0) / 0xFFFFFFFF;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (hpRatio < 0.95) {
+        // small chip
+        ctx.moveTo(sx + sz * 0.2, sy + sz * 0.15);
+        ctx.lineTo(sx + sz * (0.2 + r1 * 0.2), sy + sz * (0.15 + r1 * 0.25));
+      }
+      if (hpRatio < 0.75) {
+        // diagonal crack
+        ctx.moveTo(sx + sz * 0.7, sy + sz * 0.1);
+        ctx.lineTo(sx + sz * (0.7 - r2 * 0.3), sy + sz * (0.1 + r2 * 0.4));
+      }
+      if (hpRatio < 0.5) {
+        // vertical fissure
+        ctx.moveTo(sx + sz * (0.3 + r3 * 0.2), sy);
+        ctx.lineTo(sx + sz * (0.3 + r3 * 0.2), sy + sz * 0.6);
+      }
+      if (hpRatio < 0.25) {
+        // horizontal split
+        ctx.moveTo(sx, sy + sz * (0.6 + r4 * 0.25));
+        ctx.lineTo(sx + sz * 0.85, sy + sz * (0.6 + r4 * 0.25));
+      }
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+    drawHpBar(ctx, sx, sy + sz - 4, sz, 3, hpRatio, b);
   } else if (b.kind === 'door') {
     // Phase 5: brown by default; green when passable for the local
     // player (own door OR standing on the door-owner's key_flag).

@@ -60,8 +60,51 @@ export function applyEventFx(state, ev) {
       spawnParticles(ev.x, ev.y, color, 6, { speed: 60, life: 0.35, size: 2, kind: 'sparkle' });
     }
   } else if (ev.t === EV.DAMAGE) {
-    if (ev.kind === 'mine' && typeof ev.x === 'number') {
-      explosion(ev.x, ev.y, '#ff9100');
+    // Phase 5 UX (snap 40): every wall hit should feel like a hit.
+    // The server emits { t: DAMAGE, x, y, kind: 'wall' } on every
+    // bullet-vs-v0.1-wall collision. The client renders an
+    // impact-spark + playHit() for both 'mine' and 'wall' kinds.
+    if (typeof ev.x === 'number' && typeof ev.y === 'number') {
+      if (ev.kind === 'mine') {
+        explosion(ev.x, ev.y, '#ff9100');
+      } else {
+        // 8 grey/orange sparks + a brief glow. Smaller than the
+        // mine explosion so the screen doesn't get noisy when a
+        // long-range bullet ticks a wall 8 cells away.
+        spawnParticles(ev.x, ev.y, '#ffeb3b', 6, { speed: 100, life: 0.25, size: 2, kind: 'spark', damp: 0.85 });
+        spawnParticles(ev.x, ev.y, '#ff5252', 3, { speed: 60, life: 0.35, size: 2, kind: 'spark', damp: 0.9 });
+        // Damage float: white when not the shooter, yellow when local
+        // player fired, red when local player was hit (wall events
+        // don't have by/on, so default to white).
+        const floatColor = ev.by === me ? '#ffeb3b' : ev.on === me ? '#ff5252' : '#cccccc';
+        spawnDmgFloat(ev.x, ev.y, String(Math.round(ev.dmg || 5)), floatColor);
+        // Hit sound only for the local player's bullets (by === me).
+        // We don't know `by` for wall events today; play the sound
+        // when the local player is anywhere on screen as a baseline
+        // UX cue. Cheaper than per-bullet audio gating.
+        audio.playHit();
+      }
+    }
+  } else if (ev.t === EV.BUILDING_DAMAGE) {
+    // Phase 5 UX (snap 40): player-built wall / door / gun / mine hit.
+    // Server emits { t: BUILDING_DAMAGE, id, kind, owner, x, y, dmg,
+    // hp, hpMax } from src/systems/buildings.js. The x,y is the bullet
+    // impact point. Same visual treatment as legacy walls: sparks +
+    // damage float + hit sound + a brief "wall blink" so the player
+    // can see the impact on the wall itself.
+    if (typeof ev.x === 'number' && typeof ev.y === 'number') {
+      spawnParticles(ev.x, ev.y, '#ffeb3b', 5, { speed: 90, life: 0.22, size: 2, kind: 'spark', damp: 0.85 });
+      spawnParticles(ev.x, ev.y, '#ff5252', 2, { speed: 50, life: 0.3, size: 2, kind: 'spark', damp: 0.9 });
+      const floatColor = ev.owner === me ? '#ff5252' : '#ffeb3b';
+      spawnDmgFloat(ev.x, ev.y, String(Math.round(ev.dmg || 5)), floatColor);
+      audio.playHit();
+      // Wall blink: mark the building in the local state so the
+      // renderer can briefly brighten it. Transient field, not in
+      // the wire format.
+      if (state && state.buildings && ev.id != null) {
+        const b = state.buildings.find(x => x.id === ev.id);
+        if (b) b.lastHitAt = performance.now();
+      }
     }
   }
 }

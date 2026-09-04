@@ -215,7 +215,7 @@ function placeBuilding(game, player, kind, gridX, gridY) {
 // Returns { dead, b } — `dead` is true when hp reaches 0n. `b.hp` is
 // updated in place as a string. Side effect: emits BUILDING_DAMAGE
 // (every hit) and, on death, BUILDING_DESTROY.
-function damageBuilding(game, b, dmg) {
+function damageBuilding(game, b, dmg, atX, atY) {
   if (!b || typeof dmg !== 'number' || dmg <= 0) return { dead: false, b };
   // Layer-0 buildings are functionally indestructible in Phase 4a —
   // bullets ignore them (Phase 5 will add the key-flag mechanic).
@@ -235,6 +235,12 @@ function damageBuilding(game, b, dmg) {
       id: b.id,
       kind: b.kind,
       owner: b.owner,
+      // Impact position (px coords, screen space). Either the actual
+      // bullet position (when atX/atY provided by caller) or the
+      // building center as a fallback. Used by the client to spawn
+      // the hit-spark at the right pixel. Phase 5 UX (snap 40).
+      x: (typeof atX === 'number') ? atX : (b.px + (b.size || 1) * GRID / 2),
+      y: (typeof atY === 'number') ? atY : (b.py + (b.size || 1) * GRID / 2),
       dmg: Math.floor(dmg),
       hp: b.hp,
       hpMax: b.hpMax,
@@ -328,7 +334,7 @@ function bulletsVsBuildings(game) {
       if (!bulletHitsBuilding(bld, bul.x, bul.y, bulletR)) continue;
       // Hit. Damage the building and degrade the bullet.
       const dmg = bul.dmg || 0;
-      const result = damageBuilding(game, bld, dmg);
+      const result = damageBuilding(game, bld, dmg, bul.x, bul.y);
       bul.hp = (bul.hp || 0) - 1;
       if (bul.hp <= 0) {
         game.bullets.splice(i, 1);
