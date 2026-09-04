@@ -344,6 +344,83 @@ Old clients simply ignore the `worms` field. `PROTOCOL_VERSION` remains `1`.
   only see the `kill` event won't notice the difference.
 - No new opcodes, no wire-format changes, no `PROTOCOL_VERSION` bump.
 
+## Sand effects (additive, protocol v1)
+
+Phase 9 (TZ v0.6 §8.1): while a tank is standing on a sand cell, two
+per-tier modifiers apply. The penalty reads the tank's CURRENT center
+cell (`floor(px/GRID), floor(py/GRID)`) — the same model as the
+existing water slow-zone in `src/systems/player_motion.js`.
+
+| Tier  | Size | Sand speed mult | Sand DOT (HP/s) |
+|-------|------|-----------------|------------------|
+| scout | 2×2  | ×1.0 (no penalty) | 0 (immune)      |
+| light | 3×3  | ×1.0 (no penalty) | 0 (immune)      |
+| medium| 4×4  | ×0.5              | 5               |
+| heavy | 5×5  | ×0.2              | 20              |
+
+The speed penalty composes multiplicatively with the water slow-zone
+(×0.4): a heavy in water+sand is `TANK_BASE_SPEED × 0.5 × 0.4 × 0.2 =
+5.6 px/s` (essentially stuck). The DOT is applied per-tick in the
+existing `tickRegen` loop in `src/systems/regen.js`.
+
+### Constants
+
+| name                | value                       | where |
+|---------------------|-----------------------------|-------|
+| `SAND_SPEED_MULT`   | `{scout:1.0, light:1.0, medium:0.5, heavy:0.2}` | `src/constants.js` |
+| `SAND_DOT_PER_SEC`  | `{scout:0, light:0, medium:5, heavy:20}`        | `src/constants.js` |
+| `SAND_DAMAGE_SOURCE`| `'sand'` (new `deathReason` value)              | `src/constants.js` |
+
+### Death semantics (environmental, NOT a player kill)
+
+When sand DOT drains a player's HP to 0:
+
+- `p.alive = false`, `p.deathReason = 'sand'`, `p.respawnAt = now + 30000`,
+  `p.spectateId = null` (free-look on respawn, no killer to spectate).
+- The regular `Game.killPlayer` 70/30 inventory split is BYPASSED
+  (TZ §8 "при критическом уроне танк «тонет»" — no loot drops).
+- `game.stats.kills` is NOT bumped (no killer; sand is environmental).
+- The same direct-write death path as the worm-kill branch in
+  `src/worm.js#contact-kill`.
+
+### Event sub-type
+
+`EV.DAMAGE = 'damage'` (re-used — already exists in the constants
+since Phase 0) with a new `kind` discriminator `'sand'`. Fires once
+on the killing tick only (not per-tick while bleeding). Payload:
+
+```json
+{
+  "t": "damage",
+  "kind": "sand",
+  "playerId": 5,
+  "dmg": 0.5,
+  "x": 720, "y": 480
+}
+```
+
+Old clients that don't recognize `kind: 'sand'` fall through to the
+generic damage branch (or ignore the event if they don't render it).
+
+### Snapshot fields (additive)
+
+The `deathReason` field on a player record in `SNAPSHOT (op:2)` now
+takes the value `'sand'` in addition to the existing `'worm'`,
+`'player'`, and `null`. No new snapshot fields. `PROTOCOL_VERSION`
+remains `1`.
+
+### Backward compatibility
+
+- `SAND_DAMAGE_SOURCE = 'sand'` is the new `deathReason` value stamped
+  on a player record when sand DOT kills them. Old clients that don't
+  read this field continue to work (additive on the player record).
+- The 70/30 death drop is BYPASSED for sand-killed tanks (TZ §8: "no
+  loot drop"). The regular inventory → coins flow in `Game.killPlayer`
+  is short-circuited by `src/systems/regen.js#tickRegen`'s direct
+  write. Old clients that only see the `damage` event won't notice
+  the difference.
+- No new opcodes, no wire-format changes, no `PROTOCOL_VERSION` bump.
+
 ## Shapes (diep.io port)
 
 Static food (600 green dots) was replaced by five server-driven shape kinds.

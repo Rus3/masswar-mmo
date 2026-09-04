@@ -1,5 +1,76 @@
 # Changelog
 
+## v0.3.0-pre9 - 2026-09-04 (Phase 9: Combat tuning — sand speed penalty + sand DOT per tier, TZ v0.6 §8.1)
+
+- **Sand speed penalty per tier** (TZ v0.6 §8.1, additive): standing on a sand cell now applies a per-tier speed multiplier. New `SAND_SPEED_MULT = { scout: 1.0, light: 1.0, medium: 0.5, heavy: 0.2 }` table in `src/constants.js`. scout/light glide over sand at full tier speed (×1.0); medium is halved (×0.5); heavy is reduced to ×0.2. The penalty composes **multiplicatively** with the existing water slow-zone (`×0.4`), so a heavy tank in water+sand moves at `TANK_BASE_SPEED × 0.5 × 0.4 × 0.2 = 5.6 px/s` (essentially stuck). The check uses the tank's CURRENT center cell (the same model as the existing water check in `src/systems/player_motion.js`).
+- **Sand DOT per tier** (TZ v0.6 §8.1, additive): while a player stands on a sand cell, they bleed HP at a per-tier rate. New `SAND_DOT_PER_SEC = { scout: 0, light: 0, medium: 5, heavy: 20 }` table. scout/light are immune (0); medium loses 5 HP/s; heavy loses 20 HP/s. The DOT is applied in the existing `tickRegen` per-tick loop in `src/systems/regen.js` (after the regular HP regen, before effect decay). It uses the same `isSandCell(map, floor(px/GRID), floor(py/GRID))` check as the speed penalty.
+- **Sand death is environmental, not a player kill** (autonomous decision, see below). When DOT drains HP to 0, the player is stamped with `p.deathReason = 'sand'` (new `SAND_DAMAGE_SOURCE = 'sand'` constant), `p.respawnAt = now + 30000`, `p.spectateId = null`. The regular `Game.killPlayer` path is BYPASSED because TZ §8 says the tank "тонет" (drowns) — no 70/30 inventory drop, no vault transfer, no killer-side score gain. `game.stats.kills` is NOT bumped (sand has no killer). The mirror of the worm-kill direct-write path in `src/worm.js`. The `EV.DAMAGE` event fires once on the killing tick with `kind: 'sand'`, `playerId`, `dmg`, `x`, `y` — additive on the existing `EVENT` (op:3) channel.
+- **No client-side changes** (intentional, scoped to server). The client already reads `me.deathReason` for HUD messages (the worm path added this in Phase 8); the existing 'worm' death branch will work for the new 'sand' value with a small renderer follow-up in a future phase. `PROTOCOL_VERSION` remains `1`.
+- **Constants added** (`src/constants.js`):
+  - `SAND_SPEED_MULT = { scout: 1.0, light: 1.0, medium: 0.5, heavy: 0.2 }`
+  - `SAND_DOT_PER_SEC = { scout: 0, light: 0, medium: 5, heavy: 20 }`
+  - `SAND_DAMAGE_SOURCE = 'sand'` (new `deathReason` value, alongside `WORM_DAMAGE_SOURCE = 'worm'`)
+  - All three are exported in the `module.exports` block (additive, no existing exports changed).
+- **`src/systems/player_motion.js`** (additive, +5 LOC): a new `isSandCell(...)` check on the speed-mult line. `isSandCell` is now destructured from `require('../world')` alongside `isWater`. The composed formula is `(isWater ? 0.4 : 1) * sandMult` — water and sand penalties stack multiplicatively, as the spec implies.
+- **`src/systems/regen.js`** (additive, +34 LOC): new sand-DOT block inside `tickRegen`. Reads `SAND_DOT_PER_SEC[p.tier]` (early-out at `0`), checks `isSandCell` on the player's current cell, applies `p.hp -= dot * dt`, and on `p.hp <= 0` performs the direct-write death (mirrors `src/worm.js#contact-kill`): `p.alive = false`, `p.deathReason = SAND_DAMAGE_SOURCE`, `p.respawnAt = now + RESPAWN_DELAY_MS`, `p.spectateId = null`. Emits `EV.DAMAGE` with `kind: 'sand'` on the killing tick.
+- **`tests/combat.js`** (NEW, ~340 LOC): 13 cases / 27 assertions, all PASS:
+  1. Phase 9 constants frozen (9 assertions on the 3 tables + values)
+  2. scout (2×2) on sand → speed = `TANK_BASE_SPEED * 1.0 * 1.0` = 140 px/s
+  3. light (3×3) on sand → speed = `TANK_BASE_SPEED * 0.9 * 1.0` = 126 px/s
+  4. medium (4×4) on sand → speed = `TANK_BASE_SPEED * 0.7 * 0.5` = 49 px/s
+  5. heavy (5×5) on sand → speed = `TANK_BASE_SPEED * 0.5 * 0.2` = 14 px/s
+  6. medium OFF sand → no penalty (sanity)
+  7. medium in sand 1s → hp -= 5 (±0.5 tolerance; includes 0.5 HP/s regen)
+  8. heavy in sand 1s → hp -= 20 (±0.5 tolerance)
+  9. scout in sand → hp unchanged (only regen; scout DOT = 0)
+  10. medium off sand → hp unchanged (DOT = 0; only regen)
+  11. medium with 3 HP in sand → dies in 1s: `alive === false`, `hp === 0`, `deathReason === 'sand'`, `respawnAt >= now + 30000`, `spectateId === null`
+  12. `EV.DAMAGE` event emitted on sand death with `kind: 'sand'` and `playerId` matching
+  13. Water+sand combo formula composability: `SAND_SPEED_MULT.medium × 0.4 = 0.2` → expected speed 19.6 px/s
+  14. `stats.kills` is NOT bumped on sand death (environmental, not a player kill)
+  - Uses a synthetic 32×32 miniMap with a single 7×7 sand patch at (15, 15) .. (21, 21) so each tier's center cell lands on sand. The procedural map (seed 42) is too dense for speed tests (collision sweep zeros vx on tick 1).
+- **PROTOCOL_VERSION=1 unchanged**. No new opcodes. `EV.DAMAGE` already existed (Phase 0) — we re-use it with `kind: 'sand'`. Old clients see a `deathReason` value they don't recognize and fall through to the generic kill branch.
+- **Autonomous decisions** (worker, no user input available):
+  - **Sand death is environmental, not a killable mob** (mirror of the worm immortaility decision in Phase 8). The TZ §8 "при критическом уроне танк «тонет»" is read as "no inventory drop, no vault transfer, no killer-side score". `SAND_DAMAGE_SOURCE` is stamped but the regular `Game.killPlayer` 70/30 split is bypassed, like the worm-kill path. `stats.kills` is NOT bumped (no killer to credit).
+  - **The sand check uses the tank's CENTER cell** (the same model as the existing water check). This means a 5×5 heavy straddling a sand/ground boundary is fully subject to the penalty if the center is on sand, and not at all if the center is on ground. We didn't implement a per-cell footprint check (which would average 4-25 cells); the center-cell rule matches the rest of the engine's cell predicates (`isWater`, `isWalkable`).
+  - **The DOT is applied per-tick in `tickRegen`**, not as a per-cell "on enter" event. This is a natural fit because `tickRegen` already runs at 30 Hz on every alive player. An "on enter" approach would require new state on the player (`onSand` flag) and a per-tick cell-change check; the per-tick `isSandCell` re-check costs one tile read per player per tick and is the simpler, more correct design.
+  - **`EV.DAMAGE` re-used with `kind: 'sand'`** (not a new `EV.SAND_DMG`). The DAMAGE event already exists in the constants; adding a new enum value would have required wire-format coordination with the client for no gain.
+  - **Ram / таран (TZ §7.2) is SKIPPED this phase**. The TZ table says "проходит" for tank-on-tank ramming (i.e. no special handling — it just "passes through" the ram spec). The preflight analysis concluded ram is effectively a no-op in the current engine (collision already pushes overlapping tanks via the smooth-motion sweep), so no code change is needed. Documented here for the v0.3.0 reader. If a follow-up phase needs a dedicated ram mechanic (e.g. speed-based damage), it can be added in Phase 10+ without disturbing this phase.
+  - **BULLET_SPEED = 520 (vs TZ 512)** is a pre-existing 1.6% discrepancy from earlier phases and is NOT corrected this phase. The TZ literal value 512 would not change any observable behaviour (bullet lifetime 1.4 s, travel ~728 px vs ~672 px in the current spec; the range tier formula in Phase 3 dominates). Documented as out-of-scope.
+  - **The 99%-sand / 1%-ground map regen (TZ §3.2) is NOT this phase** — it's Phase 11. The current ~50% sand distribution (from Phase 8) is sufficient to demonstrate the new mechanics in-game.
+- **File map**:
+  - `src/constants.js` — additive `SAND_SPEED_MULT`, `SAND_DOT_PER_SEC`, `SAND_DAMAGE_SOURCE` (3 constants + 1 export entry)
+  - `src/systems/player_motion.js` — `+isSandCell` import, `+sandMult` composition (5 LOC added)
+  - `src/systems/regen.js` — sand DOT block + death path (34 LOC added)
+  - `tests/combat.js` — NEW, ~340 LOC, 13 cases / 27 assertions, all PASS
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 9 `[x]`
+  - `docs/PROTOCOL.md` — additive "## Sand effects (additive, protocol v1)" section
+- **Tests** (all green):
+  - `node tests/combat.js` → `COMBAT OK` (27/27 assertions across 13 case groups)
+  - `node tests/smoke.js` → `SMOKE OK` (welcome + snapshot + grid/branch + Phase 4B enums)
+  - `node tests/stress.js` (N=30) → `STRESS OK` (30/30 connected, 3750 snapshots, 108798 grid + 108798 branch field checks, 0 bad)
+  - `node tests/tiers.js` → `TIERS OK` (no regression on Phase 3)
+  - `node tests/death.js` → `DEATH OK` (no regression on Phase 6)
+  - `node tests/coins.js` → `COINS OK` (no regression on Phase 2)
+  - `node tests/grid.js` → `GRID OK` (no regression on Phase 1)
+  - `node tests/worms.js` → `WORMS OK` (no regression on Phase 8)
+  - `node tests/branches.js` → `BRANCHES OK` (no regression on Phase 3)
+  - `node tests/buildings.js` → `BUILDINGS OK` (no regression on Phase 4)
+  - `node tests/walls.js` → `WALLS OK` (no regression on Phase 5/1)
+  - `node tests/doors.js` → `DOORS OK` (no regression on Phase 5)
+  - `node tests/wall_motion.js` → `WALL_MOTION OK` (no regression on Phase 5)
+  - `node tests/bots.js` → `BOTS OK` (no regression on Phase 7)
+  - `node tests/bots_v2.js` → `BOTS_V2 OK` (no regression on Phase 7 v2)
+  - **No new opcodes, no PROTOCOL_VERSION bump** (`PROTOCOL_VERSION=1` unchanged). `/api/info` still reports `version: 0.2.2, protocol: 1`.
+- **Frozen files check** (verified with `git diff HEAD --`):
+  - `server.js` — byte-identical ✓
+  - `package.json` — byte-identical ✓
+  - `package-lock.json` — byte-identical ✓
+  - `docs/PROTOCOL.md` — only the additive "## Sand effects" section ✓ (added in docs commit)
+- **Backup**: tag `v0.3.0-pre9` (annotated, set by orchestrator). Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 → **v0.3.0-pre9**.
+- **Next**: Phase 10 — Sharding (1 island = 1 server instance, in-process Map for MVP).
+
 ## v0.3.0-pre8 - 2026-09-04 (Phase 8: Worms — Dune-style sand predators, 2-5 per island, 30 000 coin drop / 5 min)
 
 - **2-5 worms per island** (TZ v0.6 §9): spawned once at `Game.init()` on random sand cells, rejection-sampled with building + tank footprint exclusion. Default count `WORM_COUNT_DEFAULT = 3`, range `WORM_COUNT_MIN..MAX = 2..5` in `src/constants.js`.

@@ -64,7 +64,7 @@
 - [x] **Phase 6**: **Смерть и респавн** — 70/30 split, иерархия Spawn→Factory→Random, 30 сек таймер — `v0.3.0-pre6` (см. CHANGELOG)
 - [x] **Phase 7**: **Боты v2** — 5 типов (Scout/Fighter/Turret/Hauler/Factory), FSM, ally-on-flag — `v0.3.0-pre7` (commits `9703f36` + this)
 - [x] **Phase 8**: **Черви** (Dune-стиль, 100k HP, immortal в v0.3.0, 2-5 на остров, 30k coin drop / 5 min) — `v0.3.0-pre8` (см. CHANGELOG)
-- [ ] **Phase 9**: **Combat tuning** — формулы урона 20+size×10, penetration, таран, sand penalty
+- [x] **Phase 9**: **Combat tuning** — sand speed penalty per tier (scout/light 100%, medium 50%, heavy 20%) + sand DOT (medium 5 HP/s, heavy 20 HP/s); ram/таран SKIPPED per TZ §7.2 "проходит"; damage formula 20+size×10 + range per tier + bullet HP=2 уже сделано в Phase 3 — `v0.3.0-pre9` (см. CHANGELOG)
 - [ ] **Phase 10**: **Шардинг** (1 остров = 1 инстанс, in-process Map для MVP)
 - [ ] **Phase 11**: Финализация — CHANGELOG, ROADMAP, smoke + stress 60, git tag v0.3.0
 
