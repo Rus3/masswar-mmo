@@ -3,14 +3,17 @@
 // Phase 10a (TZ v0.6 §11.7): single port 8080 routes WebSocket
 // upgrades to one of N in-process islands via the `?island=<id>`
 // query param. Default (no param) → `pickLeastLoaded()`.
+//
+// Phase 10b: WHATWG URL parsing (replaces the legacy `url.parse`,
+// which is DEP0169-deprecated as of Node 24) + a new `POST /api/migrate`
+// endpoint for in-process player transfer between islands.
 const path = require('path');
 const http = require('http');
-const url = require('url');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { ShardManager } = require('./src/shard_manager');
 const net = require('./src/net');
-const { OP, PID_REGEX } = require('./src/constants');
+const { OP, PID_REGEX, MAX_PLAYERS } = require('./src/constants');
 const crypto = require('crypto');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -33,18 +36,35 @@ function generatePid() {
   return 'srv-' + crypto.randomBytes(8).toString('hex');
 }
 
+// Parse a request URL using the WHATWG URL API. The legacy `url.parse()`
+// emits DEP0169 in Node ≥ 18; `new URL(reqUrl, base)` is the modern
+// replacement and is the canonical path in Node 24. Returns an object
+// with `pathname` and `queryParams` (or null on malformed URLs).
+//
+// `reqUrl` may be a path-only string like "/ws?island=main" or a
+// full URL — we pass the request's host as the base so the WHATWG
+// parser is happy with the path-only form.
+function parseRequestUrl(reqUrl) {
+  try {
+    const proto = (reqUrl && reqUrl.startsWith('wss://')) ? 'wss://' : 'http://';
+    const u = new URL(reqUrl, proto + (HOST === '0.0.0.0' ? 'localhost' : HOST) + ':' + PORT);
+    const qp = {};
+    for (const [k, v] of u.searchParams) qp[k] = v;
+    return { pathname: u.pathname, queryParams: qp };
+  } catch { return null; }
+}
+
 // Parse `?island=<id>` from a request URL. Returns the island id or null.
 function parseIslandId(reqUrl) {
-  try {
-    const parsed = url.parse(reqUrl, true);
-    const id = parsed.query && parsed.query.island;
-    if (typeof id !== 'string') return null;
-    const trimmed = id.trim();
-    if (!trimmed) return null;
-    // Conservative id charset: letters, digits, dash, underscore. Limit length.
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(trimmed)) return null;
-    return trimmed;
-  } catch { return null; }
+  const u = parseRequestUrl(reqUrl);
+  if (!u) return null;
+  const id = u.queryParams.island;
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  if (!trimmed) return null;
+  // Conservative id charset: letters, digits, dash, underscore. Limit length.
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(trimmed)) return null;
+  return trimmed;
 }
 
 const app = express();
@@ -102,6 +122,85 @@ app.get('/api/islands', (req, res) => {
 
 app.get('/api/health', (req, res) => res.json({ ok: true, t: Date.now() }));
 
+// Phase 10b: in-process player migration between islands.
+// Request body: { pid: string, from?: string, to?: string }
+//   pid: the player's persistent id (required)
+//   to:  target island id (required). If the target doesn't exist or
+//        is full, the server auto-falls back to `pickLeastLoaded()`
+//        and reports the chosen target back to the client.
+//   from: source island id (optional; informational, helps the
+//        server locate the player faster).
+//
+// Response (200): { ok: true, target: <islandId>, seed: <number>, from: <islandId>, pid }
+// Response (400): { ok: false, reason: 'no-pid' | 'bad-target' | … }
+// Response (404): { ok: false, reason: 'no-such-island' } (when `to` is
+//                 specified explicitly and the server can't honour it)
+// Response (503): { ok: false, reason: 'all-islands-full' }
+//
+// Server is authoritative on the target island. The client's `to` is
+// honoured ONLY if (a) the island exists, (b) it has room for a new
+// player. Otherwise the server falls back to `pickLeastLoaded()`.
+app.post('/api/migrate', (req, res) => {
+  const body = req.body || {};
+  const pid = validatePid(body.pid);
+  if (!pid) {
+    return res.status(400).json({ ok: false, reason: 'no-pid' });
+  }
+  // Build the snapshot from the SOURCE island (or any island the
+  // player is currently on). If the player isn't on any island we
+  // still attempt a "new player on the target" — useful for clients
+  // that want to seed themselves on a specific shard on first join.
+  const snap = shards.getSnapshot(pid);
+  // Decide the target island.
+  const requestedTo = (typeof body.to === 'string') ? body.to.trim() : '';
+  let target = null;
+  if (requestedTo && /^[A-Za-z0-9_-]{1,32}$/.test(requestedTo) && shards.has(requestedTo)) {
+    target = shards.get(requestedTo);
+  } else if (requestedTo) {
+    // Client asked for a specific island that doesn't exist (or
+    // has an invalid id). Honour the explicit form with a 404.
+    return res.status(404).json({ ok: false, reason: 'no-such-island', to: requestedTo });
+  } else {
+    target = shards.pickLeastLoaded();
+  }
+  if (!target) {
+    return res.status(503).json({ ok: false, reason: 'no-islands' });
+  }
+  if (target.game.players.size >= MAX_PLAYERS) {
+    // 503 is the right shape for "server can't accept more right now".
+    return res.status(503).json({
+      ok: false, reason: 'target-full', to: target.id,
+      current: target.game.players.size, capacity: MAX_PLAYERS,
+    });
+  }
+  // If we have a snapshot, restore it on the target. The player's
+  // record is NOT inserted into `target.game.players` here — that
+  // happens on the next `join` with the same `pid` (matched via
+  // ShardManager.restoreSnapshot below). Storing the snapshot in
+  // the migrationStore is the durable part of this request; the
+  // HTTP response is just a "snapshot accepted" acknowledgement.
+  let restoredPid = pid;
+  if (snap) {
+    const player = shards.restoreSnapshot(pid, target.id);
+    if (player) {
+      // Stash the restored player record on the target game so the
+      // next `join(pid)` picks it up via the existing re-attach
+      // path in Game.addPlayer. We use a small map on the game
+      // object (game._pendingMigrations) so we don't disturb the
+      // public Game API.
+      if (!target.game._pendingMigrations) target.game._pendingMigrations = new Map();
+      target.game._pendingMigrations.set(pid, player);
+    }
+  }
+  return res.json({
+    ok: true,
+    target: target.id,
+    seed: target.seed,
+    from: snap ? snap.fromIslandId : null,
+    pid: restoredPid,
+  });
+});
+
 const server = http.createServer(app);
 
 // noServer=true gives us manual control over the upgrade handshake so
@@ -120,7 +219,32 @@ wss.on('connection', (ws, req, island) => {
     // Optional persistent id for reconnect. Invalid → no pid (no re-attach).
     const providedPid = validatePid(msg.pid);
     const pid = providedPid || generatePid();
-    const p = island.game.addPlayer(ws, name, pid);
+    // Phase 10b: if the migration store has a pending snapshot for
+    // this `pid` (placed by POST /api/migrate), consume it and
+    // attach the player record to the socket. This bypasses the
+    // normal addPlayer path because the player record was already
+    // built by `restorePlayer()`.
+    let p = null;
+    const pending = island.game._pendingMigrations && island.game._pendingMigrations.get(pid);
+    if (pending) {
+      // Insert the pending player into the target game.
+      island.game._pendingMigrations.delete(pid);
+      // Defensive: capacity check (in case the game filled up between
+      // the HTTP request and the WS connect).
+      if (island.game.players.size >= 100 /* MAX_PLAYERS */) {
+        ws.send(JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: { t: 'full' } }));
+        ws.close();
+        return;
+      }
+      pending.disconnected = false;
+      pending.lastInputAt = Date.now();
+      island.game.players.set(pending.id, pending);
+      island.game.bySocket.set(ws, pending.id);
+      island.game.rebuildGrid();
+      p = pending;
+    } else {
+      p = island.game.addPlayer(ws, name, pid);
+    }
     if (!p) {
       ws.send(JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: { t: 'full' } }));
       ws.close();
@@ -147,8 +271,8 @@ wss.on('connection', (ws, req, island) => {
 server.on('upgrade', (req, socket, head) => {
   // Only handle the canonical `/ws` path. Reject other paths (let
   // express handle them via a 400 close, or just terminate).
-  const parsed = url.parse(req.url);
-  if (parsed.pathname !== '/ws') {
+  const parsed = parseRequestUrl(req.url);
+  if (!parsed || parsed.pathname !== '/ws') {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
     return;

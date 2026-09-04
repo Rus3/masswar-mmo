@@ -98,6 +98,10 @@ net.on('welcome', (msg) => {
   state.worldSeed = msg.seed;
   state.serverStart = msg.t;
   $('login').classList.add('hidden');
+  // Phase 10b: a new welcome after a migration = the new island.
+  // Hide the migration overlay; the next snapshot handler picks up
+  // the restored player state.
+  hideMigrationOverlay();
   reconnect.onConnected();
   input.attach();
   hud.show();
@@ -226,6 +230,107 @@ if (muteBtn) {
   };
   sync();
   muteBtn.addEventListener('click', () => { audio.toggleMute(); sync(); });
+}
+
+// ─── Phase 10b: in-process player migration ──────────────────────────
+// When the client wants to move to a different island (e.g. the
+// current island is full, or the user picked a target from the island
+// roster), the client shows the migration overlay, then POSTs to
+// /api/migrate. The server returns the chosen target island id; the
+// client closes the current WS, opens a new one to `?island=<target>`,
+// and the server attaches the restored player record on the next
+// `join` (matched by `pid`).
+function showMigrationOverlay(target) {
+  const el = $('migrate-overlay');
+  const t = $('migrate-target');
+  if (t) t.textContent = target || '…';
+  if (el) el.style.display = 'block';
+}
+function hideMigrationOverlay() {
+  const el = $('migrate-overlay');
+  if (el) el.style.display = 'none';
+}
+
+// requestMigration(to) — ask the server to move `state.myPid` to the
+// given island. Returns a promise that resolves to the chosen target
+// (string) on success, or rejects with the reason. Side effect: the
+// current WebSocket is closed and a new one is opened to the target.
+async function requestMigration(to) {
+  if (!state.myPid) throw new Error('no-pid');
+  showMigrationOverlay(to);
+  let info = null;
+  try {
+    const r = await fetch('/api/migrate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pid: state.myPid, to: to || null }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.ok) {
+      hideMigrationOverlay();
+      const err = new Error(body.reason || 'migrate-failed');
+      err.status = r.status;
+      throw err;
+    }
+    info = body;
+  } catch (e) {
+    hideMigrationOverlay();
+    throw e;
+  }
+  // Server accepted the migration. Close the current WS (the player
+  // record was already detached server-side as part of getSnapshot)
+  // and open a fresh one to the new target. The server's
+  // `_pendingMigrations` map on the target game holds the restored
+  // player record; the next `join` with the same `pid` re-attaches
+  // it via the WS handshake.
+  const newTarget = info.target;
+  showMigrationOverlay(newTarget);
+  try { net.abortCurrent(); } catch {}
+  // Reset myId so the reconnect flow doesn't think the close is a
+  // transient drop on the same island.
+  state.myId = null;
+  try {
+    // Bypass net.connect(host) (which builds `/ws` from a bare host
+    // string) and use a direct WebSocket with the ?island=… query
+    // param. The Net.connect helper is patched below to allow the
+    // explicit path form.
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const wsUrl = `${proto}://${location.host}/ws?island=${encodeURIComponent(newTarget)}`;
+    await new Promise((resolve, reject) => {
+      try { net.abortCurrent(); } catch {}
+      // Manually open the socket so we can pin the URL.
+      const direct = new WebSocket(wsUrl);
+      net.ws = direct;
+      const onOpen = () => { direct.removeEventListener('error', onErr); resolve(); };
+      const onErr  = (e) => { direct.removeEventListener('open', onOpen); reject(new Error('ws error')); };
+      direct.addEventListener('open', onOpen);
+      direct.addEventListener('error', onErr);
+      // Wire the rest through Net's existing message handling.
+      direct.onmessage = (e) => {
+        let msg;
+        try { msg = JSON.parse(e.data); } catch { return; }
+        if (!msg || typeof msg !== 'object') return;
+        switch (msg.op) {
+          case 1: net.emit('welcome', msg); break;
+          case 2: net.emit('snapshot', msg); break;
+          case 3: net.emit('event', msg); break;
+          case 4: net.emit('ping', msg); break;
+          case 6: net.emit('full', msg); break;
+        }
+      };
+      direct.onclose = () => { net.connected = false; net.emit('close'); };
+      direct.onopen = () => { net.connected = true; net.connectPromise = null; };
+    });
+    net.join(state.myName || 'Странник', state.myPid);
+  } catch (e) {
+    hideMigrationOverlay();
+    throw e;
+  }
+  return newTarget;
+}
+// Export for ad-hoc use (e.g. dev console: `window.__migrate('isle-1')`).
+if (typeof window !== 'undefined') {
+  window.__migrate = requestMigration;
 }
 
 startLogin();

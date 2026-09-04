@@ -70,6 +70,16 @@
     <p>Tab/B/N/V/M — переключение. Y/U/I/O/P — 4a. , . / ; ' — 4b. ЛКМ в режиме строит.</p>
   </div>
   <div id="reconnect-status" class="hidden">Переподключение…</div>
+  <!-- Phase 10b: in-process player migration overlay. Shown by main.js
+       when the server asks the client to move to a different island
+       (HTTP /api/migrate). The <span id="migrate-target"> is filled
+       with the destination island id; on the next WS welcome the
+       overlay is hidden again. -->
+  <div id="migrate-overlay" style="display:none">
+    <h2>МИГРАЦИЯ</h2>
+    <p>Переезд на шард <span id="migrate-target">…</span>…</p>
+    <p class="migrate-sub">Государственные ресурсы и постройки переносятся на новый остров.</p>
+  </div>
   <div id="login" class="hidden">
     <h1>MASS<span style="color:#ff5252">WAR</span></h1>
     <p>Танковый battle-royale с механикой массы</p>

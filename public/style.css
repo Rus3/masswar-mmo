@@ -102,3 +102,18 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
 #login-controls ul { list-style: none; margin-top: 6px; }
 #login-controls li { padding: 2px 0; }
 #login-controls b { color: #ffeb3b; }
+/* Phase 10b: migration overlay. Centered, semi-transparent, no
+   external assets. Displayed by main.js while the server is moving
+   the player to a different island. Inline (no animation — the
+   overlay is replaced on the next WS welcome). */
+#migrate-overlay {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  background: rgba(0,0,0,0.78); padding: 22px 36px; border-radius: 8px;
+  text-align: center; z-index: 60;
+  border: 2px solid #29b6f6; box-shadow: 0 0 18px rgba(41,182,246,0.3);
+  color: #fff; min-width: 280px; pointer-events: none;
+}
+#migrate-overlay h2 { color: #29b6f6; font-size: 22px; letter-spacing: 4px; margin-bottom: 8px; }
+#migrate-overlay p { color: #eaeaea; font-size: 14px; margin-bottom: 4px; }
+#migrate-overlay p.migrate-sub { color: #aaa; font-size: 11px; }
+#migrate-overlay #migrate-target { color: #66bb6a; font-weight: 700; }

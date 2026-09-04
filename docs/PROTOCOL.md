@@ -598,3 +598,136 @@ Example:
   wipes all islands and players).
 - In-process `Map<islandId, Island>` only; no Redis Pub/Sub (that's
   Phase 10c / v1.0).
+
+## Migration (additive, HTTP only, protocol v1)
+
+Phase 10b (TZ v0.6 §11.7): a player can be moved between islands
+in-process via a single HTTP round-trip. The transfer is **server-
+authoritative** — the client may request a target island, but the
+server validates that the island exists and has room. The migration
+is additive: no new opcodes, no PROTOCOL_VERSION bump.
+
+### `POST /api/migrate`
+
+Request body (JSON):
+
+```json
+{
+  "pid": "pid-3f2c1ab9-…",      // required: player's persistent id
+  "to":  "isle-1",              // optional: requested target island
+                                 // (must match /^[A-Za-z0-9_-]{1,32}$/)
+  "from": "main"                // optional: source island (informational)
+}
+```
+
+Response (200 OK):
+
+```json
+{
+  "ok":     true,
+  "target": "isle-1",           // island the server actually chose
+  "seed":   43,                 // target island's seed (Number)
+  "from":   "main",             // source island id (or null if player wasn't on any)
+  "pid":    "pid-3f2c1ab9-…"    // echoed back
+}
+```
+
+Error responses:
+
+| Status | `reason`                | When |
+|--------|-------------------------|------|
+| 400    | `no-pid`                | `pid` missing or invalid |
+| 404    | `no-such-island`        | `to` was specified but doesn't exist (or bad id format) |
+| 503    | `no-islands`            | `pickLeastLoaded()` returned null (no islands at all) |
+| 503    | `target-full`           | The chosen target has `players.size >= MAX_PLAYERS (100)` |
+
+The server ALWAYS honours an explicit `to` when the island exists and
+has room. If `to` is missing, the server falls back to
+`pickLeastLoaded()`. If the chosen target is full and the request was
+implicit, the server tries the next-least-loaded island; if ALL islands
+are full the server returns 503 with `reason: 'target-full'` on the
+last-fallback target.
+
+### Server-side flow (in-process, MVP)
+
+1. The server locates the player record by `pid` on any island
+   (`ShardManager.getSnapshot`).
+2. It serialises the player into a `PlayerSnapshot` (inventory, vault,
+   buildings, allowedDoorOwners as Array, position, hp, etc.) via
+   `serializePlayer` in `src/migration.js`.
+3. It drops the player from the source island (closes the WS with
+   `1000 "migrated"`, removes from `game.players`, clears the
+   `player.buildings` map).
+4. It pushes the snapshot into `PlayerSnapshotStore` (in-process
+   `Map<pid, {snapshot, expiresAt}>`) with a 30 s TTL.
+5. The HTTP response is sent.
+6. The client opens a fresh WebSocket to `?island=<target>` and sends
+   `join` with the same `pid`.
+7. The target island's WS handler checks
+   `game._pendingMigrations.get(pid)`, finds the restored player
+   record (already rebuilt by `restorePlayer`), and attaches it to
+   the new socket. The next `SNAPSHOT` carries the player's
+   existing state.
+
+### Snapshot shape (`PlayerSnapshot`)
+
+```json
+{
+  "pid": "pid-3f2c1ab9-…",
+  "name": "Foo",
+  "color": "#66bb6a",
+  "branch": null,
+  "tier": "scout",
+  "size": 2,
+  "maxHp": 100,
+  "gridX": 10, "gridY": 12,
+  "hp": 100, "mass": 50,
+  "kills": 0, "deaths": 0, "score": 0,
+  "inventory":   { "uranium": 50, "plutonium": 25, "thorium": 5 },
+  "vault":       { "uranium": 100, "plutonium": 200, "thorium": 7 },
+  "buildings":   [ { "id": 1, "kind": "wall", "gridX": 5, "gridY": 5, "hp": "1000", "hpMax": "1000", … } ],
+  "allowedDoorOwners": [ "pid-abc", "pid-def" ],
+  "fromIslandId": "main",
+  "seed": 42,
+  "snapshotAt": 1788500000000
+}
+```
+
+`hp` / `hpMax` on buildings are JSON strings (BigInt-safe per
+`docs/TZ.md` §11.5). The `allowedDoorOwners` Set is serialised as an
+Array; the destination game converts it back to a Set inside
+`restorePlayer`.
+
+### Client UI
+
+`public/js/main.js` exposes a `requestMigration(to)` helper that:
+
+1. Shows the `#migrate-overlay` div ("МИГРАЦИЯ — Переезд на шард …").
+2. POSTs `/api/migrate` with the player's `pid`.
+3. On 200, closes the current WebSocket and opens a fresh one to
+   `?island=<target>` with the same `pid`.
+4. Hides the overlay when the next `WELCOME` arrives (the new island
+   has re-attached the player record).
+
+The helper is also exposed as `window.__migrate(to)` for ad-hoc use
+from the dev console.
+
+### Backward compatibility
+
+- `PROTOCOL_VERSION` remains `1` — this is purely additive on the
+  wire (HTTP, not WebSocket; no new opcodes).
+- Old clients that never call `/api/migrate` are unaffected — they
+  continue to play on the island they joined.
+- The `?island=…` query param routing introduced in Phase 10a is
+  unchanged; the migration endpoint is a separate additive surface.
+- No cross-process state — the snapshot store is in-process. A
+  multi-process deployment (Phase 10c) will need Redis Pub/Sub or a
+  shared database; the wire format above is designed to be forward-
+  compatible with that.
+- The source island's WebSocket is closed with `1000 "migrated"` (a
+  normal closure, not an error). Old clients that interpret the close
+  as a transient drop will trigger their existing 30 s reconnect
+  budget; the new island's `_pendingMigrations` map will re-attach
+  the player on the first matching `join`.
+- `MAX_PLAYERS = 100` per island is unchanged; the `target-full`
+  503 response mirrors the existing `op:6 FULL` rejection path.

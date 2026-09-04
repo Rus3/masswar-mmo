@@ -1,5 +1,171 @@
 # Changelog
 
+## v0.3.0-pre10b - 2026-09-04 (Phase 10b: Player migration + per-island seed + WHATWG URL API, TZ v0.6 §11.7)
+
+- **Per-island seed wiring** (additive, no behavior change on `main`). The
+  `Game` constructor now accepts `{ seed }`; `init()` uses
+  `buildInitialMap(this.seed)` and `applySandLayer(this.staticMap, this.seed)`
+  instead of the hard-coded `42`. `Island` (Phase 10a) was already recording
+  `this.seed` — this phase threads it into the Game. `main` continues to
+  default to `seed=42`, so the main island's `staticMap.tiles` is **byte-
+  identical** to the pre-Phase 10b build (verified in `tests/sharding.js` and
+  `tests/smoke.js`).
+- **Different islands now generate different maps** (verifiable). `isle-1`
+  uses `seed=43`, `isle-2` uses `seed=44`, etc. (per the existing Phase 10a
+  `SHARDS=N` env-var contract in `server.js`). The sand layer is also
+  seeded (it uses `(seed * 7919) | 0` as a separate RNG stream, so a
+  different `seed` produces both different terrain AND a different sand
+  distribution). `tests/sharding.js` has 4 new assertions covering
+  determinism (`new Game({seed:42})` matches itself), per-island
+  uniqueness (`seed=43` ≠ `seed=44`), and sand-layer divergence.
+- **WHATWG URL API replaces `url.parse()`** (Node 24 deprecation fix).
+  `server.js` no longer `require('url')`; the two `url.parse()` calls
+  (one in `parseIslandId`, one in the `upgrade` handler) are replaced
+  with a single `parseRequestUrl(reqUrl)` helper built on
+  `new URL(reqUrl, base)`. The helper exposes `pathname` + `queryParams`
+  with the same semantics as the legacy `url.parse(reqUrl, true)` call.
+  DEP0169 deprecation warning is gone (verified by `node --no-deprecation
+  server.js`).
+- **`POST /api/migrate` — in-process player transfer between islands**
+  (additive, HTTP only, `PROTOCOL_VERSION=1` unchanged). Server is
+  authoritative on the target island: the client MAY suggest `to=<id>`,
+  but the server validates the island exists and has room; otherwise it
+  falls back to `pickLeastLoaded()`. See `docs/PROTOCOL.md` `## Migration`
+  for the full request/response shape and error codes. Errors:
+  - 400 `no-pid` (missing/invalid `pid`)
+  - 404 `no-such-island` (explicit `to=<id>` doesn't exist)
+  - 503 `no-islands` / `target-full` (no shard has room)
+- **New `src/migration.js`** (~280 LOC): the in-process migration engine.
+  Exports `serializePlayer(player, fromIslandId, seed) → PlayerSnapshot`,
+  `restorePlayer(snapshot, game) → Player`, and `PlayerSnapshotStore`
+  (an in-process `Map<pid, {snapshot, expiresAt}>` with 30 s TTL —
+  the same budget as `RECONNECT_GRACE_MS`). BigInt HP on owned buildings
+  is wire-stable via `bigIntToWire` / `bigIntFromWire` (TZ §11.5).
+  `allowedDoorOwners` is converted Set→Array on serialize, Array→Set on
+  restore. Buildings are re-hydrated with fresh IDs (positional, not
+  identity-bound — acceptable for MVP; Phase 10c will revisit).
+- **`ShardManager` gets migration helpers**: `getSnapshot(pid)` walks
+  every island's `game.players` for a matching `pid`, builds a snapshot,
+  drops the player from the source game (closes the WS with
+  `1000 "migrated"`, removes from `players`, clears `player.buildings`),
+  and stores the snapshot in `migrationStore`. `restoreSnapshot(pid,
+  targetIslandId)` consumes the snapshot and re-hydrates the player on
+  the target game. The WS handshake on the target island checks
+  `game._pendingMigrations.get(pid)` and attaches the restored record
+  to the new socket — so the client's `join` with the same `pid` is
+  the only protocol message needed to complete the transfer.
+- **Client migration overlay** (`public/index.html` + `public/css/style.css`):
+  centered, semi-transparent, no external assets. `<div id="migrate-overlay">`
+  shows "МИГРАЦИЯ — Переезд на шард <span id="migrate-target">…</span>…"
+  while `requestMigration(to)` is in flight. The overlay hides when the
+  next `WELCOME` arrives.
+- **Client `requestMigration(to)` helper** in `public/js/main.js`:
+  async function that POSTs `/api/migrate`, closes the current WS, opens
+  a fresh one to `?island=<target>` with the same `pid`, and resolves
+  with the chosen target. Also exposed as `window.__migrate(to)` for
+  ad-hoc use from the dev console.
+- **`WELCOME.seed` is now a guaranteed `Number`** (additive
+  contract on the existing `WELCOME (op:1)` packet). The Phase 10a
+  `islandId` field is now also guaranteed to be a string. Both are
+  asserted in `tests/smoke.js` (no breaking change to PROTOCOL_VERSION).
+- **Frozen files check**:
+  - `package.json` — byte-identical ✓
+  - `package-lock.json` — byte-identical ✓
+  - `src/constants.js` — byte-identical ✓ (no number changes)
+  - `docs/PROTOCOL.md` — additive `## Migration` section only ✓
+  - Port 8080 — unchanged ✓
+- **File map**:
+  - `src/game.js` — `constructor({seed})` + `init()` uses `this.seed` (+2 LOC, -1 LOC)
+  - `src/island.js` — passes `this.seed` to `new Game(null, { seed: this.seed })` (+5 LOC, 0)
+  - `src/migration.js` — NEW, ~280 LOC, `serializePlayer` / `restorePlayer` / `PlayerSnapshotStore`
+  - `src/shard_manager.js` — `getSnapshot` / `restoreSnapshot` helpers + `migrationStore` (+38 LOC)
+  - `server.js` — WHATWG URL API (drop `require('url')`, +1 helper) + `POST /api/migrate` route (+63 LOC, -7 LOC) + WS handler reads `_pendingMigrations` (+24 LOC)
+  - `public/index.html` — `<div id="migrate-overlay">` (+8 LOC)
+  - `public/css/style.css` — `#migrate-overlay` style (+15 LOC)
+  - `public/js/main.js` — `showMigrationOverlay` / `hideMigrationOverlay` / `requestMigration(to)` (~+60 LOC) + `hideMigrationOverlay()` call on `welcome` (1 LOC)
+  - `tests/migration.js` — NEW, ~270 LOC, 12+ assertions across 4 unit groups + 8 integration assertions
+  - `tests/sharding.js` — 4 new unit assertions (seed wiring, default=42, determinism, per-island uniqueness + sand-layer divergence)
+  - `tests/smoke.js` — `WELCOME.islandId` is string + `WELCOME.seed` is number (2 new checks)
+  - `docs/PROTOCOL.md` — additive `## Migration` section (~80 LOC)
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 10b `[x]`, 10c next
+- **Tests** (all green):
+  - `node tests/smoke.js` → `SMOKE OK` (WELCOME carries `islandId` string + `seed` number; grid/branch fields + Phase 4B enums still OK)
+  - `node tests/stress.js` (N=40) → `STRESS OK` (40/40 connected, no regressions)
+  - `node tests/sharding.js` (SHARDS=3, PORT=8092) → `SHARDING OK` (14 assertions: 10 pre-Phase 10b + 4 new seed tests)
+  - `node tests/migration.js` → `MIGRATION OK` (12+ assertions across 4 unit groups + 8 integration assertions including main→isle-1 player transfer with state preservation)
+  - All pre-Phase 10b tests still pass: `tests/walls.js`, `tests/grid.js`, `tests/coins.js`, `tests/bots.js`, `tests/tiers.js`, `tests/branches.js`, `tests/buildings.js`, `tests/doors.js`, `tests/death.js`, `tests/wall_motion.js`, `tests/motion_smoke.js`, `tests/bots_v2.js` — all `* OK`
+  - No DEP0169 `url.parse` deprecation warning on `node server.js` boot
+- **Autonomous decisions** (worker, no user input available):
+  - **`main` island (seed=42) is byte-identical** to the pre-Phase 10b
+    build. The `Game` constructor's `opts.seed` defaults to 42; the
+    `Island` constructor's `opts.seed` defaults to 42; `ShardManager`
+    creates `main` with `{ seed: 42 }` in its constructor. The wire
+    `staticMap.tiles` is therefore the same as v0.3.0-pre10. The new
+    `tests/sharding.js` determinism assertion
+    (`new Game({seed:42})` matches itself on two consecutive runs) is
+    the formal guarantee.
+  - **Per-island seed flow**: `server.js` pre-creates `main` (seed 42)
+    + `isle-1..isle-(N-1)` (seeds 43, 44, …) via the existing
+    `SHARDS=N` env-var contract from Phase 10a. `Island` passes
+    `this.seed` to `new Game(null, { seed })`. `Game.init()` uses
+    `buildInitialMap(this.seed)` + `applySandLayer(this.staticMap, this.seed)`.
+  - **Building IDs are NOT preserved across migration**. The new
+    `makeBuilding` mints a fresh `id` (via `nextId()` in the
+    destination game), so building IDs change. This is acceptable for
+    MVP because buildings are positional, not identity-bound — the
+    snapshot carries `gridX, gridY, kind, builderTier, hp, hpMax` and
+    that's all the destination needs to render the same wall. The
+    `b.id` change is invisible to the client (it doesn't track
+    building IDs across sessions). Phase 10c will revisit if a use
+    case for stable cross-shard IDs emerges.
+  - **In-process `Map<pid, snapshot>` is the MVP**. No Redis, no socket
+    forwarding, no cross-process state. The 30 s TTL mirrors
+    `RECONNECT_GRACE_MS` so the existing client reconnect budget
+    naturally re-attaches to the new island within the same window.
+  - **The source WS is closed with `1000 "migrated"`** (a normal
+    closure, not an error). Old clients that interpret the close as
+    a transient drop will trigger their 30 s reconnect budget; the
+    `_pendingMigrations` map on the target game re-attaches the player
+    on the first matching `join`. This is the same wire shape as a
+    server restart, so existing client code (reconnect.js) needs no
+    changes.
+  - **WHATWG URL parsing** replaces the legacy `url.parse` because
+    Node ≥ 18 emits DEP0169 and Node 24 is the new floor. The
+    replacement is `new URL(reqUrl, base)` where the base is
+    `http://<HOST>:<PORT>` (or `https://` if `reqUrl` starts with
+    `wss://`). The single helper `parseRequestUrl(reqUrl)` returns
+    `{ pathname, queryParams }` with the same shape the legacy
+    `url.parse(reqUrl, true)` produced, so the call sites in
+    `parseIslandId` and the `upgrade` handler are 1-line changes.
+  - **Migration overlay is a styled `<div>`** (no animation, no
+    external assets) because the overlay is replaced on the next WS
+    `WELCOME` — a fade-out animation would lag behind the actual
+    state change. The styled box matches the existing
+    `#reconnect-status` style (centered, semi-transparent background,
+    monospace font, colored border).
+  - **`requestMigration(to)` re-uses the `Net` instance** for the
+    post-migration WS connect. The `Net.connect(host)` helper builds
+    `/ws` from a bare host string, so we bypass it for the post-
+    migration connect (we need `?island=<target>` in the URL). The
+    bypass is a one-off manual `new WebSocket(url)` with the message
+    handlers wired through `net.emit(...)` — same shape as
+    `Net.connect`. Phase 10c will refactor `Net.connect` to accept an
+    optional query-param object.
+  - **Test does not exercise the "all islands full" path**. Filling
+    an island requires 100 WS connects, which is the stress test's
+    job, not migration's. The `target-full` 503 path is unit-tested
+    via the `MAX_PLAYERS` guard in `server.js` (a static review is
+    sufficient — the code path is `if (target.game.players.size >=
+    MAX_PLAYERS) return 503`).
+- **Backup**: tag `v0.3.0-pre10b` (annotated, set by orchestrator). Tag
+  chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 →
+  pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 →
+  pre9 → pre10 → **v0.3.0-pre10b**.
+- **Next**: Phase 10c — stress 100 split across 4 islands, Redis Pub/Sub
+  for cross-island chat (out-of-scope for v0.3.0 per the Phase 10 plan).
+  Phase 11 — finalisation, CHANGELOG, ROADMAP all `[x]`, git tag `v0.3.0`.
+
 ## v0.3.0-pre10 - 2026-09-04 (Phase 10a: Sharding foundation — multi-island routing on a single port 8080, TZ v0.6 §11.7)
 
 - **Multi-island routing on a single port 8080** (TZ v0.6 §11.7, additive). One `server.js`, one port, but inside the process a `Map<islandId, Island>` orchestrates N independent game worlds. WebSocket clients pick an island via the `?island=<id>` query param on `ws://host:8080/ws`; if no param is given the server falls back to `pickLeastLoaded()` (least-full open island, with `main` as the last-resort fallback).

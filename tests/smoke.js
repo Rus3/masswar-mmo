@@ -55,7 +55,7 @@ setTimeout(async () => {
     // but we pin the smoke test to a known island to make the contract
     // explicit.
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?island=main`);
-    const got = { welcome: false, snapshot: 0, full: false, closed: false };
+    const got = { welcome: false, snapshot: 0, full: false, closed: false, welcomeMsg: null };
     await new Promise((resolve, reject) => {
       const tmo = setTimeout(() => reject(new Error('timeout')), 8000);
       ws.on('open', () => {
@@ -63,7 +63,7 @@ setTimeout(async () => {
       });
       ws.on('message', (raw) => {
         const m = JSON.parse(raw);
-        if (m.op === 1) got.welcome = true;
+        if (m.op === 1) { got.welcome = true; got.welcomeMsg = m; }
         if (m.op === 2) got.snapshot++;
         if (m.op === 6) got.full = true;
         if (got.welcome && got.snapshot >= 1) {
@@ -75,9 +75,12 @@ setTimeout(async () => {
       ws.on('error', (e) => { clearTimeout(tmo); reject(e); });
     });
 
-    console.log('WS:', JSON.stringify(got));
+    console.log('WS:', JSON.stringify({ welcome: got.welcome, snapshot: got.snapshot, full: got.full, islandId: got.welcomeMsg && got.welcomeMsg.islandId, seed: got.welcomeMsg && got.welcomeMsg.seed }));
     if (!got.welcome) throw new Error('no welcome');
     if (got.snapshot < 1) throw new Error('no snapshot');
+    // Phase 10b: assert WELCOME.islandId is a string and WELCOME.seed is a number.
+    if (typeof got.welcomeMsg.islandId !== 'string') throw new Error(`WELCOME.islandId not a string: ${got.welcomeMsg.islandId}`);
+    if (typeof got.welcomeMsg.seed !== 'number') throw new Error(`WELCOME.seed not a number: ${got.welcomeMsg.seed}`);
 
     // Phase 1: capture the first snapshot's player list and verify the
     // new grid-movement fields are present and sane. Old clients don't

@@ -17,7 +17,12 @@ class Island {
     this.id = id;                       // string, e.g. 'main', 'isle-1'
     this.seed = opts.seed != null ? opts.seed : 42;
     this.createdAt = Date.now();
-    this.game = new Game();             // each island has its own Game
+    // Phase 10b: thread the per-island seed into the Game. The
+    // `init()` call below uses it for `buildInitialMap(this.seed)`
+    // + `applySandLayer(this.staticMap, this.seed)` so each island
+    // generates a unique, deterministic map. Default seed=42 keeps
+    // the main island byte-identical to pre-Phase 10b builds.
+    this.game = new Game(null, { seed: this.seed });
     this.game.init();
     this.game.rebuildGrid();
     this.botCount = opts.bots || 0;

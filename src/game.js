@@ -62,8 +62,15 @@ const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
 
 class Game {
-  constructor(io) {
+  constructor(io, opts = {}) {
     this.io = io;
+    // Phase 10b: per-island seed. Default 42 preserves the
+    // v0.2.x / v0.3.0-pre10 main island byte-for-byte (the
+    // existing `buildInitialMap(42)` call is replaced with
+    // `buildInitialMap(this.seed)` in init() below). Other
+    // islands (isle-1, isle-2, …) get seeds 43, 44, … via
+    // `server.js` + `ShardManager.getOrCreate` (TZ v0.6 §11.7).
+    this.seed = (opts && Number.isInteger(opts.seed)) ? opts.seed : 42;
     this.players = new Map();   // id -> player
     this.bySocket = new Map();  // ws -> playerId
     this.bullets = [];
@@ -86,11 +93,11 @@ class Game {
 
   // ─── Setup ──────────────────────────────────────────────────────────
   init() {
-    this.staticMap = buildInitialMap(42);
+    this.staticMap = buildInitialMap(this.seed);
     // Phase 8: apply the sand layer on top of the empty-tile
     // distribution. Sand is tile=5 (autonomous decision — see
     // src/worm.js docblock and TILE_SAND in src/constants.js).
-    applySandLayer(this.staticMap, 42);
+    applySandLayer(this.staticMap, this.seed);
     this.items = [];
     this.buildings = [];    // Phase 4a: fresh building list per init
     this.lastCoinSpawnAt = 0;
