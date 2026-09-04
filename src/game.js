@@ -12,6 +12,7 @@ const {
   RESOURCE_TYPES,
   BUILDING_PLACE_RANGE_PX, BUILD,
   RESPAWN_DELAY_MS,
+  TANK_TIERS,
   INPUT, EV, OP,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
@@ -155,13 +156,18 @@ class Game {
       }
     }
     if (this.players.size >= MAX_PLAYERS) return null;
-    const base = this.staticMap.bases[Math.floor(Math.random() * this.staticMap.bases.length)];
+    // v0.3.0-pre12: pick the home base AND remember its index. The index
+    // is what player_motion / isWalkable use to determine passability
+    // of the base's perimeter walls (so the player can drive out).
+    const homeBaseIdx = Math.floor(Math.random() * this.staticMap.bases.length);
+    const base = this.staticMap.bases[homeBaseIdx];
     const p = makePlayer(name, pid);
     // Phase 1: snap the new player to a valid grid cell inside the base
     // (top-left of the 2×2 tank footprint, inside the 10×10 base interior).
     // p.base is set first so the spawn picker can bias toward this base.
     p.base = base;
     p.base.owner = p.id;
+    p.homeBaseIdx = homeBaseIdx;   // v0.3.0-pre12: stable for the player's lifetime
     this.snapPlayerToGrid(p, { gridX: base.x / GRID + 1, gridY: base.y / GRID + 1 });
     this.players.set(p.id, p);
     this.bySocket.set(ws, p.id);

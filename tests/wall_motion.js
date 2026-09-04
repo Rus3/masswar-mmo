@@ -239,6 +239,91 @@ function main() {
     fail('updatePlayer-passed-foreign-door-on-flag', `tank blocked despite flag: px=${p10.px}`);
   }
 
+  // ── 11. v0.3.0-pre12: corner-base wall is passable when the player
+  // is INSIDE that same base. v0.3.0 user feedback: "выехать с базы" —
+  // the brick perimeter around the 4 corner bases was solid and there
+  // was no way to leave. isWalkable(map, gx, gy, size, player) now
+  // returns true for the base-wall tile when the player's center pixel
+  // is inside the base.
+  console.log('[wall-motion] case 11: corner-base wall passable from inside');
+  const { buildInitialMap } = require('../src/world');
+  const baseGame = new Game();
+  // Game() with default seed=42 builds the 4 corner bases.
+  const mapWithBases = baseGame.staticMap;
+  // Find the top-left base: bx=2, by=2, 12×12. Perimeter wall cells
+  // are at gx=2, 3, ..., 13 / gy=2 or 13, and gx=2 or 13 / gy=2..13.
+  // The left wall is at gx=2, gy=2..13.
+  const baseInside = { x: 3 * 32 + 16, y: 3 * 32 + 16 }; // cell (3, 3) — inside top-left base
+  const baseOutside = { x: 0 * 32 + 16, y: 0 * 32 + 16 }; // cell (0, 0) — outside any base
+  // Try the LEFT wall of the top-left base (gx=2, gy=3).
+  const leftWallGX = 2, leftWallGY = 3;
+  // Make a fake player at the inside position.
+  const p11in = { id: 'p11in', px: baseInside.x, py: baseInside.y,
+                  gridX: 3, gridY: 3, size: 2, allowedDoorOwners: new Set() };
+  const p11out = { id: 'p11out', px: baseOutside.x, py: baseOutside.y,
+                   gridX: 0, gridY: 0, size: 2, allowedDoorOwners: new Set() };
+  // isWalkable is a closure inside player_motion.js — exercise it via
+  // firstBlockingCell + updatePlayer instead. Build a sandbox game
+  // whose staticMap is the real one and drive the player toward the
+  // left wall.
+  const sandbox = new Game();
+  sandbox.init();   // build staticMap (the 4 corner bases)
+  const p11A = makePlayer('p11A', 'pid-11A');
+  p11A.gridX = 3; p11A.gridY = 3;
+  p11A.px = 3 * 32 + 32; p11A.py = 3 * 32 + 32;
+  p11A.x = p11A.px; p11A.y = p11A.py;
+  p11A.vx = 0; p11A.vy = 0;
+  p11A.size = 2; p11A.allowedDoorOwners = new Set();
+  // homeBaseIdx is the top-left base (index 0). Player is in the
+  // top-left base → its left wall is passable.
+  p11A.homeBaseIdx = 0;
+  sandbox.players.set(p11A.id, p11A);
+  p11A.inputFlags = 4; // LEFT
+  for (let i = 0; i < 60; i++) {
+    updatePlayer(sandbox, p11A, 0.033, Date.now() + i * 33);
+  }
+  // After 60 frames moving LEFT from gx=3, the player should have
+  // passed THROUGH the left wall (gx=2) and reached the world edge /
+  // sand boundary at gx=0..1. The key assertion is that the player
+  // crossed the wall (px ≤ 64 = the wall's right edge) and is no
+  // longer trapped inside the base. The exact final gx depends on
+  // the surrounding sand/edge layout (the corner bases are surrounded
+  // by sand which blocks scouts at 100% speed per TZ §8.1).
+  if (p11A.gridX <= 2) {
+    pass(`base-wall-passable-from-inside (gx=${p11A.gridX}, px=${p11A.px.toFixed(1)})`);
+  } else {
+    fail('base-wall-passable-from-inside', `tank blocked by base wall: gx=${p11A.gridX}, px=${p11A.px.toFixed(1)}`);
+  }
+
+  // ── 12. corner-base wall is BLOCKING from the outside (a player not
+  // inside any base cannot pass through a base wall).
+  console.log('[wall-motion] case 12: corner-base wall blocks from outside');
+  const sandbox2 = new Game();
+  sandbox2.init();
+  const p12 = makePlayer('p12', 'pid-12');
+  // Place outside the top-right base, just to the left of its left wall.
+  p12.gridX = 110; p12.gridY = 3;
+  p12.px = 110 * 32 + 32; p12.py = 3 * 32 + 32;
+  p12.x = p12.px; p12.y = p12.py;
+  p12.vx = 0; p12.vy = 0;
+  p12.size = 2; p12.allowedDoorOwners = new Set();
+  // homeBaseIdx is the BOTTOM-LEFT base (index 2) — not the top-right
+  // (index 1). The player is in front of the top-right base, so the
+  // top-right base walls should NOT be passable for them.
+  p12.homeBaseIdx = 2;
+  sandbox2.players.set(p12.id, p12);
+  p12.inputFlags = 8; // RIGHT — toward the base wall at gx=111..122
+  for (let i = 0; i < 30; i++) {
+    updatePlayer(sandbox2, p12, 0.033, Date.now() + i * 33);
+  }
+  // The base wall (gx=111 is the left wall of the top-right base) should
+  // block — player should be at gx<=110 (snapped to the wall edge).
+  if (p12.gridX <= 110) {
+    pass(`base-wall-blocks-from-outside (gx=${p12.gridX}, px=${p12.px.toFixed(1)})`);
+  } else {
+    fail('base-wall-blocks-from-outside', `tank passed base wall from outside: gx=${p12.gridX}, px=${p12.px.toFixed(1)}`);
+  }
+
   console.log(exitCode === 0 ? 'WALL_MOTION OK' : 'WALL_MOTION FAIL');
   process.exit(exitCode);
 }

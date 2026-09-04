@@ -34,16 +34,16 @@ function case1() {
   }
   check(TANK_TIERS.scout.size  === 2 && TANK_TIERS.scout.hp === 100
         && TANK_TIERS.scout.speed === 1.0 && TANK_TIERS.scout.cost === 0
-        && TANK_TIERS.scout.range === 4, 'scout-stats', `got ${JSON.stringify(TANK_TIERS.scout)}`);
+        && TANK_TIERS.scout.range === 8, 'scout-stats', `got ${JSON.stringify(TANK_TIERS.scout)}`);
   check(TANK_TIERS.light.size  === 3 && TANK_TIERS.light.hp === 200
         && TANK_TIERS.light.speed === 0.9 && TANK_TIERS.light.cost === 10000
-        && TANK_TIERS.light.range === 6, 'light-stats', `got ${JSON.stringify(TANK_TIERS.light)}`);
+        && TANK_TIERS.light.range === 12, 'light-stats', `got ${JSON.stringify(TANK_TIERS.light)}`);
   check(TANK_TIERS.medium.size === 4 && TANK_TIERS.medium.hp === 400
         && TANK_TIERS.medium.speed === 0.7 && TANK_TIERS.medium.cost === 100000
-        && TANK_TIERS.medium.range === 8, 'medium-stats', `got ${JSON.stringify(TANK_TIERS.medium)}`);
+        && TANK_TIERS.medium.range === 14, 'medium-stats', `got ${JSON.stringify(TANK_TIERS.medium)}`);
   check(TANK_TIERS.heavy.size  === 5 && TANK_TIERS.heavy.hp === 800
         && TANK_TIERS.heavy.speed === 0.5 && TANK_TIERS.heavy.cost === 1000000
-        && TANK_TIERS.heavy.range === 10, 'heavy-stats', `got ${JSON.stringify(TANK_TIERS.heavy)}`);
+        && TANK_TIERS.heavy.range === 16, 'heavy-stats', `got ${JSON.stringify(TANK_TIERS.heavy)}`);
   check(DEFAULT_TANK_TIER === 'scout', 'default-tier', `got ${DEFAULT_TANK_TIER}`);
 }
 
@@ -60,13 +60,14 @@ function case2() {
 // ── Case 3: rangeForTierPx (no branch) — TZ §4.3: cells × TILE ──────
 function case3() {
   console.log('[tiers] case 3: rangeForTierPx (no branch)');
-  check(rangeForTierPx('scout')  === 4  * GRID, 'range-scout',  `got ${rangeForTierPx('scout')}`);
-  check(rangeForTierPx('light')  === 6  * GRID, 'range-light',  `got ${rangeForTierPx('light')}`);
-  check(rangeForTierPx('medium') === 8  * GRID, 'range-medium', `got ${rangeForTierPx('medium')}`);
-  check(rangeForTierPx('heavy')  === 10 * GRID, 'range-heavy',  `got ${rangeForTierPx('heavy')}`);
-  check(rangeForTierPx('scout', 'green')  === 4  * GRID, 'range-scout-branch-ignored', `got ${rangeForTierPx('scout', 'green')}`);
-  check(rangeForTierPx('medium', 'blue') === 8  * GRID, 'range-medium-branch-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
-  check(rangeForTierPx('heavy', 'red')   === 10 * GRID, 'range-heavy-branch-ignored',  `got ${rangeForTierPx('heavy', 'red')}`);
+  // v0.3.0-pre11: ranges were doubled (scout 4→8, light 6→12, medium 8→14, heavy 10→16)
+  check(rangeForTierPx('scout')  === 8  * GRID, 'range-scout',  `got ${rangeForTierPx('scout')}`);
+  check(rangeForTierPx('light')  === 12 * GRID, 'range-light',  `got ${rangeForTierPx('light')}`);
+  check(rangeForTierPx('medium') === 14 * GRID, 'range-medium', `got ${rangeForTierPx('medium')}`);
+  check(rangeForTierPx('heavy')  === 16 * GRID, 'range-heavy',  `got ${rangeForTierPx('heavy')}`);
+  check(rangeForTierPx('scout', 'green')  === 8  * GRID, 'range-scout-branch-ignored', `got ${rangeForTierPx('scout', 'green')}`);
+  check(rangeForTierPx('medium', 'blue') === 14 * GRID, 'range-medium-branch-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
+  check(rangeForTierPx('heavy', 'red')   === 16 * GRID, 'range-heavy-branch-ignored',  `got ${rangeForTierPx('heavy', 'red')}`);
 }
 
 // ── Case 4: tryAutoUpgrade — scout → light (with branch) ───────────
@@ -198,7 +199,7 @@ function case10() {
   check(p.maxHp === 100 && p.hp === 100, 'p-hp', `hp=${p.hp} maxHp=${p.maxHp}`);
   // damageForTier for the default scout must match the formula.
   check(damageForTier(p.tier) === 40, 'p-default-dmg', `got ${damageForTier(p.tier)}`);
-  check(rangeForTierPx(p.tier) === 4 * GRID, 'p-default-range', `got ${rangeForTierPx(p.tier)}`);
+  check(rangeForTierPx(p.tier) === 8 * GRID, 'p-default-range', `got ${rangeForTierPx(p.tier)}`);
 }
 
 function main() {

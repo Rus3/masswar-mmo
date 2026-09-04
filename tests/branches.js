@@ -24,14 +24,16 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // ── Case 1: green branch — balanced (1.0/1.0) ─────────────────────
 function case1() {
   console.log('[branches] case 1: green = balanced (×1.0 / ×1.0)');
-  // Light tank at base: 50 dmg / 192 px range.
+  // Light tank at base: 50 dmg / 384 px range. v0.3.0-pre11: light range
+  // was 6 cells (192 px) — too short, bullets vanished mid-air. Doubled
+  // to 12 cells (384 px) per the user-feedback on bug #1.
   const baseDmg = damageForTier('light', null);  // 50
-  const baseRng = rangeForTierPx('light', null);  // 192
+  const baseRng = rangeForTierPx('light', null);  // 384
   check(baseDmg === 50, 'base-dmg', `got ${baseDmg}`);
-  check(baseRng === 6 * GRID, 'base-range', `got ${baseRng}`);
+  check(baseRng === 12 * GRID, 'base-range', `got ${baseRng}`);
   // Green: same as base.
   check(damageForTier('light', 'green') === 50, 'green-dmg', `got ${damageForTier('light', 'green')}`);
-  check(rangeForTierPx('light', 'green') === 6 * GRID, 'green-range', `got ${rangeForTierPx('light', 'green')}`);
+  check(rangeForTierPx('light', 'green') === 12 * GRID, 'green-range', `got ${rangeForTierPx('light', 'green')}`);
   // Sums to identity.
   check(BRANCH_DMG_MULT.green === 1.0, 'green-dmg-mult', `got ${BRANCH_DMG_MULT.green}`);
   check(BRANCH_RANGE_MULT.green === 1.0, 'green-range-mult', `got ${BRANCH_RANGE_MULT.green}`);
@@ -40,9 +42,9 @@ function case1() {
 // ── Case 2: blue branch — sniper (×0.7 dmg, ×1.5 range) ───────────
 function case2() {
   console.log('[branches] case 2: blue = sniper (×0.7 / ×1.5)');
-  const baseDmg = 50, baseRng = 6 * GRID;
+  const baseDmg = 50, baseRng = 12 * GRID;
   const expectedDmg = Math.round(baseDmg * 0.7);  // 35
-  const expectedRng = Math.round(baseRng * 1.5);  // 288
+  const expectedRng = Math.round(baseRng * 1.5);  // 576
   check(damageForTier('light', 'blue') === expectedDmg, 'blue-dmg', `got ${damageForTier('light', 'blue')} expected ${expectedDmg}`);
   check(rangeForTierPx('light', 'blue') === expectedRng, 'blue-range', `got ${rangeForTierPx('light', 'blue')} expected ${expectedRng}`);
   // Damage goes down, range goes up.
@@ -53,9 +55,9 @@ function case2() {
 // ── Case 3: red branch — assault (×1.5 dmg, ×0.7 range) ────────────
 function case3() {
   console.log('[branches] case 3: red = assault (×1.5 / ×0.7)');
-  const baseDmg = 50, baseRng = 6 * GRID;
+  const baseDmg = 50, baseRng = 12 * GRID;
   const expectedDmg = Math.round(baseDmg * 1.5);  // 75
-  const expectedRng = Math.round(baseRng * 0.7);  // 134
+  const expectedRng = Math.round(baseRng * 0.7);  // 269
   check(damageForTier('light', 'red') === expectedDmg, 'red-dmg', `got ${damageForTier('light', 'red')} expected ${expectedDmg}`);
   check(rangeForTierPx('light', 'red') === expectedRng, 'red-range', `got ${rangeForTierPx('light', 'red')} expected ${expectedRng}`);
   check(damageForTier('light', 'red') > damageForTier('light', null), 'red-dmg-up', '');
@@ -68,13 +70,13 @@ function case4() {
   // Scout 2×2 (40 dmg, 128 px) — branch is null in makePlayer; force
   // a branch value to prove the helper still ignores it.
   check(damageForTier('scout', 'blue') === 40, 'scout-blue-dmg-ignored', `got ${damageForTier('scout', 'blue')}`);
-  check(rangeForTierPx('scout', 'red')  === 4 * GRID, 'scout-red-range-ignored', `got ${rangeForTierPx('scout', 'red')}`);
+  check(rangeForTierPx('scout', 'red')  === 8 * GRID, 'scout-red-range-ignored', `got ${rangeForTierPx('scout', 'red')}`);
   // Medium 4×4 (60 dmg, 256 px).
   check(damageForTier('medium', 'red') === 60, 'medium-red-dmg-ignored', `got ${damageForTier('medium', 'red')}`);
-  check(rangeForTierPx('medium', 'blue') === 8 * GRID, 'medium-blue-range-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
+  check(rangeForTierPx('medium', 'blue') === 14 * GRID, 'medium-blue-range-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
   // Heavy 5×5 (70 dmg, 320 px).
   check(damageForTier('heavy', 'green') === 70, 'heavy-green-dmg-ignored', `got ${damageForTier('heavy', 'green')}`);
-  check(rangeForTierPx('heavy', 'blue') === 10 * GRID, 'heavy-blue-range-ignored', `got ${rangeForTierPx('heavy', 'blue')}`);
+  check(rangeForTierPx('heavy', 'blue') === 16 * GRID, 'heavy-blue-range-ignored', `got ${rangeForTierPx('heavy', 'blue')}`);
   // All 3 branches must be valid keys (proves BRANCH_TYPES coverage).
   check(BRANCH_TYPES.length === 3, 'branch-count', `got ${BRANCH_TYPES.length}`);
   for (const b of BRANCH_TYPES) {
@@ -118,7 +120,7 @@ function case5() {
   const expectedDmg = damageForTier('light', 'red');
   const expectedRng = rangeForTierPx('light', 'red');
   check(expectedDmg === 75, 'red-dmg-final', `got ${expectedDmg}`);
-  check(expectedRng === Math.round(6 * GRID * 0.7), 'red-range-final', `got ${expectedRng}`);
+  check(expectedRng === Math.round(12 * GRID * 0.7), 'red-range-final', `got ${expectedRng}`);
 }
 
 function main() {

@@ -75,10 +75,23 @@ function buildInitialMap(seed = 42) {
   const corners = [
     [2, 2], [TILES_X - 14, 2], [2, TILES_Y - 14], [TILES_X - 14, TILES_Y - 14],
   ];
-  for (const [bx, by] of corners) {
+  // Map<"gx,gy", baseIndex> — identifies which corner base owns a given
+  // perimeter wall cell. Used by `isWalkable(map, gx, gy, size, player)`
+  // to make the base walls passable for the player currently inside
+  // the base. v0.3.0-pre12 user-feedback: player couldn't drive out of
+  // the corner base because the brick walls are static-map tiles
+  // (not player buildings, so the door system doesn't apply). Now the
+  // walls of a base are passable for any player whose center pixel
+  // is inside that base (the flag area or anywhere in the interior).
+  const baseWalls = new Map();
+  for (let bi = 0; bi < corners.length; bi++) {
+    const [bx, by] = corners[bi];
     for (let y = by; y < by + 12; y++) {
       for (let x = bx; x < bx + 12; x++) {
-        if (x === bx || x === bx + 11 || y === by || y === by + 11) set(x, y, 1);
+        if (x === bx || x === bx + 11 || y === by || y === by + 11) {
+          set(x, y, 1);
+          baseWalls.set(x + ',' + y, bi);
+        }
       }
     }
     bases.push({
@@ -93,7 +106,7 @@ function buildInitialMap(seed = 42) {
     });
   }
 
-  return { tiles, bhp, bases };
+  return { tiles, bhp, bases, baseWalls };
 }
 
 // Phase 8 (TZ v0.6 §9): worms spawn in sand. The v0.3.0 procedural
@@ -240,11 +253,19 @@ function collideStaticCircle(staticMap, cx, cy, r) {
 // sand pass — they are visually busy but do not block grid movement.
 // This is the core grid-movement primitive used by player_motion.js
 // (and later by build-place for the 3×3 key-flag in Phase 3).
-function isWalkable(map, gridX, gridY, size) {
+//
+// `baseIdx` (optional): when >= 0, base-wall cells (corner-base
+// perimeters tagged in `map.baseWalls`) of the matching base are
+// passable. This is the "на флаге — стены двери" behaviour from the
+// v0.3.0-pre12 user-feedback. Without `baseIdx` (or with -1), the
+// base walls stay solid (safe default for the build/AI/spawn paths
+// that don't have a per-player context).
+function isWalkable(map, gridX, gridY, size, baseIdx) {
   if (!map || typeof size !== 'number' || size < 1) return false;
   if (gridX < 0 || gridY < 0) return false;
   if (gridX + size > TILES_X || gridY + size > TILES_Y) return false;
   const tiles = map.tiles;
+  const baseWalls = map.baseWalls;
   for (let dy = 0; dy < size; dy++) {
     const row = (gridY + dy) * TILES_X;
     for (let dx = 0; dx < size; dx++) {
@@ -252,10 +273,35 @@ function isWalkable(map, gridX, gridY, size) {
       // 1 = brick, 2 = steel, 3 = water — all block. (Tree=4 / sand=2 in
       // the v0.6 numbering would be tile=2 / 1; current procedural map
       // uses 0/1/2/3/4 so we explicitly enumerate the blockers.)
-      if (t === 1 || t === 2 || t === 3) return false;
+      if (t === 1 || t === 2 || t === 3) {
+        // Corner-base perimeter: passable when the player is inside
+        // that same base (baseIdx is the player's home base, computed
+        // once at the start of updatePlayer to avoid frame-edge jitter).
+        if (t === 1 && baseIdx >= 0 && baseWalls) {
+          const bi = baseWalls.get((gridX + dx) + ',' + (gridY + dy));
+          if (bi === baseIdx) continue;
+        }
+        return false;
+      }
     }
   }
   return true;
+}
+
+// Returns the index of the corner base whose interior contains the
+// given pixel (x, y), or -1 if outside every base. The interior of
+// a 12×12 base is the 10×10 cell area in the middle (the perimeter
+// wall is the outer ring of cells).
+function getBaseIndexAt(map, x, y) {
+  if (!map || !map.bases) return -1;
+  for (let i = 0; i < map.bases.length; i++) {
+    const b = map.bases[i];
+    if (x >= b.x + TILE && x < b.x + b.w - TILE &&
+        y >= b.y + TILE && y < b.y + b.h - TILE) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 // Phase 4a: building-system "is this cell buildable?" predicate.
@@ -311,4 +357,5 @@ module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
   isWalkable, canBuildOnCell, findRandomWalkableCell,
   applySandLayer, isSandCell, findCellsByType, clampToSand,
+  getBaseIndexAt,
 };

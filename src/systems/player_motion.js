@@ -66,12 +66,15 @@ function tryGridMove(game, p, dx, dy, size) {
 
 // Scan the (leftCell..rightCell) × (topCell..bottomCell) rectangle for a
 // non-walkable static-map tile. Returns the first blocking cell as
-// {x, y} or null.
-function firstBlockingCell(game, leftCell, rightCell, topCell, bottomCell) {
+// {x, y} or null. `baseIdx` is the index of the corner base the player
+// is in (computed at the start of updatePlayer) — used by isWalkable
+// to make that base's perimeter walls passable. Pass -1 for players
+// who aren't inside any base (walls stay solid).
+function firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCell) {
   if (!game || !game.staticMap) return null;
   for (let cy = topCell; cy <= bottomCell; cy++) {
     for (let cx = leftCell; cx <= rightCell; cx++) {
-      if (!require('../world').isWalkable(game.staticMap, cx, cy, 1)) {
+      if (!require('../world').isWalkable(game.staticMap, cx, cy, 1, baseIdx)) {
         return { x: cx, y: cy };
       }
     }
@@ -144,6 +147,16 @@ function updatePlayer(game, p, dt, now) {
   const size = p.size || TANK_TIERS[p.tier]?.size || 2;
   const halfSize = (size * GRID) / 2;
 
+  // v0.3.0-pre12: the player's home base is set at spawn time and
+  // never changes (it's the corner base they spawned in). The corner-
+  // base wall passability uses `p.homeBaseIdx` so the player can
+  // ALWAYS pass through the walls of THEIR home base, even when
+  // straddling the threshold (otherwise the player oscillates on the
+  // wall: one frame inside → wall passable → move; next frame
+  // outside → wall blocks → snap back). Bots / other entities without
+  // a homeBaseIdx stay -1 (walls solid for them).
+  const baseIdx = (p.homeBaseIdx !== undefined) ? p.homeBaseIdx : -1;
+
   // ── 1. Input → unit direction → velocity. ───────────────────────────
   // 8-way: when both axes are held, normalise so diagonals aren't faster
   // than cardinal motion. The visual result is the classic agar.io / diep.io
@@ -180,7 +193,7 @@ function updatePlayer(game, p, dt, now) {
     const rightCell  = Math.floor((newPx + halfSize - 0.0001) / GRID);
     const topCell    = Math.floor((p.py - halfSize) / GRID);
     const bottomCell = Math.floor((p.py + halfSize - 0.0001) / GRID);
-    const blocker = firstBlockingCell(game, leftCell, rightCell, topCell, bottomCell)
+    const blocker = firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCell)
                  || firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell)
                  || firstBlockingLegacyWall(game, leftCell, rightCell, topCell, bottomCell);
     if (blocker) {
@@ -201,7 +214,7 @@ function updatePlayer(game, p, dt, now) {
     const rightCell  = Math.floor((p.px + halfSize - 0.0001) / GRID);
     const topCell    = Math.floor((newPy - halfSize) / GRID);
     const bottomCell = Math.floor((newPy + halfSize - 0.0001) / GRID);
-    const blocker = firstBlockingCell(game, leftCell, rightCell, topCell, bottomCell)
+    const blocker = firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCell)
                  || firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell)
                  || firstBlockingLegacyWall(game, leftCell, rightCell, topCell, bottomCell);
     if (blocker) {
