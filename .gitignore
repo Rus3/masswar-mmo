@@ -34,3 +34,4 @@ Thumbs.db
 .mavis_backup/
 *.bak
 *.tmp
+_archive/
