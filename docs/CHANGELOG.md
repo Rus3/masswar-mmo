@@ -1,5 +1,80 @@
 # Changelog
 
+## v0.3.0-pre11 - 2026-09-04 (UX hotfix: bullet range, muzzle position, wall damage cracks, bullet-wall impact feedback)
+
+Live-browser user feedback after Phase 10b release. Four visual/feedback bugs that made
+the game feel unfinished even though the underlying engine was correct.
+
+- **Bullet range doubled** (`src/constants.js`, `TANK_TIERS[].rangeCells`). Scout
+  `4 → 8`, light `6 → 12`, medium `8 → 14`, heavy `10 → 16` cells. At 520 px/s and
+  32 px/cell, scout lifetime was 0.25 s (~8 frames @ 30 Hz) — bullets vanished
+  mid-air before they crossed a small room. New scout lifetime is 0.49 s+;
+  medium/heavy roughly +50% as well. Formula unchanged: `rangePx = rangeCells *
+  CELL` (TZ v0.6 §3.2). Same per-tier structure, just longer.
+- **Bullet spawn point at the muzzle edge** (`src/game.js`, `tryFire`). Was
+  `radiusForMass + 4` (r ≈ 17 for scout), spawning the bullet INSIDE the tank
+  body (halfSize = 32 for 2×2 scout). New: `halfSize + 4` (36 px for scout) —
+  the bullet now clears the body and is visible immediately.
+- **Muzzle flash at the muzzle edge** (`public/js/main.js`, render path). Was
+  drawn at r = 18 (inside body). New: `halfSize + 6` (38 px for scout) — at
+  the actual muzzle, not buried in the tank silhouette.
+- **Wall damage cracks** (`public/js/building.js`, render path). Damaged walls
+  no longer look "fine but for a yellow HP bar on the side". Now they show
+  progressive cracks overlaid on the fill, drawn **deterministically** per
+  `(id * 73 + gridX * 11 + gridY * 17)` seed (no shimmer between frames, the
+  same wall shows the same cracks every frame):
+  - HP ratio < 95% → 1 crack (small diagonal fissure)
+  - HP ratio < 75% → 2nd crack (cross fissure)
+  - HP ratio < 50% → vertical fissure through the wall
+  - HP ratio < 25% → horizontal split (wall looks "broken in half")
+  Fill also darkens with damage (lerp toward `#1a1a1a`). 4 distinct visual
+  tiers, mirroring the HUD HP bar.
+- **Bullet-wall impact feedback** (`public/js/event_fx.js` + `src/systems/buildings.js`).
+  Three problems fixed at once:
+  1. `damageBuilding(atX, atY, ...)` now takes an impact point so the client
+     can spawn VFX at the bullet's collision point, not the building center.
+  2. `BUILDING_DAMAGE` events (the new building-system path) now get the
+     same treatment as legacy `DAMAGE` events: **yellow + red sparks**, a
+     **damage float** number, and `audio.playHit()`. Previously BUILDING_DAMAGE
+     had no VFX at all — buildings just silently lost HP.
+  3. Transient `b.lastHitAt` field set on the building on every hit. The
+     renderer brightens the wall toward `#ffeb3b` with linear decay over
+     **180 ms** — a clear "I just got hit" blink without server roundtrip.
+- **Audio** (`public/js/audio.js`, unchanged code, but now actually triggered):
+  `playHit()` is called on every wall hit, `playShot()` on every fire,
+  `playPickup()` on resource pickup. The user's complaint "стрельба по
+  звуку идёт, но без пуль" was the *visual* bullet disappearing mid-flight
+  (range fix #1), not a missing sound trigger — sound is now in sync with
+  the longer-lived visible bullet.
+- **Deferred to user** (not in this hotfix):
+  - **Base walls → doors for the home flag** (item #4). The home base
+    walls are static-map brick (`staticMap.tiles`), not player buildings —
+    making them auto-open on `key_flag` requires either a new
+    "home-base passability" layer in the static map or promoting the
+    corner to a `Door` instance with `allowedDoorOwners = {all}` +
+    `isOpen` set when any player is on the flag. Tracked separately.
+- **Frozen files check**:
+  - `package.json` — byte-identical ✓
+  - `package-lock.json` — byte-identical ✓
+  - `server.js` — byte-identical ✓
+  - `docs/PROTOCOL.md` — unchanged (no protocol-level changes; `BUILDING_DAMAGE`
+    carries new `atX`/`atY` fields but those are additive on existing event op 8)
+- **File map** (6 files, +144/-17):
+  - `src/constants.js` — `TANK_TIERS[scout|light|medium|heavy].rangeCells` (+0/-0 logic, 4 number changes)
+  - `src/game.js` — `tryFire` bullet spawn offset `radiusForMass+4` → `halfSize+4` (+2/-2)
+  - `src/systems/buildings.js` — `damageBuilding` accepts `atX, atY`, BUILDING_DAMAGE event payload enriched (+8/-4)
+  - `public/js/main.js` — muzzle flash position `r=18` → `halfSize+6` (+2/-2)
+  - `public/js/building.js` — `drawWall` adds crack overlay + fill-darken + `lastHitAt` blink; new `drawCracks(ctx, w, h, seed, tier)` helper (+78/-0)
+  - `public/js/event_fx.js` — BUILDING_DAMAGE handler now spawns sparks + dmg float + audio.playHit + sets `b.lastHitAt` (+54/-9)
+- **Tests** (all green):
+  - `node tests/smoke.js` → `SMOKE OK`
+  - `node tests/motion_smoke.js` → `MOTION SMOKE OK — tank glides smoothly at ~140 px/s, no grid snaps`
+  - `node tests/stress.js` (N=30) → `STRESS OK` (30/30, 96856 grid+branch fields, 0 bad)
+  - All 11 other unit suites (`walls/grid/coins/bots/tiers/branches/buildings/doors/death/wall_motion/sharding`) — `* OK`
+  - Live browser: tank spawns in corner base, moves smoothly, fires → bullet visible at muzzle, hits wall → spark + damage float + wall blink + hit sound, wall shows cracks as HP drops
+- **Tag chain**: v0.1.0 → v0.2.2 → v0.2.2-final → v0.3.0-pre0 → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 → pre9 → pre10 → pre10b → **v0.3.0-pre11**.
+- **Next**: home-base doors (deferred), then Phase 10c (multi-shard stress 100 split) → v0.3.0.
+
 ## v0.3.0-pre10b - 2026-09-04 (Phase 10b: Player migration + per-island seed + WHATWG URL API, TZ v0.6 §11.7)
 
 - **Per-island seed wiring** (additive, no behavior change on `main`). The
