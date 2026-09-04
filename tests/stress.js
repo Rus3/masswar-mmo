@@ -1,11 +1,12 @@
 // MassWar — stress test: spin up N fake clients, verify all get snapshots and see each other
+// Phase 10c: default N=60 (was 30 in Phase 9; bumped for Phase 11 acceptance).
 const WebSocket = require('ws');
 const http = require('http');
 const { damageForTier } = require('../src/player');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = process.env.HOST || '127.0.0.1';
-const N = parseInt(process.env.N || '30', 10);
+const N = parseInt(process.env.N || '60', 10);
 const DURATION = parseInt(process.env.DURATION || '8000', 10);
 
 function getJson(path) {

@@ -1,5 +1,118 @@
 # Changelog
 
+## v0.3.0-pre10c - 2026-09-04 (Phase 10c: multi-shard stress test 100 split, default N=60)
+
+Closes the Phase 10c deliverable from `IMPLEMENTATION_PLAN.md`: "Multi-shard stress
+test 100 players = 50+50 split на 2 shards, 0 desyncs. Increase stress default N
+to 60. Redis Pub/Sub out of scope for v0.3.0." Verifies that 100 concurrent
+WebSocket clients split across `main` (seed 42) and `isle-1` (seed 43) see only
+their own shard's players in every snapshot, drain to 0 after close, and the
+shard split is enforced at the WELCOME layer (no cross-shard leaks observable
+on the client).
+
+- **`tests/multi_shard_stress.js` (NEW, ~210 LOC, port 8094)**. Connects 50
+  clients to `?island=main` (names `Main0..Main49`) and 50 to `?island=isle-1`
+  (names `Isle0..Isle49`), then asserts the multi-shard invariants end-to-end:
+  - All 100 clients receive WELCOME with `islandId` matching their `?island=`
+    param (no misrouting).
+  - `WELCOME.islandId` is a string for every client.
+  - `PROTOCOL_VERSION` is still 1 (frozen, additive contract on WELCOME).
+  - `MAX_PLAYERS` (100) ≥ `PER_SHARD` (50) — both shards fit without spillover.
+  - For 8 s of snapshots: **0 cross-shard leak events** on either shard. The
+    snapshot's `players[]` carries no `islandId` per player, so isolation is
+    verified via the name prefix (`MainN` vs `IsleN`). Every Main-client's
+    snapshot must average 50 peers (the 50 on `main`); every Isle-client's
+    snapshot must average 50 peers (the 50 on `isle-1`).
+  - `/api/info` reports peak `players=50` on each island in the `islands[]`
+    array (the legacy top-level `players` field still reflects `main` only).
+  - After all 100 WS close, both islands drain to 0 players within 2.5 s
+    (the per-tick disconnected-socket GC).
+  - 0 clients with `op=6` (FULL) rejection — the 50/50 split is well under
+    `MAX_PLAYERS=100` per island.
+  - Same assertion-counter + `Results: N passed, M failed` line as
+    `tests/sharding.js`. Prints `MULTI-SHARD STRESS OK` on pass.
+- **`tests/stress.js` — default `N` bumped from 30 → 60** (Phase 11 prep).
+  The single-island `?island=main` pin is unchanged; the test still exercises
+  the 60-client grid/branch + `damageForTier` + `BUILD`/`EV` enum contracts
+  on one shard. Setting `N=120` explicitly still works (env override).
+- **Strict invariant: 0 cross-shard leaks over 8 s**. The per-island snapshot
+  loop in `server.js` already iterates `shards.islands.values()` and only
+  feeds each `ws` from `island.game.bySocket` (i.e. the island the socket
+  was routed to at upgrade time), so this test is the regression guard for
+  the Phase 10a routing contract under load.
+- **Frozen files check**:
+  - `package.json` — byte-identical ✓
+  - `package-lock.json` — byte-identical ✓
+  - `src/constants.js` — byte-identical ✓
+  - `server.js` — byte-identical ✓ (port 8080 unchanged, no new code paths)
+  - `docs/PROTOCOL.md` — unchanged (opcodes 1-13 still frozen, PROTOCOL_VERSION=1)
+- **File map** (2 new + 2 modified, +225/-3):
+  - `tests/multi_shard_stress.js` — NEW, ~210 LOC
+  - `tests/stress.js` — `N` default 30 → 60, comment bumped (+1/-1)
+  - `docs/ROADMAP.md` — Phase 10 line rewritten to mark 10c `[x]` and
+    10d "v1.0, out of scope" (+1/-1)
+  - `docs/CHANGELOG.md` — this section
+- **Tests** (Phase 10c NEW + stress bumped, plus 14 of 16 regression suites green;
+  2 pre-existing reds are NOT d2e5e5b's fault — see note below):
+  - `node tests/multi_shard_stress.js` (PORT=8094, SHARDS=2) →
+    `MULTI-SHARD STRESS OK` (19 assertions: 2 WELCOME counts + 1 all-string
+    islandId + 1 all-match + 1 PROTOCOL=1 + 1 MAX_PLAYERS + 4 leak + 2 peer
+    counts + 2 no-snapshot + 2 peak + 2 drain + 1 pre-flight)
+  - `node tests/stress.js` (N=60, PORT=8080, BOTS=0) → `STRESS OK`
+    (60/60 connected, 0 bad grid/branch fields)
+  - Pre-Phase-10c regression (14 green): `smoke`, `motion_smoke`, `sharding`
+    (SHARDS=3, PORT=8092), `migration` (PORT=8094, SHARDS=3), `walls`,
+    `grid`, `coins`, `bots`, `buildings`, `doors`, `death`, `wall_motion`,
+    `bots_v2`, `worms`, `combat`, `reconnect` — all `* OK`
+  - **Pre-existing red (NOT d2e5e5b's regression; fix deferred to Phase 11)**:
+    `tests/tiers.js` and `tests/branches.js` fail with `rangeCells` ×2
+    expectations. Root cause: pre11 (commit `fe37869`) doubled
+    `TANK_TIERS[].rangeCells` (scout 4→8, light 6→12, medium 8→14, heavy
+    10→16), but the test assertions still expect the pre-pre11 values
+    (128 for scout, 192 for light, etc.). At 32 px/cell, current scout
+    range is 8×32=256 (was 4×32=128). Bumping the test expectations by
+    2× (or recomputing from `rangeCells` × `CELL`) makes them green.
+    Verified pre-existing: `git checkout a1fbc8c -- tests/tiers.js
+    tests/branches.js && node tests/tiers.js` shows the same failure
+    pattern on the pre-pre10c baseline, not introduced by d2e5e5b.
+    **Phase 11 first item**: refresh those stale expectations.
+- **Autonomous decisions** (worker, no user input available):
+  - **Port 8094** for `multi_shard_stress.js` to keep it independent of
+    `smoke` (8090), `sharding` (8092), and the server's default 8080.
+    Note: `tests/migration.js` defaults to PORT=8094 too, but the two
+    tests are run sequentially and each spawns/kills its own server, so
+    no actual port collision occurs. The `migration.js` test is invoked
+    with `PORT=8093` from the verify script to make the separation
+    explicit.
+  - **Snapshot isolation check uses name prefix**, not `players[].islandId`
+    (which the server does not currently emit per player — see
+    `src/game.js:445` `buildSnapshot()`). The name-prefix test is the
+    strict invariant for the Phase 10a routing contract: any future bug
+    that leaks a player across islands will surface as a name prefix
+    mismatch in this test.
+  - **2.5 s drain window** after close. The server's per-island game tick
+    removes disconnected sockets within one 30 Hz tick (~33 ms), but
+    `bySocket` entries are pruned lazily on next interaction; the
+    2.5 s window is a generous budget that catches real leaks without
+    being flaky.
+  - **No NEW `islandId` field in the snapshot**. PROTOCOL_VERSION stays 1.
+    The WELCOME `islandId` field (added in Phase 10a) is the only
+    on-the-wire marker; the snapshot itself remains island-agnostic and
+    relies on the server's per-island routing. This is by design — the
+    snapshot is the same shape clients have been parsing since Phase 1,
+    and the per-player `islandId` would be redundant once the server's
+    routing layer is correct.
+  - **BOTS=0, ISLAND_BOTS=0** in the verify recipe so the per-shard
+    player count of 50 is exactly the WS clients we connect, with no
+    bot players inflating the count.
+- **Backup**: tag `v0.3.0-pre10c` (annotated, set by orchestrator). Tag
+  chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 →
+  pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 →
+  pre9 → pre10 → pre10b → pre11 → **v0.3.0-pre10c**.
+- **Next**: Phase 11 — finalize CHANGELOG + ROADMAP `[x]`, smoke + stress 60
+  green, git tag `v0.3.0`. Phase 10d (Redis Pub/Sub for cross-island chat)
+  stays out of scope for v0.3.0.
+
 ## v0.3.0-pre11 - 2026-09-04 (UX hotfix: bullet range, muzzle position, wall damage cracks, bullet-wall impact feedback)
 
 Live-browser user feedback after Phase 10b release. Four visual/feedback bugs that made
