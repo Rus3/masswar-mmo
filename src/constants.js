@@ -270,6 +270,33 @@ const RESPAWN_MASS = 50;        // respawn mass
 // Phase 6 (TZ v0.6 §10.1): respawn timer — fixed 30 s. The killPlayer
 // path stamps p.respawnAt = Date.now() + RESPAWN_DELAY_MS; the next
 // tick that finds Date.now() >= p.respawnAt calls actualRespawn().
+// ─── Phase 8: Worms (TZ v0.6 §9) ──────────────────────────────────────
+// Dune-style sand worms. 2-5 per island, spawn only on sand cells, immune
+// to player bullets, contact = instant tank death, and a periodic 30k
+// resource drop while they've actually been killing. Worms are IMMORTAL
+// in v0.3.0 (autonomous decision — see src/worm.js docblock); the
+// "5 min respawn" semantics of the TZ is reinterpreted as a per-worm
+// drop cooldown. HP is a regular Number (100 000 fits well under 2^53).
+const WORM_COUNT_MIN = 2;
+const WORM_COUNT_MAX = 5;
+const WORM_COUNT_DEFAULT = 3;
+const WORM_HP = 100000;
+const WORM_SIZE_CELLS = 4;            // 4×4 cell footprint, scout-sized
+const WORM_RADIUS_PX = (WORM_SIZE_CELLS * TILE) / 2;  // 64 px
+const WORM_SPEED_CELLS_PER_SEC = 4;
+const WORM_DETECTION_RADIUS_CELLS = 15;
+const WORM_TARGET_SWITCH_INTERVAL_MS = 500;
+const WORM_DROP_AMOUNT = 30000;
+const WORM_DROP_COOLDOWN_MS = 5 * 60 * 1000;  // 5 minutes
+// Sand tile id (Phase 8). NOTE: the TZ v0.6 §3.4 table says sand=tile 2,
+// but the v0.3.0 procedural map predates sand and uses 1=brick/2=steel/
+// 3=water/4=tree. The 99%-sand / 1%-ground map regen is a Phase 11 task
+// (and will require a wholesale tile-code refactor). For Phase 8 we
+// INTRODUCE sand as a new tile id (=5) and convert ~50% of the current
+// "empty" cells to sand; the rest stay "empty" (ground). Documented as
+// an autonomous decision in src/worm.js and CHANGELOG v0.3.0-pre8.
+const TILE_SAND = 5;
+
 const RESPAWN_DELAY_MS = 30000;
 // Phase 6 (§10.3): vault → inventory transfer rates by spawn tier.
 // spawn=1.0, factory=0.5, random=0.1. The value is applied per
@@ -325,7 +352,16 @@ const EV = {
   TELEPORT: 'teleport',
   RESOURCE_GENERATED: 'resource_generated',
   BOT_SPAWN: 'bot_spawn',
+  // Phase 8: worm ate a tank (Dune-style contact kill). Carries wormId
+  // + victimId + the drop location so the client can flash a "consumed"
+  // particle + log the kill in the HUD. The coin items themselves
+  // arrive in the regular items[] snapshot — this event is purely a
+  // notification so the client doesn't have to diff the items array.
+  WORM_KILL: 'worm_kill',
 };
+
+// ─── Phase 8: Worms (additive) ────────────────────────────────────────
+const WORM_DAMAGE_SOURCE = 'worm';   // death reason stamp for killPlayer
 
 // Input flags (bitmask)
 const INPUT = {
@@ -398,5 +434,11 @@ module.exports = {
   COIN_DENOMS, COIN_DENOM_SIZES_PX, COIN_DENOM_WEIGHTS, COIN_PICKUP_RADIUS_PX,
   COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
   COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
+  // Phase 8 (additive — worms)
+  WORM_COUNT_MIN, WORM_COUNT_MAX, WORM_COUNT_DEFAULT, WORM_HP,
+  WORM_SIZE_CELLS, WORM_RADIUS_PX,
+  WORM_SPEED_CELLS_PER_SEC, WORM_DETECTION_RADIUS_CELLS,
+  WORM_TARGET_SWITCH_INTERVAL_MS, WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
+  TILE_SAND, WORM_DAMAGE_SOURCE,
   OP, EV, INPUT, BUILD,
 };

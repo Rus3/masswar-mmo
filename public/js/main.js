@@ -28,6 +28,10 @@ const state = {
   walls: [],
   bullets: [],
   staticBricks: [],
+  // Phase 8: worms (server-authoritative; client only renders). Filled
+  // by the snapshot handler below. Each entry: { id, x, y, size, hp,
+  // killsThisCycle, nextDropAt } — same shape as src/worm.js#Worm.
+  worms: [],
   // Phase 4a: new building system — filled by net.snapshot handler.
   // Each entry: { id, kind, layer, size, gridX, gridY, px, py, owner,
   // builderTier, hp, hpMax, color, buildAt } with hp/hpMax as strings.
@@ -107,6 +111,8 @@ net.on('snapshot', (msg) => {
   state.walls = msg.walls;
   state.bullets = msg.bullets;
   state.staticBricks = msg.staticBricks || [];
+  // Phase 8: worms array (additive — old clients ignore the field).
+  state.worms = msg.worms || [];
   // Phase 4a: new building system (BigInt-hp walls/doors + flat
   // spawn/key-flag/factory). Falls back to [] on older snapshots.
   state.buildings = msg.buildings || [];

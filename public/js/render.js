@@ -8,6 +8,7 @@ import { drawBullets } from './bullet.js';
 import { drawItems } from './items.js';
 import { drawParticles } from './particle.js';
 import { drawDmgFloats } from './dmgfloats.js';
+import { drawWorms } from './worm.js';
 
 export class Renderer {
   constructor(ctx, state) {
@@ -60,6 +61,10 @@ export class Renderer {
     drawItems(ctx, this.camera, this.state);
     drawTanks(ctx, this.camera, this.state, dt);
     drawBullets(ctx, this.camera, this.state);
+    // Phase 8: worms drawn on top of tanks + bullets so the head
+    // silhouette reads over a busy scene. They layer with the
+    // particles / damage numbers (a worm eating a tank is a UI event).
+    drawWorms(ctx, this.camera, this.state);
     drawParticles(ctx, dt);
     drawDmgFloats(ctx, this.camera, dt);
   }

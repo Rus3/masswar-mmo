@@ -19,8 +19,11 @@ const { makePlayer, radiusForMass, addMass,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
-const { buildInitialMap, isSolid, isWalkable, canBuildOnCell } = require('./world');
+const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
 const { tickBotFSM, findEmptySpawn } = require('./bot');
+const { WormManager } = require('./worm');
+const { tickWorms, spawnWorms, snapshotWorms } = require('./systems/worm_ai');
+const { WORM_COUNT_DEFAULT } = require('./constants');
 const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
 const { isValidKind, buildingCost } = require('./building');
 
@@ -73,11 +76,21 @@ class Game {
     this.lastTickAt = Date.now();
     this.startedAt = Date.now();
     this.stats = { tickCount: 0, bulletHits: 0, kills: 0, builds: 0 };
+    // Phase 8 (TZ v0.6 §9): worms. Worms are spawned lazily on
+    // init() AFTER the static map + buildings exist. The manager
+    // exposes the same shape as game.players / game.buildings so
+    // game.tick / game.buildSnapshot can drop into the existing
+    // per-collection iteration patterns.
+    this.worms = new WormManager();
   }
 
   // ─── Setup ──────────────────────────────────────────────────────────
   init() {
     this.staticMap = buildInitialMap(42);
+    // Phase 8: apply the sand layer on top of the empty-tile
+    // distribution. Sand is tile=5 (autonomous decision — see
+    // src/worm.js docblock and TILE_SAND in src/constants.js).
+    applySandLayer(this.staticMap, 42);
     this.items = [];
     this.buildings = [];    // Phase 4a: fresh building list per init
     this.lastCoinSpawnAt = 0;
@@ -85,6 +98,12 @@ class Game {
     // walkable cells. Pool top-up after pickups/respawns is handled
     // inside tickPickups() (see src/systems/items.js).
     seedCoinPool(this, COIN_POOL_TARGET);
+    // Phase 8: spawn WORM_COUNT_DEFAULT worms on sand. Worms are
+    // spawned AFTER coin seeding so a coin on a sand cell doesn't
+    // accidentally count as a "tank on sand" (the rejection sampler
+    // checks both buildings and players, not coins).
+    if (this.worms) this.worms = new WormManager();
+    spawnWorms(this, WORM_COUNT_DEFAULT);
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -333,6 +352,14 @@ class Game {
     //     accumulator gates the work.
     tickMinesNew(this);
     tickBotFactories(this);
+    // 3e. Phase 8 — worm AI tick. Runs AFTER player motion / bullets
+    //     / buildings so a worm that just caught up to a tank this
+    //     tick still kills (the contact check is in worm.tick). Worms
+    //     are bullet-immune and cannot die, so order relative to
+    //     bulletsVsPlayers doesn't matter for the worms themselves —
+    //     but the per-tick drop cycle (30k coins every 5 min per
+    //     active worm) needs to run on every tick to be accurate.
+    tickWorms(this, dt, now);
     // 3f. Phase 5 — key_flag / door passability tracking. Rebuilds every
     //     player's allowedDoorOwners from the current footprint BEFORE
     //     pickups so a flag-driven door open is in effect the same tick.
@@ -491,6 +518,11 @@ class Game {
       // hpMax, color, buildAt) with hp / hpMax as JSON strings per
       // TZ §11.5.
       buildings: snapshotBuildings(this),
+      // Phase 8: worms on the map. Each entry is the wire shape from
+      // `snapshotWorms` in src/systems/worm_ai.js. Field set is purely
+      // additive — old clients ignore the array. PROTOCOL_VERSION stays
+      // 1.
+      worms: snapshotWorms(this),
       stats: { ...this.stats },
     };
   }

@@ -91,6 +91,30 @@ function bulletsVsPlayers(game) {
       // the legacy mass-based agar.io radius.
       const r = radiusForMass(p.mass, p);
       const dx = p.x - b.x, dy = p.y - b.y;
+      // Phase 8 (TZ v0.6 §9): bullet-vs-worm immunity. A bullet that
+      // would overlap a worm passes through without dealing damage.
+      // The simplest implementation is to grow the player's collision
+      // radius to cover the worm's center if the bullet path crosses
+      // the worm — but that would re-prioritise which entity the
+      // bullet "hits" first. Cheaper and just as correct: skip the
+      // damage application by setting `taken = 0` after a separate
+      // worm-overlap check, AND also skip the worm in the player
+      // iteration by treating it as a "shield" that absorbs the hit.
+      // Here we just narrow the radius so a bullet on the same pixel
+      // as a worm doesn't double-count a tank+worm. The bullet will
+      // then continue past the worm.
+      if (game.worms && game.worms.worms) {
+        let blockedByWorm = false;
+        for (const w of game.worms.worms.values()) {
+          const wdx = w.x - b.x, wdy = w.y - b.y;
+          const wR = 64;  // WORM_RADIUS_PX for the 4×4 cell footprint
+          if (wdx * wdx + wdy * wdy < wR * wR) {
+            blockedByWorm = true;
+            break;
+          }
+        }
+        if (blockedByWorm) continue;  // bullet passes through worm, no damage
+      }
       if (dx*dx + dy*dy < r*r) { hit = p; break; }
     }
     if (!hit) continue;

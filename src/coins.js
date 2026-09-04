@@ -110,8 +110,42 @@ function randomCellNear(staticMap, gx, gy, radius) {
   };
 }
 
+// Phase 8 (TZ v0.6 §9): worm drop helper. `totalAmount` is split into
+// the standard 1/10/100 denomination breakdown (largest first), then
+// one coin per unit is pushed onto `targetList` (game.items) at a small
+// random offset around (x, y). Resource type is chosen uniformly across
+// RESOURCE_TYPES so the loot is a mix. No cap on count — a 30 000 drop
+// can spawn up to 300 hundred-coins; on the seed=42 map there's plenty
+// of room, and the coin pool top-up is already per-tick-rate-limited.
+//
+// Returns the number of coins pushed. The caller (`WormManager.tick`)
+// is responsible for clamping the world bounds and emitting any events
+// — dropCoinsAt is a pure data helper.
+function dropCoinsAt(targetList, x, y, totalAmount, typeFn) {
+  if (!targetList || !Number.isFinite(totalAmount) || totalAmount <= 0) return 0;
+  const breakdown = breakIntoDenoms(totalAmount);
+  let count = 0;
+  // Largest denomination first to keep the coin count reasonable.
+  for (const denomKey of ['100', '10', '1']) {
+    const denom = Number(denomKey);
+    const n = breakdown[denomKey] || 0;
+    for (let i = 0; i < n; i++) {
+      const type = (typeof typeFn === 'function')
+        ? typeFn()
+        : RESOURCE_TYPES[Math.floor(Math.random() * RESOURCE_TYPES.length)];
+      // Spread within ±24 px so coins are pickable but distinct.
+      const ox = (Math.random() - 0.5) * 48;
+      const oy = (Math.random() - 0.5) * 48;
+      targetList.push(makeCoin(type, denom, x + ox, y + oy));
+      count++;
+    }
+  }
+  return count;
+}
+
 module.exports = {
   makeCoin, randomCoin, pickupCoin,
   breakIntoDenoms, randomCellNear,
   weightedDenom,
+  dropCoinsAt,
 };

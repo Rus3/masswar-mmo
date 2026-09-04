@@ -1,6 +1,6 @@
 // MassWar — map / world state
 const {
-  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP,
+  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP, TILE_SAND,
 } = require('./constants');
 
 // Pre-baked map: brick border + scattered brick/steel/water/tree.
@@ -94,6 +94,67 @@ function buildInitialMap(seed = 42) {
   }
 
   return { tiles, bhp, bases };
+}
+
+// Phase 8 (TZ v0.6 §9): worms spawn in sand. The v0.3.0 procedural
+// map predates sand — tiles are 0=empty, 1=brick, 2=steel, 3=water,
+// 4=tree. The TZ v0.6 §3.4 table lists 2=sand; we're not there yet
+// (Phase 11 will regen the map with the 1% ground / 99% sand split).
+// For Phase 8 we INTRODUCE sand as tile=5 (a new id) and convert
+// ~50% of the current empty cells to sand using a deterministic
+// seeded pass so the same seed gives the same sand distribution.
+// Worm spawn + movement both use this map. Sand is walkable for all
+// tank tiers (TZ §3.4), trees/empty cells stay walkable too.
+function applySandLayer(map, seed = 42) {
+  if (!map) return;
+  const r = rng((seed * 7919) | 0);  // different seed stream
+  for (let i = 0; i < map.tiles.length; i++) {
+    if (map.tiles[i] === 0 && r() < 0.5) map.tiles[i] = TILE_SAND;
+  }
+}
+
+// Phase 8 helpers — sand cell predicates + bulk-find + clamp.
+// (a) isSandCell — true iff (tx, ty) is a sand tile.
+function isSandCell(map, tx, ty) {
+  if (!map || tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) return false;
+  return map.tiles[ty * TILES_X + tx] === TILE_SAND;
+}
+
+// (b) findCellsByType — return [[tx, ty], ...] for every cell of the
+// given tile type. Used by WormManager.spawn to pick a random sand cell.
+// For a 125x93 map with ~50% of "empty" cells converted to sand, this
+// is up to ~5800 entries — fine for an init-time pass; we copy it
+// once and forget it.
+function findCellsByType(map, type) {
+  if (!map) return [];
+  const out = [];
+  for (let ty = 0; ty < TILES_Y; ty++) {
+    for (let tx = 0; tx < TILES_X; tx++) {
+      if (map.tiles[ty * TILES_X + tx] === type) out.push([tx, ty]);
+    }
+  }
+  return out;
+}
+
+// (c) clampToSand — clamp (newX, newY) so a sand-bound entity (worm)
+// doesn't leave the sand region. Tries X+Y first, then X-only, then
+// Y-only, then full-block. Returns the clamped pixel position.
+// Caller is responsible for keeping halfSize out of the math (worm
+// centers are tracked; the cell check uses tx=Math.floor(x/TILE)).
+function clampToSand(map, curX, curY, newX, newY) {
+  if (!map) return { x: newX, y: newY };
+  const curTX = Math.floor(curX / TILE);
+  const curTY = Math.floor(curY / TILE);
+  const newTX = Math.floor(newX / TILE);
+  const newTY = Math.floor(newY / TILE);
+  // Both new cells are sand → accept the move.
+  if (isSandCell(map, newTX, newTY)) return { x: newX, y: newY };
+  // Try X-only move.
+  if (isSandCell(map, newTX, curTY)) return { x: newX, y: curY };
+  // Try Y-only move.
+  if (isSandCell(map, curTX, newTY)) return { x: curX, y: newY };
+  // Blocked on both axes → don't move.
+  return { x: curX, y: curY };
 }
 
 function tileAt(map, x, y) {
@@ -249,4 +310,5 @@ function findRandomWalkableCell(map, size, maxAttempts = 200) {
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
   isWalkable, canBuildOnCell, findRandomWalkableCell,
+  applySandLayer, isSandCell, findCellsByType, clampToSand,
 };
