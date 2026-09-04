@@ -41,9 +41,9 @@
 // continue to work, and now see sub-cell motion instead of 1-cell snaps.
 const {
   GRID, TURRET_TURN_RATE, TANK_BASE_SPEED, TANK_TIERS,
-  INPUT, BUILD, BUILDING_LAYER,
+  INPUT, BUILD, BUILDING_LAYER, SAND_SPEED_MULT,
 } = require('../constants');
-const { isWater } = require('../world');
+const { isWater, isSandCell } = require('../world');
 
 // Snap `p` one cell in (dx, dy). Kept exported as a thin test helper
 // (tests/walls.js still exercises the 1-cell-snap primitive directly).
@@ -158,7 +158,13 @@ function updatePlayer(game, p, dt, now) {
 
   const tierSpeed = TANK_TIERS[p.tier]?.speed ?? 1.0;
   // Water is a 0.4× slow zone — applies to the tank's CURRENT center cell.
-  const speedMult = isWater(game.staticMap, p.px, p.py) ? 0.4 : 1;
+  // Phase 9: sand is a per-tier slow zone (TZ v0.6 §8.1). scout/light glide
+  // over sand (1.0×), medium at 0.5×, heavy at 0.2×. The two multipliers
+  // compose multiplicatively: a heavy in water+sand is 0.4 × 0.2 = 0.08×.
+  const isSand = isSandCell(game.staticMap,
+    Math.floor(p.px / GRID), Math.floor(p.py / GRID));
+  const sandMult = isSand ? (SAND_SPEED_MULT[p.tier] ?? 1.0) : 1.0;
+  const speedMult = (isWater(game.staticMap, p.px, p.py) ? 0.4 : 1) * sandMult;
   const speed = TANK_BASE_SPEED * tierSpeed * speedMult;
   p.vx = dx * speed;
   p.vy = dy * speed;

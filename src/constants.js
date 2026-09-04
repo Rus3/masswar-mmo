@@ -363,6 +363,20 @@ const EV = {
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
 const WORM_DAMAGE_SOURCE = 'worm';   // death reason stamp for killPlayer
 
+// ─── Phase 9: Sand effects (TZ v0.6 §8.1, additive) ─────────────────
+// Per-tier sand speed multiplier. scout/light glide over sand at 100%
+// (no penalty); medium slows to 50%; heavy at 20% (barely crawls).
+const SAND_SPEED_MULT = { scout: 1.0, light: 1.0, medium: 0.5, heavy: 0.2 };
+
+// Per-tier sand DOT (HP lost per second while standing on sand).
+// scout/light are immune (0); medium loses 5 HP/s; heavy loses 20 HP/s.
+const SAND_DOT_PER_SEC = { scout: 0, light: 0, medium: 5, heavy: 20 };
+
+// Death reason stamped on a player when sand DOT drains them to 0 HP.
+// Per TZ §8: "при критическом уроне танк «тонет»" — no inventory drop
+// (we bypass Game.killPlayer's 70/30 split, like the worm-kill path).
+const SAND_DAMAGE_SOURCE = 'sand';
+
 // Input flags (bitmask)
 const INPUT = {
   UP: 1,
@@ -440,5 +454,7 @@ module.exports = {
   WORM_SPEED_CELLS_PER_SEC, WORM_DETECTION_RADIUS_CELLS,
   WORM_TARGET_SWITCH_INTERVAL_MS, WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
   TILE_SAND, WORM_DAMAGE_SOURCE,
+  // Phase 9 (additive — sand speed penalty + sand DOT)
+  SAND_SPEED_MULT, SAND_DOT_PER_SEC, SAND_DAMAGE_SOURCE,
   OP, EV, INPUT, BUILD,
 };
