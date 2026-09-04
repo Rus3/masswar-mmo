@@ -50,7 +50,11 @@ setTimeout(async () => {
     if (!health.ok) throw new Error('health not ok');
 
     // 3. WS connect + join + receive welcome + receive 1 snapshot
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    // Phase 10a: route to the 'main' island explicitly. Without the
+    // query param the server still works (default = pickLeastLoaded),
+    // but we pin the smoke test to a known island to make the contract
+    // explicit.
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?island=main`);
     const got = { welcome: false, snapshot: 0, full: false, closed: false };
     await new Promise((resolve, reject) => {
       const tmo = setTimeout(() => reject(new Error('timeout')), 8000);
@@ -78,7 +82,7 @@ setTimeout(async () => {
     // Phase 1: capture the first snapshot's player list and verify the
     // new grid-movement fields are present and sane. Old clients don't
     // read these fields; the server emits them additively.
-    const ws2 = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    const ws2 = new WebSocket(`ws://127.0.0.1:${PORT}/ws?island=main`);
     let firstSnapshotPlayers = null;
     await new Promise((resolve, reject) => {
       const tmo = setTimeout(() => reject(new Error('snapshot timeout')), 8000);

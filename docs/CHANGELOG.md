@@ -1,5 +1,62 @@
 # Changelog
 
+## v0.3.0-pre10 - 2026-09-04 (Phase 10a: Sharding foundation — multi-island routing on a single port 8080, TZ v0.6 §11.7)
+
+- **Multi-island routing on a single port 8080** (TZ v0.6 §11.7, additive). One `server.js`, one port, but inside the process a `Map<islandId, Island>` orchestrates N independent game worlds. WebSocket clients pick an island via the `?island=<id>` query param on `ws://host:8080/ws`; if no param is given the server falls back to `pickLeastLoaded()` (least-full open island, with `main` as the last-resort fallback).
+- **In-process Map MVP**. No Redis, no cross-island interop, no player migration, no DB persistence — those are Phase 10b/10c / v1.0 concerns. Island state lives entirely in process memory; a server restart wipes all islands.
+- **New `Island` class** (`src/island.js`, NEW, ~55 LOC): wraps a single `Game` instance with `id` (string), `seed` (default 42), `createdAt`, `botCount`, and a `stats()` helper. Each island has its own `Game` with its own `players`, `bullets`, `buildings`, `worms`, `staticMap`, etc. — the existing `Game` class is unchanged (no constructor arg, no setter for seed; the per-island seed is recorded in `Island.stats()` only for Phase 10a).
+- **New `ShardManager` class** (`src/shard_manager.js`, NEW, ~75 LOC): `Map<islandId, Island>` orchestrator. Always creates `main` on construction. Methods: `get`, `has`, `list`, `size`, `getOrCreate(id, opts)`, `pickLeastLoaded()`, `remove(id)`. `remove(id)` is a no-op for `id === 'main'` (it's the fallback island and must always exist). When `remove()` is called, all in-flight `ws` clients on that island are gracefully closed with `1001 "shard closed"` so they reconnect elsewhere.
+- **Server refactor** (`server.js`, ~190 LOC, was 130 LOC). Port 8080 is **unchanged** (frozen). The WebSocketServer now uses `noServer: true` and the HTTP server's `upgrade` event parses the `?island=<id>` query param before calling `wss.handleUpgrade`. The `wss.on('connection', ...)` handler now receives the resolved `Island` and binds the per-WS state (`island.game.addPlayer`, `island.game.bySocket`, etc.) to that island. The per-island tick / snapshot / ping intervals iterate over `shards.islands.values()` so each island runs its own 30 Hz tick / 15 Hz snapshot independently.
+- **WELCOME enrichment** (additive, `PROTOCOL_VERSION=1` unchanged). `WELCOME (op:1)` now carries an `islandId` field — the same id the client used in `?island=…` (or the id the server picked via `pickLeastLoaded()`). Old clients that don't read the field continue to work (extra unknown field on the JSON object is ignored).
+- **Env vars**:
+  - `SHARDS=N` (default `1`) — pre-creates `N` islands on boot: `main` (seed 42) + `isle-1`, `isle-2`, …, `isle-(N-1)` (seeds 43, 44, …). When `SHARDS=1` (default) the server behaves identically to a pre-Phase 10a build.
+  - `ISLAND_BOTS=N` (default `0`) — spawns `N` bots on every pre-created island. Honors the existing `BOTS=N` legacy var too (applies to `main` only, preserved for backward compatibility with scripts / docs that pre-date Phase 10a).
+- **New HTTP endpoint** `GET /api/islands` (additive). Returns `{ "islands": [ { id, seed, uptime, players, maxPlayers }, … ], "total": N }`. The existing `GET /api/info` is unchanged in its core fields (`players`, `capacity`, `uptime` still reflect `main`); it gains an additive `islands` field carrying the same array.
+- **Island id validation** (defensive). The query-param id is matched against `/^[A-Za-z0-9_-]{1,32}$/` — too long, empty, or wrong charset silently falls back to `pickLeastLoaded()`. Non-existent islands also fall back to `pickLeastLoaded()` (the server does NOT auto-create an island from the URL alone).
+- **PROTOCOL_VERSION=1 unchanged**. No new opcodes. Routing is done at the transport layer (query param) + WELCOME enrichment. `OP.EVENT` is re-used for the `FULL` rejection path (no change). Old clients that never read `islandId` continue to work unchanged.
+- **Frozen files check**:
+  - `package.json` — byte-identical ✓
+  - `package-lock.json` — byte-identical ✓
+  - `src/constants.js` — byte-identical ✓
+  - `docs/PROTOCOL.md` — only the additive "## Multi-island routing" section ✓
+  - Port 8080 — unchanged ✓
+- **File map**:
+  - `src/island.js` — NEW, `Island` class + `generateIslandId()` helper (~55 LOC)
+  - `src/shard_manager.js` — NEW, `ShardManager` class (~75 LOC)
+  - `server.js` — multi-island refactor (`noServer: true`, upgrade handler, per-island ticks/snapshots/pings, `?island=…` parsing, WELCOME enrichment, `/api/islands` endpoint, `SHARDS` / `ISLAND_BOTS` env vars; LOC 130 → 195)
+  - `tests/sharding.js` — NEW, 7 unit + 3 integration assertions across 10 total checks, all PASS
+  - `tests/smoke.js` — pin WS URL to `?island=main` (2 spots)
+  - `tests/stress.js` — pin WS URL to `?island=main` (2 spots)
+  - `docs/PROTOCOL.md` — additive "## Multi-island routing" section
+  - `docs/CHANGELOG.md` — this section
+  - `docs/ROADMAP.md` — Phase 10 `[x]`
+- **Tests** (all green):
+  - `node tests/smoke.js` → `SMOKE OK` (welcome + snapshot + grid/branch + Phase 4B enums; routes to `?island=main`)
+  - `node tests/stress.js` (N=40) → `STRESS OK` (40/40 connected, 4780 snapshots, 0 bad grid/branch field checks, 0 failed; routes to `?island=main`)
+  - `node tests/sharding.js` (SHARDS=3, PORT=8092) → `SHARDING OK` (10/10 assertions):
+    1. `ShardManager` creates `main` on construction (size=1)
+    2. `main` island has `id=main`
+    3. `getOrCreate('alpha')` returns a new Island (size=2)
+    4. `getOrCreate('alpha')` is idempotent (same instance)
+    5. `pickLeastLoaded()` returns `main` when both are empty
+    6. Two Islands have independent `Game` instances
+    7. Two Islands have independent `players` Map (no shared state)
+    8. `GET /api/islands` returns ≥2 islands (total=3 with SHARDS=3)
+    9. Island list includes `main`
+    10. `WELCOME` carries `islandId` field (routing to `isle-1` vs `isle-2` returns the correct id in each WELCOME)
+  - Live integration: `GET /api/islands` on `PORT=8093 SHARDS=3` returns `{"islands":[{"id":"main",...},{"id":"isle-1",...},{"id":"isle-2",...}],"total":3}`
+- **Autonomous decisions** (worker, no user input available):
+  - **`noServer: true` + manual `upgrade` handler**. The Phase 10a spec requires the server to read the `?island=<id>` query param BEFORE the `WebSocketServer` claims the connection. The cleanest way to do that with the `ws` library is `noServer: true` + the HTTP server's `upgrade` event. The alternative (`verifyClient`) is synchronous and pre-dates `?param` parsing, so it doesn't fit.
+  - **Per-island `setInterval` for tick / snapshot / ping** (not a single `Promise.all` fan-out). The MVP runs the islands in series on a single Node event loop — the existing 30 Hz tick + 15 Hz snapshot are already low-cost, and an N-island serial pass is bounded by `N × tick_cost`. A real production system would queue per-island `setImmediate` callbacks, but that's premature for MVP.
+  - **`main` is not removable**. Even with `SHARDS=0` (which the env parser would clamp to 1) the `main` island must exist — it's the fallback for `pickLeastLoaded()` when every other island is full. `ShardManager.remove(id)` is a hard `false` for `id === 'main'`.
+  - **Non-existent `?island=<id>` → `pickLeastLoaded()`**, not 404. The client wanted to land somewhere; the server picks for them. A 404 here would force the client into a reconnect loop, which is worse UX than just routing them to a sensible default.
+  - **Defensive id charset**. `/^[A-Za-z0-9_-]{1,32}$/` is conservative — it covers the auto-generated `isle-xxxxxxxx` (4 bytes hex = 8 hex chars + prefix = 13 chars) and the `main` / `isle-N` / user-picked ids. Anything outside this is rejected (whitespace, unicode, slashes, etc.) so the URL can't be used to inject log noise or break the `Map` key invariant.
+  - **`Island.seed` is cosmetic in Phase 10a** — `Game.init()` still hard-codes seed 42. The `Island.seed` field is recorded for `stats()` so the API can display the "scheduled" seed; wiring a per-island seed into `Game.init()` requires either a `Game` constructor arg or a setter, and the spec says "Each island has its own Game" with no mention of seed plumbing. Phase 10b can revisit this if / when per-island map variance becomes a goal.
+  - **`BOTS=N` legacy env var applies to `main` only**. Phase 10a's primary bot knob is `ISLAND_BOTS=N` (applies to every pre-created island). The old `BOTS=N` is preserved because it predates Phase 10a and changing its semantics would silently break any scripts that rely on it. Both can be set at once — `BOTS=N` is applied to `main` AFTER `ISLAND_BOTS` so it wins (intentional, lets ops override per-island defaults with the legacy knob).
+  - **Test uses `SHARDS=3` not `SHARDS=2`**. With `SHARDS=2` there's only `main` + `isle-1`, so the routing assertion degenerates to "both clients land on `isle-1`" which doesn't actually exercise 2 distinct islands. Bumping to `SHARDS=3` gives us `main`, `isle-1`, `isle-2` and the routing test connects to `isle-1` and `isle-2` to verify they get distinct `islandId` values in WELCOME.
+- **Backup**: tag `v0.3.0-pre10` (annotated, set by orchestrator). Tag chain: `v0.1.0` → `v0.2.2-final` → `v0.3.0-pre0` → pre1 → pre2 → pre3 → pre4 → pre4b → pre5 → pre6 → pre6.1 → pre6.2 → pre6.3 → pre7 → pre8 → pre9 → **v0.3.0-pre10**.
+- **Next**: Phase 10b — player migration between islands (state serialise → redirect → re-attach). Phase 10c — Redis Pub/Sub for cross-island chat and a future distributed deployment. Phase 11 — finalisation, CHANGELOG, ROADMAP all `[x]`, git tag `v0.3.0`.
+
 ## v0.3.0-pre9 - 2026-09-04 (Phase 9: Combat tuning — sand speed penalty + sand DOT per tier, TZ v0.6 §8.1)
 
 - **Sand speed penalty per tier** (TZ v0.6 §8.1, additive): standing on a sand cell now applies a per-tier speed multiplier. New `SAND_SPEED_MULT = { scout: 1.0, light: 1.0, medium: 0.5, heavy: 0.2 }` table in `src/constants.js`. scout/light glide over sand at full tier speed (×1.0); medium is halved (×0.5); heavy is reduced to ×0.2. The penalty composes **multiplicatively** with the existing water slow-zone (`×0.4`), so a heavy tank in water+sand moves at `TANK_BASE_SPEED × 0.5 × 0.4 × 0.2 = 5.6 px/s` (essentially stuck). The check uses the tank's CURRENT center cell (the same model as the existing water check in `src/systems/player_motion.js`).

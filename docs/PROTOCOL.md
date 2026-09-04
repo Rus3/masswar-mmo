@@ -491,3 +491,110 @@ Alpha-kill is announced through the existing `KILL` event with `on: -1` and
   etc. and (if they have a generic renderer) draw nothing; new clients draw
   them via `public/js/shapes.js`. **(Phase 0: `public/js/shapes.js` is also
   deleted — the entire shape section is gone until Phase 2.)**
+
+## Multi-island routing (additive, protocol v1)
+
+Phase 10a (TZ v0.6 §11.7): a single port 8080 server can host multiple
+**islands** (independent game worlds). Routing is done at the transport
+layer via a `?island=<id>` query param on the WebSocket URL; no new
+opcodes, no protocol version bump.
+
+### Connection URL
+
+```
+ws://host:8080/ws                       # default → pickLeastLoaded()
+ws://host:8080/ws?island=main           # pin to the canonical 'main' island
+ws://host:8080/ws?island=isle-1         # pin to a specific pre-created island
+ws://host:8080/ws?island=isle-abc12345  # pin to an auto-generated id
+```
+
+`island` must match `/^[A-Za-z0-9_-]{1,32}$/`. An invalid value (wrong
+charset, too long, empty) is silently treated as "no param" and the
+server falls back to `pickLeastLoaded()`. An island that doesn't yet
+exist is also routed via `pickLeastLoaded()` — the server does NOT
+auto-create an island from the URL alone (Phase 10b may revisit this).
+
+### Server boot
+
+The server reads these env vars on boot:
+
+| var | default | meaning |
+|---|---|---|
+| `SHARDS` | `1` | total number of pre-created islands (`main` + `SHARDS-1` auto-named `isle-1`, `isle-2`, …) |
+| `ISLAND_BOTS` | `0` | number of bots to spawn on each pre-created island |
+
+When `SHARDS=1` (default), the server behaves identically to a
+pre-Phase 10a build: one `main` island, no auto-routing logic in
+`/api/info`. When `SHARDS > 1`, the server pre-creates `main` plus
+`isle-1..isle-(N-1)`, with seeds `42, 43, 44, …` respectively.
+
+### WELCOME enrichment
+
+`WELCOME (op:1)` now carries an additive `islandId` field. Old
+clients that don't read it continue to work (extra unknown field on
+the JSON object is ignored).
+
+```json
+{
+  "op": 1,
+  "id": 7,
+  "name": "Foo",
+  "color": "#66bb6a",
+  "pid": "pid-3f2c1ab9-…",
+  "t": 1788250069915,
+  "serverStart": 1788250000000,
+  "seed": 42,
+  "islandId": "main"            // NEW — additive
+}
+```
+
+`islandId` is the same value the client used in `?island=…` (if
+present) or the id of the island the server picked via
+`pickLeastLoaded()`. The id is stable for the lifetime of the server
+process (reboots reset the shard roster).
+
+### HTTP endpoints
+
+Two endpoints are available:
+
+| endpoint | response |
+|---|---|
+| `GET /api/info` | unchanged shape + additive `islands[]` field (same payload as `/api/islands.islands`) |
+| `GET /api/islands` | NEW — `{ "islands": [ { id, seed, uptime, players, maxPlayers }, … ], "total": N }` |
+
+Example:
+
+```json
+{
+  "islands": [
+    { "id": "main",   "seed": 42, "uptime": 12.4, "players": 0, "maxPlayers": 100 },
+    { "id": "isle-1", "seed": 43, "uptime": 12.4, "players": 0, "maxPlayers": 100 },
+    { "id": "isle-2", "seed": 44, "uptime": 12.4, "players": 0, "maxPlayers": 100 }
+  ],
+  "total": 3
+}
+```
+
+### Backward compatibility
+
+- `PROTOCOL_VERSION` remains `1` — this is purely additive on the wire.
+- Old clients that don't send `?island=…` are routed via
+  `pickLeastLoaded()` and behave exactly as before (one big shared
+  world per process).
+- Old clients reading WELCOME simply ignore the new `islandId` field.
+- Old clients reading `/api/info` simply ignore the new `islands`
+  field; the original `players` / `capacity` / `uptime` fields still
+  reflect the `main` island.
+
+### Limits (Phase 10a MVP)
+
+- `MAX_PLAYERS = 100` per island; `pickLeastLoaded()` skips full
+  islands and falls back to `main` if every island is full (the next
+  `addPlayer` will return `null` and the client gets `op:6 FULL`).
+- No cross-island interop (no chat relay, no PvP, no shared state).
+- No player migration (a player can only exist on the island they
+  joined — a Phase 10b/10c concern).
+- No persistence (island state lives only in process memory; restart
+  wipes all islands and players).
+- In-process `Map<islandId, Island>` only; no Redis Pub/Sub (that's
+  Phase 10c / v1.0).

@@ -28,7 +28,10 @@ async function main() {
   for (let i = 0; i < N; i++) names.push(`Bot${i}`);
 
   for (let i = 0; i < N; i++) {
-    const ws = new WebSocket(`ws://${HOST}:${PORT}/ws`);
+    // Phase 10a: pin to the 'main' island so the stress test exercises a
+    // single, known shard (the old behaviour with no param would still
+    // route to main via pickLeastLoaded, but we make the contract explicit).
+    const ws = new WebSocket(`ws://${HOST}:${PORT}/ws?island=main`);
     const c = { ws, name: names[i], id: null, snapshots: 0, peers: new Set(), errors: [], gridChecked: 0, gridBad: 0, branchChecked: 0, branchBad: 0 };
     clients.push(c);
     await new Promise((res) => {
@@ -178,7 +181,7 @@ async function main() {
   // was a bug — it silently resolved without doing the check. We now
   // always open a fresh WS for the GridCheck.
   await new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://${HOST}:${PORT}/ws`);
+    const ws = new WebSocket(`ws://${HOST}:${PORT}/ws?island=main`);
     const tmo = setTimeout(() => {
       try { ws.close(); } catch {}
       reject(new Error('grid check: no snapshot in 5s'));
