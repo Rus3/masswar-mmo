@@ -1,8 +1,8 @@
 // MassWar — input handler (mouse + keyboard)
-import { INPUT, BUILD } from './constants.js';
+import { INPUT, BUILD, AMMO_DEFAULT_TYPE } from './constants.js';
 
 export class Input {
-  constructor(canvas, { onToggle } = {}) {
+  constructor(canvas, { onToggle, onAmmo } = {}) {
     this.canvas = canvas;
     this.keys = new Set();
     this.mouseX = 0; this.mouseY = 0;
@@ -12,11 +12,16 @@ export class Input {
     // diep.io-style auto-fire toggle (E key). Re-emitted every INPUT frame so
     // the server picks up the latest value without waiting for a keypress.
     this.autoFire = false;
+    // v0.3.0-pre14: ammo type selection (green/blue/red). Stored
+    // client-side; sent to the server with each INPUT frame in the
+    // `a` field. Default = 'green'.
+    this.ammoType = AMMO_DEFAULT_TYPE;
     // Optional callback fired after a toggle hotkey flips a persistent flag
-    // (currently only autoFire). The host (main.js) uses it to flush an
-    // immediate INPUT frame so the server sees the change without waiting
+    // (currently autoFire or ammoType). The host (main.js) uses it to flush
+    // an immediate INPUT frame so the server sees the change without waiting
     // for the next RAF tick (~16 ms).
     this.onToggle = typeof onToggle === 'function' ? onToggle : null;
+    this.onAmmo = typeof onAmmo === 'function' ? onAmmo : null;
     this._bound = {
       keydown: this._onKeyDown.bind(this),
       keyup: this._onKeyUp.bind(this),
@@ -26,6 +31,15 @@ export class Input {
       blur: () => this.keys.clear(),
       contextmenu: (e) => e.preventDefault(),
     };
+  }
+  // v0.3.0-pre14: set the current ammo type. Called by the HUD
+  // button click and by hotkey handlers. Triggers onAmmo so the
+  // host can flush an immediate INPUT frame.
+  setAmmoType(t) {
+    if (t !== 'green' && t !== 'blue' && t !== 'red') return;
+    if (this.ammoType === t) return;
+    this.ammoType = t;
+    if (this.onAmmo) this.onAmmo();
   }
   attach() {
     this.enabled = true;
@@ -67,6 +81,12 @@ export class Input {
       this.enabled = false;
       return;
     }
+    // v0.3.0-pre14: ammo-type hotkeys (G/H/J on the home row,
+    // ergonomic and out of the way of WASD/build hotkeys). Flush
+    // an immediate INPUT frame via onAmmo.
+    if (k === 'KeyG') { e.preventDefault(); this.setAmmoType('green'); return; }
+    if (k === 'KeyH') { e.preventDefault(); this.setAmmoType('blue');  return; }
+    if (k === 'KeyJ') { e.preventDefault(); this.setAmmoType('red');   return; }
     // build mode toggle (Tab)
     if (k === 'Tab') {
       e.preventDefault();

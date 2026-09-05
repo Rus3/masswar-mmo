@@ -14,10 +14,11 @@ const {
   RESPAWN_DELAY_MS,
   TANK_TIERS,
   INPUT, EV, OP,
+  AMMO_TYPES, AMMO_STATS, AMMO_DEFAULT_TYPE,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
-  damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade } = require('./player');
+  damageForTier, rangeForTierPx, tryAutoUpgrade } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
@@ -243,6 +244,13 @@ class Game {
     // diep.io-style auto-fire toggle (bit 7 of INPUT). Server is authoritative:
     // we store the latest bit from the client and use it in combat step.
     player.autoFire = !!(input.flags & INPUT.AUTO_FIRE);
+    // v0.3.0-pre14: ammo type switch. `input.a` is one of
+    // 'green' | 'blue' | 'red' (string) or undefined (no change).
+    // Server stores the latest selection; the combat step applies
+    // auto-switch if the type is empty. Bots ignore (always green).
+    if (typeof input.a === 'string' && !player.bot) {
+      if (AMMO_STATS[input.a]) player.ammoType = input.a;
+    }
   }
 
   // ─── Build / fire ───────────────────────────────────────────────────
@@ -298,12 +306,43 @@ class Game {
 
   tryFire(player, now) {
     if (!player || !player.alive) return false;
-    if (now - player.lastShotAt < 1000 / FIRE_RATE_HZ) return false;
-    // Phase 3: resource cost = 1 unit of any type (TZ v0.6 §4.3).
-    // Bots have infinite ammo (TZ §9.1) and skip the consume step.
+    // v0.3.0-pre14: ammo system. Resolve the effective ammo type
+    // (with auto-switch) BEFORE the fire-rate check so the cooldown
+    // matches the resolved type. Bots always fire green and skip the
+    // inventory cost.
+    let ammoType = (player.bot || !player.ammo)
+      ? 'green'
+      : (player.ammoType || AMMO_DEFAULT_TYPE);
     if (!player.bot) {
-      if (!consumeResourceForShot(player)) return false;
+      // Auto-switch: if the selected type is empty (and not the
+      // free-fallback 'black'), pick the type with the most ammo.
+      const inv = player.ammo;
+      if (ammoType !== 'black' && (inv[ammoType] || 0) <= 0) {
+        let best = null, bestN = -1;
+        for (const t of AMMO_TYPES) {
+          const n = inv[t] || 0;
+          if (n > bestN) { bestN = n; best = t; }
+        }
+        if (best && bestN > 0) {
+          ammoType = best;
+          player.ammoType = best;  // publish to snapshot
+        } else {
+          ammoType = 'black';  // all empty → free fallback
+          player.ammoType = 'black';
+        }
+      }
+      // Cost check. Bots don't pay; black is free.
+      const stats = AMMO_STATS[ammoType];
+      if (stats.cost > 0) {
+        if ((inv[ammoType] || 0) < stats.cost) return false;  // edge: race
+        inv[ammoType] -= stats.cost;
+      }
     }
+    const stats = AMMO_STATS[ammoType];
+    // Effective fire rate = base × ammo multiplier. Bots use the
+    // green-ammo cooldown (3× the legacy 8/s = 24/s).
+    const effectiveFireHz = FIRE_RATE_HZ * stats.fireMult;
+    if (now - player.lastShotAt < 1000 / effectiveFireHz) return false;
     player.lastShotAt = now;
     // Phase 4b: combat-lock tracking. The teleport step refuses to warp
     // any player who fired a shot within the last TELEPORT_COMBAT_LOCK_MS
@@ -322,12 +361,12 @@ class Game {
     const mx = player.x + Math.cos(player.turret) * muzzleOffset;
     const my = player.y + Math.sin(player.turret) * muzzleOffset;
     // Phase 3: tier-locked damage + range (with branch multiplier for
-    // 3×3 light tanks). Legacy `damageFromMass` is kept for the
-    // shape / mass-based AI in src/bot.js (if/when it gets added back)
-    // but is no longer called from `tryFire`.
-    const dmg = damageForTier(player.tier, player.branch);
-    const rangePx = rangeForTierPx(player.tier, player.branch);
-    this.bullets.push(makeBullet(player, mx, my, player.turret, dmg, undefined, rangePx));
+    // 3×3 light tanks). v0.3.0-pre14: ammo multipliers scale these.
+    const baseDmg = damageForTier(player.tier, player.branch);
+    const baseRange = rangeForTierPx(player.tier, player.branch);
+    const dmg = Math.round(baseDmg * stats.dmgMult);
+    const rangePx = Math.round(baseRange * stats.rangeMult);
+    this.bullets.push(makeBullet(player, mx, my, player.turret, dmg, undefined, rangePx, ammoType));
     // Recoil REMOVED: smooth pixel motion now handles positional pushback
     // naturally (the collision step absorbs any negative impulse). Kept
     // here as a TODO marker — Phase 11 cleanup can delete the
@@ -485,6 +524,14 @@ class Game {
         allowedDoorOwners: p.allowedDoorOwners
           ? Array.from(p.allowedDoorOwners)
           : [],
+        // v0.3.0-pre14: ammo system. `ammo` is {green, blue, red}
+        // integer counts. `ammoType` is the player's current selection
+        // (one of 'green' | 'blue' | 'red'). The client uses these to
+        // render the ammo HUD and the 3 selection buttons.
+        ammo: p.ammo
+          ? { green: p.ammo.green || 0, blue: p.ammo.blue || 0, red: p.ammo.red || 0 }
+          : { green: 0, blue: 0, red: 0 },
+        ammoType: p.ammoType || 'green',
       });
     }
     const items = this.items.map(it => {

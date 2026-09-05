@@ -115,15 +115,13 @@ export function drawWorld(ctx, camera, state) {
       ctx.fillRect(sx, sy, TILE, TILE);
       // tile-specific detail
       if (t === 0) {
-        // v0.3.0-pre14: hard-ground hatch — two diagonal lines per
-        // cell to suggest "tilled earth". Keeps the visual distinct
-        // from sand (flat #d2b48c background outside the map).
-        ctx.strokeStyle = 'rgba(101, 67, 33, 0.45)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx + 0.5, sy + 0.5); ctx.lineTo(sx + TILE - 0.5, sy + TILE - 0.5);
-        ctx.moveTo(sx + TILE - 0.5, sy + 0.5); ctx.lineTo(sx + 0.5, sy + TILE - 0.5);
-        ctx.stroke();
+        // v0.3.0-pre14: hard-ground solid saddle brown. The previous
+        // diagonal hatch was removed because at 0.5x world scale the
+        // 1px lines became sub-pixel-width and anti-aliased differently
+        // every frame as the camera lerped — producing visible strobing
+        // (photosensitive-epilepsy hazard). A solid fill is faster AND
+        // safer; the visual difference between tile 0 and sand 5 is
+        // still clear (dark brown vs tan).
       } else if (t === 1) {
         // brick detail
         ctx.strokeStyle = '#6b3a1f';
@@ -182,16 +180,22 @@ export function drawWorld(ctx, camera, state) {
 }
 
 // Overlay server-authoritative brick HP/visual states on top of the local map.
-// Called AFTER drawWorld. For each brick in state.staticBricks:
-//   - ratio >= 0.66: full brick (re-paint with normal color + standard detail)
-//   - 0.33 <= ratio < 0.66: cracked (darker + small crack lines)
-//   - ratio < 0.33: critical (very dark + large cracks)
-// Bricks that are alive server-side but the local map has empty (race) —
-//   we don't paint anything; the next drawWorld tick will fix it.
+// Called AFTER drawWorld. v0.3.0-pre14 optimisation: SKIP undamaged
+// bricks entirely — the local map (drawWorld) already paints them in
+// the normal brick color with the standard outline. Only damaged
+// bricks (HP < maxHp) need a redraw to show the damage cracks. This
+// is a massive perf win: with ~1000 alive bricks in the visible
+// region, only the ~10..50 damaged ones get touched per frame.
+// At 0.5x world scale the previous full-redraw was visible as a
+// stutter on weak GPUs; this brings the per-frame brick work to
+// near-zero in the common case.
 export function drawStaticBricks(ctx, camera, state) {
   const bricks = state.staticBricks;
   if (!bricks || !bricks.length) return;
   for (const b of bricks) {
+    // v0.3.0-pre14 perf: skip undamaged bricks (local map already
+    // shows them as full HP). This is the single biggest win.
+    if (typeof b.hp === 'number' && typeof b.maxHp === 'number' && b.hp >= b.maxHp) continue;
     const sx = b.tx * TILE - camera.x;
     const sy = b.ty * TILE - camera.y;
     if (sx + TILE < 0 || sy + TILE < 0 || sx > camera.viewW || sy > camera.viewH) continue;

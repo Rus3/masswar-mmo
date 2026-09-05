@@ -9,6 +9,7 @@ const {
   BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_TYPES,
   BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE,
   RESOURCE_TYPES, RESOURCE_PER_SHOT, EV,
+  AMMO_INITIAL_INVENTORY, AMMO_DEFAULT_TYPE,
 } = require('./constants');
 
 let _id = 0;
@@ -162,6 +163,16 @@ function makePlayer(name, pid) {
     // (see src/systems/doors.js#tickDoors) so leaving the flag re-locks
     // the doors. Initialised lazily to an empty Set for legacy players.
     allowedDoorOwners: new Set(),
+    // v0.3.0-pre14: ammo system. 3 colour-coded ammo types with
+    // per-type fire rate / damage / range / cost (see AMMO_STATS).
+    // ammoType is the player's current selection (one of 'green',
+    // 'blue', 'red'). When the selected type is empty, the server
+    // auto-switches to the type with the most ammo (and updates
+    // ammoType in the snapshot). When ALL three are empty the tank
+    // fires "black" bullets (free, weak, close, slow). Bots use
+    // 'green' and skip the cost check.
+    ammo: { ...AMMO_INITIAL_INVENTORY },
+    ammoType: AMMO_DEFAULT_TYPE,
   };
 }
 

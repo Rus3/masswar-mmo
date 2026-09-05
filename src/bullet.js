@@ -1,5 +1,5 @@
 // MassWar — bullet / projectile
-const { BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT } = require('./constants');
+const { BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT, AMMO_BULLET_COLORS, AMMO_BULLET_RADIUS } = require('./constants');
 
 let _id = 0;
 const nextId = () => ++_id;
@@ -9,12 +9,27 @@ const nextId = () => ++_id;
 // to the pixel distance and `stepBullet` culls the bullet as soon as
 // it has travelled that far. When omitted, the legacy time-based
 // lifetime still applies (mass-based AI / shape bullets).
-function makeBullet(owner, x, y, angle, dmg, hp, rangePx) {
+//
+// v0.3.0-pre14: `ammoType` (optional) carries the colour/radius of
+// the ammo kind the bullet was fired from. Server passes the
+// post-auto-switch type (e.g. 'green' / 'blue' / 'red' / 'black')
+// from Game.tryFire. The client uses it to render the bullet in
+// the corresponding colour and size.
+function makeBullet(owner, x, y, angle, dmg, hp, rangePx, ammoType) {
   const stamina = (typeof hp === 'number' && hp > 0) ? hp : BULLET_HP_DEFAULT;
+  const ammoKind = (typeof ammoType === 'string' && AMMO_BULLET_COLORS[ammoType])
+    ? ammoType : null;
   const b = {
     id: nextId(),
     owner: owner.id,
     ownerColor: owner.color,
+    // v0.3.0-pre14: visual fields. ammoType drives the renderer's
+    // fill (AMMO_BULLET_COLORS) and radius (AMMO_BULLET_RADIUS).
+    // Falls back to owner.color / BULLET_RADIUS for legacy shape
+    // bullets and any caller that omits ammoType.
+    ammoType: ammoKind,
+    color: ammoKind ? AMMO_BULLET_COLORS[ammoKind] : owner.color,
+    radius: ammoKind ? AMMO_BULLET_RADIUS[ammoKind] : BULLET_RADIUS,
     x, y,
     vx: Math.cos(angle) * BULLET_SPEED,
     vy: Math.sin(angle) * BULLET_SPEED,

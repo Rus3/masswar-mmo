@@ -41,7 +41,7 @@ const state = {
   alive() { const m = this.me(); return m && m.alive; },
 };
 
-const input = new Input(canvas, { onToggle: () => sendInputNow() });
+const input = new Input(canvas, { onToggle: () => sendInputNow(), onAmmo: () => sendInputNow() });
 const net = new Net();
 const hud = new HUD(state);
 const renderer = new Renderer(ctx, state);
@@ -104,6 +104,9 @@ net.on('welcome', (msg) => {
   hideMigrationOverlay();
   reconnect.onConnected();
   input.attach();
+  // v0.3.0-pre14: wire ammo panel button clicks to the input
+  // module. After wire, show() attaches the click handlers.
+  hud.wireAmmoPanel((t) => input.setAmmoType(t));
   hud.show();
 });
 
@@ -149,8 +152,8 @@ const MUZZLE_FLASH_MIN_INTERVAL = 0.125; // match server fire rate (8/s)
 let _lastMuzzleAt = 0;
 
 // Flush the current input frame immediately to the server. Used by toggle
-// hotkeys (e.g. auto-fire E) so the new state reaches the server without
-// waiting for the next RAF tick.
+// hotkeys (e.g. auto-fire E, ammo-type G/H/J) so the new state reaches the
+// server without waiting for the next RAF tick.
 function sendInputNow() {
   const me = state.me();
   if (!me || !me.alive) return;
@@ -161,8 +164,9 @@ function sendInputNow() {
   // the server receives the same world pixel as before pre14.
   const wx = m.x / renderer.worldScale + renderer.camera.x;
   const wy = m.y / renderer.worldScale + renderer.camera.y;
-  net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode });
+  net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode, a: input.ammoType });
   me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
+  me.lastAmmoType = input.ammoType;
 }
 
 function inputLoop() {
@@ -172,9 +176,11 @@ function inputLoop() {
     const m = input.mouse();
     const wx = m.x / renderer.worldScale + renderer.camera.x;
     const wy = m.y / renderer.worldScale + renderer.camera.y;
-    if (flags !== me.lastFlags || wx !== me.lastMx || wy !== me.lastMy) {
-      net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode });
+    if (flags !== me.lastFlags || wx !== me.lastMx || wy !== me.lastMy
+        || input.ammoType !== me.lastAmmoType) {
+      net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode, a: input.ammoType });
       me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
+      me.lastAmmoType = input.ammoType;
     }
     if (flags & INPUT.FIRE) {
       audio.playShot();

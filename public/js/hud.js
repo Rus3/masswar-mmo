@@ -9,7 +9,27 @@ export class HUD {
     this.events = []; // [{ text, t, color }]
   }
   show() {
-    // nothing to show globally; subclasses handle per-state
+    // v0.3.0-pre14: wire up the ammo panel buttons. The click handler
+    // delegates to the input module via a callback supplied by main.js
+    // (Input.setAmmoType). Falls back to a no-op if main.js hasn't
+    // installed the callback (e.g. during tests).
+    if (this._setAmmoType && !this._ammoPanelWired) {
+      for (const t of ['green', 'blue', 'red']) {
+        const btn = $('ammo-' + t);
+        if (btn) {
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            this._setAmmoType(t);
+          });
+        }
+      }
+      this._ammoPanelWired = true;
+    }
+  }
+  // Public: install the setAmmoType function. Called by main.js
+  // after the Input instance is created.
+  wireAmmoPanel(setAmmoType) {
+    this._setAmmoType = setAmmoType;
   }
   update() {
     const me = this.state.me();
@@ -91,6 +111,24 @@ export class HUD {
       const gx = Math.floor(me.x / 32);
       const gy = Math.floor(me.y / 32);
       coords.textContent = `${gx}:${gy}`;
+    }
+
+    // v0.3.0-pre14: ammo panel — update counts + active class. The
+    // server publishes the post-auto-switch ammoType, so we mirror
+    // it directly. Buttons call input.setAmmoType on click.
+    const ammo = me.ammo || { green: 0, blue: 0, red: 0 };
+    const currentType = me.ammoType || 'green';
+    for (const t of ['green', 'blue', 'red']) {
+      const btn = $('ammo-' + t);
+      const cnt = $('ammo-count-' + t);
+      if (cnt) cnt.textContent = String(ammo[t] || 0);
+      if (btn) {
+        if (currentType === t) btn.classList.add('active');
+        else btn.classList.remove('active');
+        // Mark empty types dimmer so the player knows they can't fire.
+        if ((ammo[t] || 0) <= 0) btn.classList.add('empty');
+        else btn.classList.remove('empty');
+      }
     }
 
     // minimap
@@ -182,23 +220,105 @@ function drawMinimap(state) {
   if (!c) return;
   const ctx = c.getContext('2d');
   const w = c.width, h = c.height;
+  // v0.3.0-pre14: the minimap is on a 4000x3000 world frame (the
+  // hard-ground zone). Sand beyond the frame is NOT shown — the
+  // minimap is a tactical reference for the buildable area, not a
+  // global map. Players in far sand land on the edge of the minimap
+  // (clamped by drawMinimapCoord below).
   const worldW = 4000, worldH = 3000;
   ctx.fillStyle = '#1a1a1a';
   ctx.fillRect(0, 0, w, h);
-  // players
+  // Optional map border — visual hint for the hard-ground zone edges.
+  ctx.strokeStyle = 'rgba(255, 235, 59, 0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  const drawMinimapCoord = (x, y) => {
+    const px = Math.max(0, Math.min(w - 1, Math.round(x / worldW * w)));
+    const py = Math.max(0, Math.min(h - 1, Math.round(y / worldH * h)));
+    return [px, py];
+  };
+  // 1) Static bricks (server-authoritative alive set). 1x1 px dot in
+  // brown so the buildable zone is visually traceable on the minimap.
+  if (state.staticBricks && state.staticBricks.length) {
+    ctx.fillStyle = '#6b3a1f';
+    for (const b of state.staticBricks) {
+      const [px, py] = drawMinimapCoord(b.tx * 32 + 16, b.ty * 32 + 16);
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+  // 2) Player-built walls (legacy v0.1 path). 1x1 px in gray.
+  if (state.walls && state.walls.length) {
+    ctx.fillStyle = '#9e9e9e';
+    for (const w0 of state.walls) {
+      const [px, py] = drawMinimapCoord(w0.x + 16, w0.y + 16);
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+  // 3) Big buildings (TZ §6.1) — color-coded by kind. Walls/doors
+  // get a 2x2 marker so they're visible at minimap scale; the
+  // flat (non-blocking) markers are 1x1.
+  if (state.buildings && state.buildings.length) {
+    for (const b of state.buildings) {
+      if (b.destroyedAt) continue;
+      const [px, py] = drawMinimapCoord(b.px || b.gridX * 32 + 16, b.py || b.gridY * 32 + 16);
+      let color = '#ffeb3b';
+      let sz = 2;
+      if (b.kind === 'wall') { color = '#9e9e9e'; sz = 1; }
+      else if (b.kind === 'door') { color = '#8d6e63'; sz = 2; }
+      else if (b.kind === 'spawn') { color = '#26c6da'; sz = 2; }
+      else if (b.kind === 'key_flag') { color = '#66bb6a'; sz = 3; }
+      else if (b.kind === 'factory') { color = '#ffb300'; sz = 3; }
+      else if (b.kind === 'gun') { color = '#ef5350'; sz = 2; }
+      else if (b.kind === 'mine') { color = '#ffa726'; sz = 2; }
+      else if (b.kind === 'teleport') { color = '#7e57c2'; sz = 2; }
+      else if (b.kind === 'conveyor') { color = '#bdbdbd'; sz = 1; }
+      else if (b.kind === 'bot_factory') { color = '#26a69a'; sz = 3; }
+      ctx.fillStyle = color;
+      ctx.fillRect(px - Math.floor(sz / 2), py - Math.floor(sz / 2), sz, sz);
+    }
+  }
+  // 4) Worms — purple 2x2 marker. Sand-dwellers, often hidden by
+  // detail. Easy to spot on the minimap as a purple cluster.
+  if (state.worms && state.worms.length) {
+    ctx.fillStyle = '#ce93d8';
+    for (const w of state.worms) {
+      const [px, py] = drawMinimapCoord(w.x, w.y);
+      ctx.fillRect(px - 1, py - 1, 2, 2);
+    }
+  }
+  // 5) Bullets — orange 1x1 (lots of these, keep small). Helps spot
+  // the direction of fire if you're taking incoming.
+  if (state.bullets && state.bullets.length) {
+    ctx.fillStyle = '#ff9800';
+    for (const b of state.bullets) {
+      const [px, py] = drawMinimapCoord(b.x, b.y);
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+  // 6) Items (coins, powerups) — yellow 1x1.
+  if (state.items && state.items.length) {
+    ctx.fillStyle = '#ffeb3b';
+    for (const it of state.items) {
+      const [px, py] = drawMinimapCoord(it.x, it.y);
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
+  // 7) Players — drawn LAST so they're on top. Current player = yellow
+  // 3px; others = player color 2px.
   const me = state.me();
   for (const p of state.players.values()) {
     if (!p.alive) continue;
-    ctx.fillStyle = p === me ? '#ffeb3b' : (p.color || '#888');
-    // v0.3.0-pre14: clamp the projected coord to the canvas. Players
-    // who drive into the infinite sand beyond the 4000×3000 hard-
-    // ground zone (e.g. p.x = 10000) would otherwise render off-
-    // canvas (negative or > w/h). Clamp to the edge so the dot is
-    // always visible — useful as a "you are off the map" indicator.
-    const px = Math.max(0, Math.min(w - 1, Math.round(p.x / worldW * w)));
-    const py = Math.max(0, Math.min(h - 1, Math.round(p.y / worldH * h)));
-    ctx.beginPath();
-    ctx.arc(px, py, p === me ? 3 : 2, 0, Math.PI * 2);
-    ctx.fill();
+    const [px, py] = drawMinimapCoord(p.x, p.y);
+    if (p === me) {
+      ctx.fillStyle = '#ffeb3b';
+      ctx.beginPath();
+      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = p.color || '#888';
+      ctx.beginPath();
+      ctx.arc(px, py, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }

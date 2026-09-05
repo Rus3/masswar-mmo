@@ -115,3 +115,23 @@ export function rangeForTierPx(tier, branch) {
     ? BRANCH_RANGE_MULT[branch] : 1.0;
   return Math.round(cells * TILE * mult);
 }
+
+// v0.3.0-pre14: ammo system. Mirror of src/constants.js — used by
+// the HUD renderer (button labels, ammo colour, etc.). Server is
+// authoritative for the actual values; the client uses these only
+// for the ammo panel UI and bullet-colour hints.
+export const AMMO_TYPES = ['green', 'blue', 'red'];
+export const AMMO_STATS = {
+  green: { fireMult: 3.0, dmgMult: 1.0, rangeMult: 1.0, cost: 1, label: 'ЗЕЛЁНЫЕ' },
+  blue:  { fireMult: 1.0, dmgMult: 1.0, rangeMult: 2.0, cost: 1, label: 'СИНИЕ'   },
+  red:   { fireMult: 0.1, dmgMult: 10.0, rangeMult: 3.0, cost: 10, label: 'КРАСНЫЕ' },
+  black: { fireMult: 0.33, dmgMult: 1.0, rangeMult: 0.33, cost: 0, label: 'ЧЁРНЫЕ' },
+};
+export const AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 5 };
+export const AMMO_DEFAULT_TYPE = 'green';
+export const AMMO_BULLET_COLORS = {
+  green: '#66bb6a', blue: '#42a5f5', red: '#ff1744', black: '#9e9e9e',
+};
+export const AMMO_BULLET_RADIUS = {
+  green: 3, blue: 3, red: 4, black: 2,
+};

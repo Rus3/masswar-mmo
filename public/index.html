@@ -23,6 +23,27 @@
       <span class="inv" style="color:#29b6f6">P: <span id="inv-plutonium">0</span></span>
       <span class="inv" style="color:#ff5252">T: <span id="inv-thorium">0</span></span>
     </div>
+    <!-- v0.3.0-pre14: ammo panel — 3 colour-coded buttons for
+         green/blue/red ammo. Click to switch, or use hotkeys
+         G/H/J. Server mirrors the selected type back in the
+         snapshot's `me.ammoType`. -->
+    <div id="ammo-panel">
+      <button class="ammo-btn" data-ammo="green" id="ammo-green">
+        <span class="ammo-dot ammo-dot-green"></span>
+        <span class="ammo-count" id="ammo-count-green">0</span>
+        <span class="ammo-hotkey">G</span>
+      </button>
+      <button class="ammo-btn" data-ammo="blue" id="ammo-blue">
+        <span class="ammo-dot ammo-dot-blue"></span>
+        <span class="ammo-count" id="ammo-count-blue">0</span>
+        <span class="ammo-hotkey">H</span>
+      </button>
+      <button class="ammo-btn" data-ammo="red" id="ammo-red">
+        <span class="ammo-dot ammo-dot-red"></span>
+        <span class="ammo-count" id="ammo-count-red">0</span>
+        <span class="ammo-hotkey">J</span>
+      </button>
+    </div>
     <!-- v0.3.0-pre14: глобальные координаты танка (32px = 1 ед.).
          Обновляются в public/js/hud.js#update. Поддерживают
          отрицательные значения (Math.floor(me.x/32)). -->
