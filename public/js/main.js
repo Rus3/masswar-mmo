@@ -156,8 +156,11 @@ function sendInputNow() {
   if (!me || !me.alive) return;
   const flags = input.flags();
   const m = input.mouse();
-  const wx = m.x + renderer.camera.x;
-  const wy = m.y + renderer.camera.y;
+  // v0.3.0-pre14: mouse coords are in CSS pixels. World coords divide
+  // by renderer.worldScale to compensate for the 0.5× world scale, so
+  // the server receives the same world pixel as before pre14.
+  const wx = m.x / renderer.worldScale + renderer.camera.x;
+  const wy = m.y / renderer.worldScale + renderer.camera.y;
   net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode });
   me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
 }
@@ -167,8 +170,8 @@ function inputLoop() {
   if (me && me.alive) {
     const flags = input.flags();
     const m = input.mouse();
-    const wx = m.x + renderer.camera.x;
-    const wy = m.y + renderer.camera.y;
+    const wx = m.x / renderer.worldScale + renderer.camera.x;
+    const wy = m.y / renderer.worldScale + renderer.camera.y;
     if (flags !== me.lastFlags || wx !== me.lastMx || wy !== me.lastMy) {
       net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode });
       me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;

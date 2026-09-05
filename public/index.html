@@ -23,6 +23,10 @@
       <span class="inv" style="color:#29b6f6">P: <span id="inv-plutonium">0</span></span>
       <span class="inv" style="color:#ff5252">T: <span id="inv-thorium">0</span></span>
     </div>
+    <!-- v0.3.0-pre14: глобальные координаты танка (32px = 1 ед.).
+         Обновляются в public/js/hud.js#update. Поддерживают
+         отрицательные значения (Math.floor(me.x/32)). -->
+    <div id="coords">0:0</div>
   </div>
   <div id="leaderboard">
     <h3>Top 10</h3>

@@ -68,11 +68,12 @@ export function getMap(seed) {
 }
 
 const TILE_COLORS = {
-  0: null,           // empty
+  0: '#8B4513',      // v0.3.0-pre14: hard ground (saddle brown — was null)
   1: '#a0522d',      // brick
   2: '#5a5a5a',      // steel
   3: '#1976d2',      // water
   4: '#2e7d32',      // tree (visual cover)
+  5: '#d2b48c',      // v0.3.0-pre14: sand (in-map cells converted to sand by the seed-42 layer)
 };
 
 export function drawWorld(ctx, camera, state) {
@@ -97,7 +98,10 @@ export function drawWorld(ctx, camera, state) {
   for (let ty = minTy; ty <= maxTy; ty++) {
     for (let tx = minTx; tx <= maxTx; tx++) {
       const t = m.tiles[ty * m.tilesX + tx];
-      if (!t) continue;
+      // v0.3.0-pre14: tile 0 is now drawn as hard-ground texture
+      // (was skipped — dark gray background showed through). The
+      // explicit `if (!t) continue;` is gone; we let the colour map
+      // decide (TILE_COLORS[0] = '#8B4513').
       // Skip destroyed static bricks — they were tile=1 in the local
       // map (built from seed) but the server has marked them tile=0
       // (no longer in state.staticBricks). Without this skip, the
@@ -109,8 +113,19 @@ export function drawWorld(ctx, camera, state) {
       const sy = ty * TILE - camera.y;
       ctx.fillStyle = color;
       ctx.fillRect(sx, sy, TILE, TILE);
-      // brick detail
-      if (t === 1) {
+      // tile-specific detail
+      if (t === 0) {
+        // v0.3.0-pre14: hard-ground hatch — two diagonal lines per
+        // cell to suggest "tilled earth". Keeps the visual distinct
+        // from sand (flat #d2b48c background outside the map).
+        ctx.strokeStyle = 'rgba(101, 67, 33, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx + 0.5, sy + 0.5); ctx.lineTo(sx + TILE - 0.5, sy + TILE - 0.5);
+        ctx.moveTo(sx + TILE - 0.5, sy + 0.5); ctx.lineTo(sx + 0.5, sy + TILE - 0.5);
+        ctx.stroke();
+      } else if (t === 1) {
+        // brick detail
         ctx.strokeStyle = '#6b3a1f';
         ctx.lineWidth = 1;
         ctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
@@ -138,6 +153,10 @@ export function drawWorld(ctx, camera, state) {
         ctx.arc(sx + 22, sy + 14, 8, 0, Math.PI * 2);
         ctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
         ctx.fill();
+      } else if (t === 5) {
+        // v0.3.0-pre14: sand (in-map cells) — no detail, just the
+        // tan background colour. Distinct from hard-ground (saddle
+        // brown hatch) and from the dynamic entities that draw on top.
       }
     }
   }

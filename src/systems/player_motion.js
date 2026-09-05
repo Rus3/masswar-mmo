@@ -40,7 +40,7 @@
 // that read `p.px` / `p.py` (snapshot rendering, fire origin) also
 // continue to work, and now see sub-cell motion instead of 1-cell snaps.
 const {
-  GRID, TURRET_TURN_RATE, TANK_BASE_SPEED, TANK_TIERS,
+  GRID, TURRET_TURN_RATE, TANK_BASE_SPEED, TANK_SPEED_MULT, TANK_TIERS,
   INPUT, BUILD, BUILDING_LAYER, SAND_SPEED_MULT,
 } = require('../constants');
 const { isWater, isSandCell } = require('../world');
@@ -178,7 +178,10 @@ function updatePlayer(game, p, dt, now) {
     Math.floor(p.px / GRID), Math.floor(p.py / GRID));
   const sandMult = isSand ? (SAND_SPEED_MULT[p.tier] ?? 1.0) : 1.0;
   const speedMult = (isWater(game.staticMap, p.px, p.py) ? 0.4 : 1) * sandMult;
-  const speed = TANK_BASE_SPEED * tierSpeed * speedMult;
+  // v0.3.0-pre14: TANK_SPEED_MULT is the global +50% speed multiplier
+  // (user request "скорость движения танка увеличь на 50%"). Composes
+  // multiplicatively with water/sand tier modifiers.
+  const speed = TANK_BASE_SPEED * tierSpeed * speedMult * TANK_SPEED_MULT;
   p.vx = dx * speed;
   p.vy = dy * speed;
 

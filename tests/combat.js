@@ -24,7 +24,7 @@
 // velocity on the very first tick via the collision sweep.
 const {
   GRID, TILES_X, TILES_Y, TILE, TILE_SAND,
-  TANK_BASE_SPEED, TANK_TIERS,
+  TANK_BASE_SPEED, TANK_SPEED_MULT, TANK_TIERS,
   SAND_SPEED_MULT, SAND_DOT_PER_SEC, SAND_DAMAGE_SOURCE,
   EV, RESPAWN_DELAY_MS,
 } = require('../src/constants');
@@ -149,43 +149,46 @@ function main() {
     'sand-cell-detected',
     `isSandCell at (${SAND_CENTER_TX},${SAND_CENTER_TY}) returned false`);
 
-  // ── Case 2: scout (2×2) on sand → speed = TANK_BASE_SPEED * 1.0 * 1.0
+  // ── Case 2: scout (2×2) on sand → speed = TANK_BASE_SPEED * 1.0 * 1.0 * TANK_SPEED_MULT
+  // v0.3.0-pre14: +50% global speed multiplier. All speed assertions
+  // include TANK_SPEED_MULT (1.5). Effective speeds: scout 210,
+  // light 189, medium 147, heavy 105 px/s.
   console.log('[combat] case 2: scout on sand → no speed penalty');
   const pScout = makeTierPlayerOnSand('Scout', 'pid-c2', 'scout');
   const gScout = makeFakeGame(pScout, sandMap);
   gScout.players.set(pScout.id, pScout);
   const vScout = measureSpeed(pScout, gScout);
-  const expectedScout = TANK_BASE_SPEED * TANK_TIERS.scout.speed * 1.0;  // 140
+  const expectedScout = TANK_BASE_SPEED * TANK_TIERS.scout.speed * 1.0 * TANK_SPEED_MULT;
   check(Math.abs(vScout - expectedScout) < 0.5,
     'scout-on-sand-speed', `expected ${expectedScout}, got ${vScout.toFixed(2)}`);
 
-  // ── Case 3: light (3×3) on sand → speed = TANK_BASE_SPEED * 0.9 * 1.0
+  // ── Case 3: light (3×3) on sand → speed = TANK_BASE_SPEED * 0.9 * 1.0 * TANK_SPEED_MULT
   console.log('[combat] case 3: light on sand → no speed penalty');
   const pLight = makeTierPlayerOnSand('Light', 'pid-c3', 'light');
   const gLight = makeFakeGame(pLight, sandMap);
   gLight.players.set(pLight.id, pLight);
   const vLight = measureSpeed(pLight, gLight);
-  const expectedLight = TANK_BASE_SPEED * TANK_TIERS.light.speed * 1.0;  // 126
+  const expectedLight = TANK_BASE_SPEED * TANK_TIERS.light.speed * 1.0 * TANK_SPEED_MULT;
   check(Math.abs(vLight - expectedLight) < 0.5,
     'light-on-sand-speed', `expected ${expectedLight}, got ${vLight.toFixed(2)}`);
 
-  // ── Case 4: medium (4×4) on sand → speed = TANK_BASE_SPEED * 0.7 * 0.5 = 49
+  // ── Case 4: medium (4×4) on sand → speed = TANK_BASE_SPEED * 0.7 * 0.5 * TANK_SPEED_MULT
   console.log('[combat] case 4: medium on sand → ×0.5 speed penalty');
   const pMed = makeTierPlayerOnSand('Med', 'pid-c4', 'medium');
   const gMed = makeFakeGame(pMed, sandMap);
   gMed.players.set(pMed.id, pMed);
   const vMed = measureSpeed(pMed, gMed);
-  const expectedMed = TANK_BASE_SPEED * TANK_TIERS.medium.speed * 0.5;  // 49
+  const expectedMed = TANK_BASE_SPEED * TANK_TIERS.medium.speed * 0.5 * TANK_SPEED_MULT;
   check(Math.abs(vMed - expectedMed) < 0.5,
     'medium-on-sand-speed', `expected ${expectedMed}, got ${vMed.toFixed(2)}`);
 
-  // ── Case 5: heavy (5×5) on sand → speed = TANK_BASE_SPEED * 0.5 * 0.2 = 14
+  // ── Case 5: heavy (5×5) on sand → speed = TANK_BASE_SPEED * 0.5 * 0.2 * TANK_SPEED_MULT
   console.log('[combat] case 5: heavy on sand → ×0.2 speed penalty');
   const pHeavy = makeTierPlayerOnSand('Heavy', 'pid-c5', 'heavy');
   const gHeavy = makeFakeGame(pHeavy, sandMap);
   gHeavy.players.set(pHeavy.id, pHeavy);
   const vHeavy = measureSpeed(pHeavy, gHeavy);
-  const expectedHeavy = TANK_BASE_SPEED * TANK_TIERS.heavy.speed * 0.2;  // 14
+  const expectedHeavy = TANK_BASE_SPEED * TANK_TIERS.heavy.speed * 0.2 * TANK_SPEED_MULT;
   check(Math.abs(vHeavy - expectedHeavy) < 0.5,
     'heavy-on-sand-speed', `expected ${expectedHeavy}, got ${vHeavy.toFixed(2)}`);
 
@@ -195,7 +198,7 @@ function main() {
   const gMedOff = makeFakeGame(pMedOff, emptyMap);
   gMedOff.players.set(pMedOff.id, pMedOff);
   const vMedOff = measureSpeed(pMedOff, gMedOff);
-  const expectedMedOff = TANK_BASE_SPEED * TANK_TIERS.medium.speed * 1.0;  // 98
+  const expectedMedOff = TANK_BASE_SPEED * TANK_TIERS.medium.speed * 1.0 * TANK_SPEED_MULT;
   check(Math.abs(vMedOff - expectedMedOff) < 0.5,
     'medium-off-sand-speed', `expected ${expectedMedOff}, got ${vMedOff.toFixed(2)}`);
 
@@ -294,10 +297,10 @@ function main() {
   const combined = SAND_SPEED_MULT.medium * 0.4;
   check(Math.abs(combined - 0.2) < 0.001,
     'water-sand-combo-medium', `expected 0.2, got ${combined}`);
-  const expectedCombo = TANK_BASE_SPEED * TANK_TIERS.medium.speed * combined;
-  // 140 * 0.7 * 0.2 = 19.6
-  check(Math.abs(expectedCombo - 19.6) < 0.01,
-    'water-sand-combo-speed', `expected 19.6, got ${expectedCombo}`);
+  const expectedCombo = TANK_BASE_SPEED * TANK_TIERS.medium.speed * combined * TANK_SPEED_MULT;
+  // v0.3.0-pre14: 140 * 0.7 * 0.2 * 1.5 = 29.4
+  check(Math.abs(expectedCombo - 29.4) < 0.01,
+    'water-sand-combo-speed', `expected 29.4, got ${expectedCombo}`);
 
   // ── Case 13: stats.kills NOT bumped on sand death (environmental)
   console.log('[combat] case 13: sand death does NOT bump stats.kills');

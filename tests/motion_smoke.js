@@ -116,13 +116,13 @@ function snapEq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
     // 3. After idle, motion should drop sharply. v0.3.0-pre12: the
     //    player can now leave the corner base entirely, so the
     //    residual drift is bounded only by the world edges and any
-    //    intervening walls/sand. We allow up to 600 px of residual
-    //    X motion (the test input buffer can drain ~4 frames at
-    //    50ms drift each = ~200 ms of free motion = 20 px * 3
-    //    cells/frame ≈ 200-600 px depending on player speed).
+    //    intervening walls/sand. v0.3.0-pre14: TANK_SPEED_MULT = 1.5
+    //    so the residual drift window is 1.5× larger. Bumped the
+    //    threshold to 900 px to absorb the same ~4-frame input buffer
+    //    drain at the new speed.
     const dxLast = end.x - midU.x;
     const dyLast = end.y - midU.y;
-    if (Math.abs(dxLast) > 600 || Math.abs(dyLast) > 600) {
+    if (Math.abs(dxLast) > 900 || Math.abs(dyLast) > 900) {
       console.error(`FAIL: tank still drifting after idle: dx=${dxLast} dy=${dyLast}`);
       process.exit(1);
     }
@@ -146,7 +146,7 @@ function snapEq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
       process.exit(1);
     }
 
-    console.log('MOTION SMOKE OK — tank glides smoothly at ~140 px/s, no grid snaps');
+    console.log('MOTION SMOKE OK — tank glides smoothly at ~210 px/s, no grid snaps');
     process.exit(0);
   });
 

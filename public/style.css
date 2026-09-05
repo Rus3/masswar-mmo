@@ -30,6 +30,19 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   text-shadow: 0 1px 2px #000;
 }
 #inv-strip .inv { letter-spacing: 0.5px; }
+/* v0.3.0-pre14: глобальные координаты танка в нижнем-левом углу
+   (последний ребёнок #hud, который сам positioned left:12px bottom:12px).
+   32px = 1 ед. → Math.floor(me.x/32) + ':' + Math.floor(me.y/32). */
+#coords {
+  font: 13px/1.0 ui-monospace, Consolas, 'Courier New', monospace;
+  color: #f5deb3;
+  background: rgba(0,0,0,0.45);
+  padding: 4px 8px; border-radius: 3px;
+  text-shadow: 0 1px 2px #000;
+  letter-spacing: 0.5px;
+  pointer-events: none;
+  user-select: none;
+}
 .hidden { display: none; }
 #leaderboard { position: absolute; right: 12px; top: 12px; width: 200px;
   background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.18); border-radius: 4px;

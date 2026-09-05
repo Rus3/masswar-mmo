@@ -128,8 +128,14 @@ function applySandLayer(map, seed = 42) {
 
 // Phase 8 helpers — sand cell predicates + bulk-find + clamp.
 // (a) isSandCell — true iff (tx, ty) is a sand tile.
+// v0.3.0-pre14: cells outside the hard-ground zone are also sand
+// (infinite-sand model). The world extends beyond [0, TILES_X) x
+// [0, TILES_Y) in all four directions as pure sand. A worm or tank
+// that drives there is still on sand — sand DOT/speed-mult apply,
+// tanks can drive infinitely.
 function isSandCell(map, tx, ty) {
-  if (!map || tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) return false;
+  if (!map) return false;
+  if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) return true;  // OOB = sand
   return map.tiles[ty * TILES_X + tx] === TILE_SAND;
 }
 
@@ -171,7 +177,10 @@ function clampToSand(map, curX, curY, newX, newY) {
 }
 
 function tileAt(map, x, y) {
-  if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return 1;
+  // v0.3.0-pre14: OOB returns TILE_SAND (was brick=1). The infinite
+  // sand plane beyond the static map is treated uniformly as sand —
+  // isSolid() / isWater() both correctly return false for sand.
+  if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return TILE_SAND;
   const tx = Math.floor(x / TILE);
   const ty = Math.floor(y / TILE);
   return map.tiles[ty * TILES_X + tx] || 0;
@@ -247,12 +256,18 @@ function collideStaticCircle(staticMap, cx, cy, r) {
 
 // Phase 1: can a tank of the given `size` (cells per side, e.g. 2 for
 // scout, 3 for light, 4/5 for medium/heavy) occupy the (size × size)
-// square whose top-left cell is (gridX, gridY)? Returns false if the
-// map is missing, the square would run off the map, or any cell inside
-// the square is a blocking tile (brick=1, steel=2, water=3). Trees and
-// sand pass — they are visually busy but do not block grid movement.
-// This is the core grid-movement primitive used by player_motion.js
-// (and later by build-place for the 3×3 key-flag in Phase 3).
+// square whose top-left cell is (gridX, gridY)? Returns true if the
+// map is missing (cold-start safe), false if size is invalid, true
+// if the footprint is entirely in pure sand (OOB), or (for footprints
+// overlapping the static map) true iff every in-map cell in the
+// footprint is non-blocking. Trees and sand pass — they are visually
+// busy but do not block grid movement.
+//
+// v0.3.0-pre14: infinite-sand model. The hard-ground zone is the
+// existing [0, TILES_X) x [0, TILES_Y) static map. Outside that zone
+// is pure sand (walkable). Footprints that straddle the boundary
+// (e.g. a 5×5 heavy tank at x=3998) check only the in-map portion
+// — the OOB portion is automatically walkable.
 //
 // `baseIdx` (optional): when >= 0, base-wall cells (corner-base
 // perimeters tagged in `map.baseWalls`) of the matching base are
@@ -262,23 +277,31 @@ function collideStaticCircle(staticMap, cx, cy, r) {
 // that don't have a per-player context).
 function isWalkable(map, gridX, gridY, size, baseIdx) {
   if (!map || typeof size !== 'number' || size < 1) return false;
-  if (gridX < 0 || gridY < 0) return false;
-  if (gridX + size > TILES_X || gridY + size > TILES_Y) return false;
+  // Compute the overlap of [gridX, gridX+size) x [gridY, gridY+size)
+  // with the hard-ground zone [0, TILES_X) x [0, TILES_Y).
+  const x0 = Math.max(0, gridX);
+  const y0 = Math.max(0, gridY);
+  const x1 = Math.min(TILES_X, gridX + size);
+  const y1 = Math.min(TILES_Y, gridY + size);
+  // No overlap → footprint is entirely in infinite sand → walkable.
+  if (x0 >= x1 || y0 >= y1) return true;
+  // Check the in-map overlap region only.
   const tiles = map.tiles;
   const baseWalls = map.baseWalls;
-  for (let dy = 0; dy < size; dy++) {
-    const row = (gridY + dy) * TILES_X;
-    for (let dx = 0; dx < size; dx++) {
-      const t = tiles[row + gridX + dx];
-      // 1 = brick, 2 = steel, 3 = water — all block. (Tree=4 / sand=2 in
-      // the v0.6 numbering would be tile=2 / 1; current procedural map
-      // uses 0/1/2/3/4 so we explicitly enumerate the blockers.)
+  for (let dy = 0; dy < y1 - y0; dy++) {
+    const row = (y0 + dy) * TILES_X;
+    for (let dx = 0; dx < x1 - x0; dx++) {
+      const t = tiles[row + x0 + dx];
+      // 1 = brick, 2 = steel, 3 = water — all block. Sand (5), tree
+      // (4) and empty (0) pass. (In v0.6 numbering sand=2/tree=1; the
+      // current procedural map uses 0/1/2/3/4/5 so we explicitly
+      // enumerate the blockers.)
       if (t === 1 || t === 2 || t === 3) {
         // Corner-base perimeter: passable when the player is inside
         // that same base (baseIdx is the player's home base, computed
         // once at the start of updatePlayer to avoid frame-edge jitter).
         if (t === 1 && baseIdx >= 0 && baseWalls) {
-          const bi = baseWalls.get((gridX + dx) + ',' + (gridY + dy));
+          const bi = baseWalls.get((x0 + dx) + ',' + (y0 + dy));
           if (bi === baseIdx) continue;
         }
         return false;
@@ -286,6 +309,37 @@ function isWalkable(map, gridX, gridY, size, baseIdx) {
     }
   }
   return true;
+}
+
+// v0.3.0-pre14: pick a random sand cell on the INFINITE plane.
+// Replaces the bounded `findCellsByType(map, TILE_SAND)` for worm
+// spawn (which only saw the in-map ~50% sand distribution). The new
+// behaviour:
+//   1) Try an in-map sand cell first (cheap, deterministic — the
+//      procedural map's sand pool is well-distributed).
+//   2) If the in-map pool is empty (degenerate seed) OR we just want
+//      a far-sand spawn, sample a random (angle, distance) outside
+//      the map bounds. All such cells are sand by the post-pre14
+//      `isSandCell` definition.
+//
+// Returns `{ gridX, gridY }` with `isSandCell(map, gridX, gridY) === true`.
+function pickRandomSandCell(map, size = 1) {
+  if (map) {
+    const inMap = findCellsByType(map, TILE_SAND);
+    if (inMap.length > 0) {
+      const cell = inMap[Math.floor(Math.random() * inMap.length)];
+      return { gridX: cell[0], gridY: cell[1] };
+    }
+  }
+  // Fallback: pick a direction + distance from the map centre. Any
+  // cell at distance >= TILES_X from the origin is guaranteed sand
+  // (no static map there).
+  const angle = Math.random() * Math.PI * 2;
+  const dist = TILES_X + Math.floor(Math.random() * TILES_X * 4);
+  return {
+    gridX: Math.floor(Math.cos(angle) * dist),
+    gridY: Math.floor(Math.sin(angle) * dist),
+  };
 }
 
 // Returns the index of the corner base whose interior contains the
@@ -356,6 +410,6 @@ function findRandomWalkableCell(map, size, maxAttempts = 200) {
 module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
   isWalkable, canBuildOnCell, findRandomWalkableCell,
-  applySandLayer, isSandCell, findCellsByType, clampToSand,
+  applySandLayer, isSandCell, findCellsByType, clampToSand, pickRandomSandCell,
   getBaseIndexAt,
 };

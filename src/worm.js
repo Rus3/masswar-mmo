@@ -39,7 +39,7 @@ const {
   WORM_DAMAGE_SOURCE, TILE_SAND,
   EV,
 } = require('./constants');
-const { isSandCell, findCellsByType, clampToSand } = require('./world');
+const { isSandCell, findCellsByType, clampToSand, pickRandomSandCell } = require('./world');
 const { dropCoinsAt } = require('./coins');
 
 let _id = 0;
@@ -87,22 +87,30 @@ class WormManager {
   }
 
   // Spawn `count` worms on sand cells. Returns the actual count placed
-  // (may be < count on maps with very few sand cells). Worms are never
-  // placed on a building footprint or on a tank cell — both are checked
-  // for the 1×1 center cell (the 4×4 footprint is not strictly
-  // enforced at spawn time; the clampToSand motion clamp keeps a worm
-  // inside the sand region, so it never wanders onto a building).
+  // (always = count after pre14, since sand is now infinite).
+  // Worms are never placed on a building footprint or on a tank cell
+  // — both are checked for the 1×1 center cell (the 4×4 footprint is
+  // not strictly enforced at spawn time; the clampToSand motion clamp
+  // keeps a worm inside the sand region, so it never wanders onto a
+  // building).
+  //
+  // v0.3.0-pre14: use `pickRandomSandCell` (infinite plane) instead
+  // of `findCellsByType(map, TILE_SAND)` (bounded to [0, TILES_X) x
+  // [0, TILES_Y)). Worms can now spawn anywhere on the infinite
+  // sand plane — including far outside the hard-ground zone. The
+  // building / tank overlap checks still run on the resulting cell;
+  // in practice they're almost always false for far-sand picks.
   spawn(count, world, buildings, players) {
     if (!world) return 0;
-    const sandCells = findCellsByType(world, TILE_SAND);
-    if (sandCells.length === 0) return 0;
     const placed = [];
     const wantCount = Math.max(0, count | 0);
     for (let i = 0; i < wantCount; i++) {
       let attempts = 0;
       let spawned = null;
       while (attempts++ < 200) {
-        const [tx, ty] = sandCells[Math.floor(Math.random() * sandCells.length)];
+        const cell = pickRandomSandCell(world, 1);
+        const tx = cell.gridX;
+        const ty = cell.gridY;
         // Skip if a building overlaps this cell.
         if (buildings && buildings.length > 0) {
           let onBuilding = false;
@@ -115,7 +123,9 @@ class WormManager {
           }
           if (onBuilding) continue;
         }
-        // Skip if a tank is sitting on this cell.
+        // Skip if a tank is sitting on this cell. (For cells outside
+        // the static map no tank has p.gridX/gridY in this range, so
+        // the inner check naturally misses — we accept the spawn.)
         if (players) {
           let onTank = false;
           for (const p of players.values()) {

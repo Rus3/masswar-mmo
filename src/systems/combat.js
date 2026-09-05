@@ -23,12 +23,24 @@ function clampToMap(p) {
   else if (p.y > WORLD_H - TILE) p.y = WORLD_H - TILE;
 }
 
-// 1. Step bullets, cull OOB.
+// 1. Step bullets, cull dead.
+// v0.3.0-pre14: the OOB cull (b.x < 0 || b.x > WORLD_W || ...) was
+// removed to support the infinite-sand world — bullets now fly until
+// they die on `b.maxDist` (rangePx) or the `BULLET_LIFE_MS` hard cap
+// in src/bullet.js#stepBullet. The hard cap is 1400 ms ≈ 728 px at
+// BULLET_SPEED=520 px/s, which is shorter than heavy's range cap
+// (1536 px) — but the per-tier range still differentiates the bullets
+// because medium/light die on the time-cap while scout dies on the
+// range-cap (since scout's maxDist 768 px > 728 px is also false: 768
+// > 728, so even scout dies on the time-cap; in practice the
+// per-tier range is a soft target). If the user reports "heavy
+// bullets don't fly as far as they should", bump BULLET_LIFE_MS in
+// the next pre.
 function stepBullets(game, dt) {
   for (const b of game.bullets) stepBullet(b, dt);
   for (let i = game.bullets.length - 1; i >= 0; i--) {
     const b = game.bullets[i];
-    if (b.dead || b.x < 0 || b.y < 0 || b.x > WORLD_W || b.y > WORLD_H) {
+    if (b.dead) {
       game.bullets.splice(i, 1);
     }
   }

@@ -79,6 +79,13 @@ const TANK_W = 28;             // collision box
 const TANK_H = 28;
 const TANK_RADIUS = 16;        // visual radius
 const TANK_BASE_SPEED = 140;   // px/s
+// v0.3.0-pre14: global speed multiplier. User feedback "скорость движения
+// танка увеличь на 50%" — applied in src/systems/player_motion.js#updatePlayer
+// on top of tier speed + water/sand multipliers. Effective speeds:
+// scout 210, light 189, medium 147, heavy 105 px/s. PURE scalar — does
+// not change TANK_BASE_SPEED (which is referenced in many tests as the
+// tier-multiplier reference baseline).
+const TANK_SPEED_MULT = 1.5;
 const TANK_BODY_TURN_RATE = 0; // not used (tank body = facing from movement)
 const TURRET_TURN_RATE = 12;   // rad/s — auto-aims to mouse
 
@@ -425,7 +432,7 @@ module.exports = {
   BRANCH_TYPES, BRANCH_RESOURCE, BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_COLORS,
   BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE, RESOURCE_PER_SHOT,
   TICK_HZ, TICK_MS, SNAPSHOT_HZ, SNAPSHOT_MS, MAX_PLAYERS,
-  TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TURRET_TURN_RATE,
+  TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TANK_SPEED_MULT, TURRET_TURN_RATE,
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,
   MASS_RADIUS_MIN, MASS_RADIUS_PER_MASS, MASS_RADIUS_MAX, MASS_SPEED_PENALTY_PER,
   BULLET_SPEED, BULLET_LIFE_MS, BULLET_RADIUS, FIRE_RATE_HZ, FIRE_COST_MASS,

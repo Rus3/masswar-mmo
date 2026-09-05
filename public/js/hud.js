@@ -83,6 +83,16 @@ export class HUD {
       return `<li class="${cls}"><span style="color:${p.color}">${escape(p.name)}</span><span>${p.score}</span></li>`;
     }).join('');
 
+    // v0.3.0-pre14: глобальные координаты танка (32px = 1 ед., поддержка
+    // отрицательных и больших значений). Math.floor корректно
+    // обрабатывает отрицательные числа: Math.floor(-1/32) = -1.
+    const coords = $('coords');
+    if (coords) {
+      const gx = Math.floor(me.x / 32);
+      const gy = Math.floor(me.y / 32);
+      coords.textContent = `${gx}:${gy}`;
+    }
+
     // minimap
     drawMinimap(this.state);
 
@@ -180,8 +190,15 @@ function drawMinimap(state) {
   for (const p of state.players.values()) {
     if (!p.alive) continue;
     ctx.fillStyle = p === me ? '#ffeb3b' : (p.color || '#888');
+    // v0.3.0-pre14: clamp the projected coord to the canvas. Players
+    // who drive into the infinite sand beyond the 4000×3000 hard-
+    // ground zone (e.g. p.x = 10000) would otherwise render off-
+    // canvas (negative or > w/h). Clamp to the edge so the dot is
+    // always visible — useful as a "you are off the map" indicator.
+    const px = Math.max(0, Math.min(w - 1, Math.round(p.x / worldW * w)));
+    const py = Math.max(0, Math.min(h - 1, Math.round(p.y / worldH * h)));
     ctx.beginPath();
-    ctx.arc(p.x / worldW * w, p.y / worldH * h, p === me ? 3 : 2, 0, Math.PI * 2);
+    ctx.arc(px, py, p === me ? 3 : 2, 0, Math.PI * 2);
     ctx.fill();
   }
 }

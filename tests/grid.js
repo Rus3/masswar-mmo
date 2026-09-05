@@ -61,13 +61,26 @@ function case2() {
   check(isWalkable(m, 20, 20, 3) === true, '3x3-clear', 'expected walkable');
   // 5×5 clear at (30, 30)
   check(isWalkable(m, 30, 30, 5) === true, '5x5-clear', 'expected walkable');
-  // Out of bounds — off the right edge
-  check(isWalkable(m, TILES_X - 1, 10, 2) === false, '2x2-off-right', 'expected blocked');
-  // Out of bounds — off the bottom edge
-  check(isWalkable(m, 10, TILES_Y - 1, 2) === false, '2x2-off-bottom', 'expected blocked');
-  // Negative coords
-  check(isWalkable(m, -1, 10, 2) === false, '2x2-negative-x', 'expected blocked');
-  check(isWalkable(m, 10, -1, 2) === false, '2x2-negative-y', 'expected blocked');
+  // v0.3.0-pre14: infinite-sand model. The 2×2 footprint that
+  // straddles the right edge (TILES_X-1, 10, 2) has 1 in-map cell
+  // (TILES_X-1) and 1 OOB cell. The OOB cell is sand → walkable as
+  // long as the in-map cell is not a blocker. Below, the in-map cell
+  // is empty → walkable.
+  check(isWalkable(m, TILES_X - 1, 10, 2) === true, '2x2-straddle-right',
+    'expected walkable (infinite-sand: OOB cell is sand)');
+  check(isWalkable(m, 10, TILES_Y - 1, 2) === true, '2x2-straddle-bottom',
+    'expected walkable (infinite-sand)');
+  // Negative coords — 2×2 footprint (-1, 10) has 1 in-map cell (0, 10)
+  // and 1 OOB cell. Empty in-map cell + sand OOB → walkable.
+  check(isWalkable(m, -1, 10, 2) === true, '2x2-straddle-negative-x',
+    'expected walkable (infinite-sand)');
+  check(isWalkable(m, 10, -1, 2) === true, '2x2-straddle-negative-y',
+    'expected walkable (infinite-sand)');
+  // Fully OOB → walkable regardless of in-map cell content.
+  check(isWalkable(m, TILES_X, 10, 2) === true, '2x2-pure-sand-right',
+    'expected walkable (pure sand)');
+  check(isWalkable(m, -1 - 2, 10, 2) === true, '2x2-pure-sand-left',
+    'expected walkable (pure sand)');
 }
 
 // ── Case 3: isWalkable — solid tiles block ────────────────────────────
@@ -219,8 +232,10 @@ function case9() {
   console.log('[grid] case 9: cell accumulator moves at 30 Hz');
   const m = makeEmptyMap();
   const game = { staticMap: m };
-  // 30 ticks of dt=0.033s = 1s. Expected: scout moves 4.375 cells ≈ 4-5
-  // cells (the accumulator is approximate but within 1 cell).
+  // 30 ticks of dt=0.033s = 1s. Expected: scout moves ~4.375 cells
+  // (the accumulator is approximate but within 1 cell). v0.3.0-pre14:
+  // TANK_SPEED_MULT = 1.5, so the actual speed is 210 px/s × 1 s =
+  // 210 px / 32 = 6.5 cells. Allow 4..8 to absorb jitter.
   const p = makePlayer('AccumTest', 'pid-accum');
   p.gridX = 50; p.gridY = 50;
   // Smooth-movement model: px/py are the truth, gridX/gridY are derived.
@@ -236,11 +251,10 @@ function case9() {
   const startX = p.gridX, startY = p.gridY;
   for (let i = 0; i < 30; i++) updatePlayer(game, p, 0.033, Date.now());
   const moved = p.gridX - startX;
-  // Smooth pixel motion at TANK_BASE_SPEED=140 px/s × 1 s = 140 px.
-  // gridX advances once per cell boundary crossed, so moved should be
-  // ~140/32 = 4.375 cells in 1 s. Allow 3..6 to absorb tick jitter and
+  // v0.3.0-pre14: TANK_BASE_SPEED * TANK_SPEED_MULT = 210 px/s × 1 s
+  // = 210 px ≈ 6.5 cells. Allow 4..8 to absorb tick jitter and
   // floating-point rounding.
-  check(moved >= 3 && moved <= 6, 'accum-moved-cells', `expected 3..6 cells in 1s, got ${moved}`);
+  check(moved >= 4 && moved <= 8, 'accum-moved-cells', `expected 4..8 cells in 1s, got ${moved}`);
   // No-input ticks must zero the velocity (no drift on next press).
   p.inputFlags = 0;
   for (let i = 0; i < 30; i++) updatePlayer(game, p, 0.033, Date.now());
@@ -251,7 +265,7 @@ function case9() {
   p.inputFlags = INPUT.RIGHT;
   for (let i = 0; i < 30; i++) updatePlayer(game, p, 0.033, Date.now());
   const afterX = p.gridX;
-  check(afterX - beforeX >= 3 && afterX - beforeX <= 6, 'accum-recoverable', `expected 3..6 cells, got ${afterX - beforeX}`);
+  check(afterX - beforeX >= 4 && afterX - beforeX <= 8, 'accum-recoverable', `expected 4..8 cells, got ${afterX - beforeX}`);
 }
 
 function makeEmptyMap() {
