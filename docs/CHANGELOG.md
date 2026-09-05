@@ -1,5 +1,87 @@
 # Changelog
 
+## v0.3.0-pre16 - 2026-09-05 (Ammo auto-switch bug fix + red cost 1 + recover from black)
+
+User follow-up after v0.3.0-pre15: three issues with the ammo
+system.
+
+**1. Auto-switch on empty never happened.** Root cause: the
+client sent `input.ammoType` on EVERY INPUT frame; the
+server's `applyInput` unconditionally overwrote `p.ammoType`
+with the client's value. So when the server auto-switched
+`p.ammoType` to (e.g.) 'blue' on the next fire, the next
+INPUT frame from the client set it back to (e.g.) 'green',
+and the loop continued. The user saw the tank "stuck" on
+the empty type.
+- **Client fix** (`public/js/main.js`): on every snapshot,
+  sync `input.ammoType = me.ammoType` so the next INPUT
+  carries the server's resolved value.
+- **Server fix** (`src/game.js`): new `resolveAmmoType(p)`
+  helper. Called from `tryFire` (to fire with the right
+  type), from `applyInput` (to override the user's
+  selection if empty), and from `Game.tick` (to keep
+  `p.ammoType` in sync between fires so the HUD highlights
+  the right button promptly).
+
+**2. Red ammo cost 10 → 1.** Per user «пусть красные тоже
+траться по одной за раз как и остальные». Each red shot
+now costs 1 (same as green/blue). The rarity comes from the
+initial inventory and (eventual) pickup drop rates, not
+from the per-shot cost. `AMMO_STATS.red.cost = 1`; initial
+red reduced 5 → 1 in `AMMO_INITIAL_INVENTORY` to match the
+"10× less on the map" user intent.
+
+**3. Recover from black on ammo pickup.** When the tank
+falls to 'black' (all colored empty) and the player picks
+up colored ammo, the tank should auto-switch to the new
+best colored type. Achieved by the same `resolveAmmoType`
+helper + the per-tick sync — the HUD highlights the new
+selection within ~33ms of the pickup.
+
+**Algorithm** (resolveAmmoType):
+  1. If current selection is colored and has ammo, respect it
+  2. Otherwise, find the colored type with the most ammo
+     (ties broken by AMMO_TYPES order: green, blue, red)
+  3. If no colored type has ammo, fall back to free 'black'
+
+**4. Bullet snapshot now carries ammoType and radius.**
+Previously the snapshot serialised only `b.ownerColor` (the
+player's body color) — the ammo color set by `makeBullet`
+was lost on the wire. `src/game.js#buildSnapshot` now
+serialises `b.color` (with `b.ownerColor` as fallback),
+`b.radius`, and `b.ammoType`. Client renderer already
+supports these.
+
+**Tests** (updated):
+- `tests/ammo_smoke.js` — fires 12 sec of auto-fire always
+  sending `green` as the selected type. Verifies:
+  - `ammo-present`, `ammoType-present` (snapshot fields)
+  - `init-green-200`, `init-blue-30`, `init-red-1` (initial
+    inventory; allows WELCOME→snapshot race on green)
+  - `ammoType-valid`, `ammo-decreased`, `final-ammoType-valid`
+  - `first-bullet-ammoType`, `first-bullet-color` (bullet
+    wire format carries the ammo fields)
+  - `auto-switch-happened` (snapshot shows a non-green
+    type at some point — the bug from issue 1 would fail
+    this)
+  - `auto-switch-valid`, `all-colored-depleted`,
+    `fell-back-to-black`
+  Prints `AMMO SMOKE OK` on pass.
+- All 9 unit suites + `motion_smoke.js` still green.
+
+**Frozen files check** (zero diff):
+- server.js, package.json, package-lock.json,
+  docs/PROTOCOL.md. PROTOCOL_VERSION=1, opcodes 1-13,
+  port 8080. The bullet snapshot's new `ammoType` /
+  `radius` fields are additive — old clients ignore them
+  and use `b.color` for fill (which now correctly carries
+  the ammo colour instead of the owner colour, so this is
+  a quiet improvement for legacy clients that read
+  `color`).
+
+**Tag chain**: v0.3.0-pre15 → **v0.3.0-pre16** (annotated,
+on this fix commit).
+
 ## v0.3.0-pre15 - 2026-09-05 (Rendering perf + minimap objects + 3-color ammo system)
 
 Three user-feedback issues after v0.3.0-pre14: rendering is slow at
