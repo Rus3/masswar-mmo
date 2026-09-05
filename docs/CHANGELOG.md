@@ -1,5 +1,109 @@
 # Changelog
 
+## v0.3.0-pre15 - 2026-09-05 (Rendering perf + minimap objects + 3-color ammo system)
+
+Three user-feedback issues after v0.3.0-pre14: rendering is slow at
+0.5x scale (cells strobe as the camera lerps — photosensitive-epilepsy
+hazard), the minimap shows nothing of the static objects, and the
+tank needs 3 selectable ammo types with auto-switch on empty and a
+free "black" fallback when all are empty.
+
+**Rendering performance + epilepsy fix (public/js/):**
+- `public/js/world.js#drawStaticBricks`: skip undamaged bricks
+  (HP >= maxHp). The local map already paints them in the normal
+  brick color with the standard outline; only damaged cells need
+  a redraw. At 0.5x world scale this is a massive perf win —
+  only the ~10..50 damaged bricks per frame get touched instead of
+  all ~1000 alive bricks in the visible region.
+- `public/js/world.js#drawWorld`: removed the diagonal hard-ground
+  hatch. At 0.5x scale the 1px lines became sub-pixel-width and
+  anti-aliased differently every frame as the camera lerped,
+  producing visible strobing. A solid saddle brown fill is
+  faster and safer; tile 0 vs tile 5 (sand) is still distinct.
+- `public/js/hud.js#drawMinimap`: now shows static bricks
+  (1x1 brown dots), legacy player walls (1x1 gray), big
+  buildings (1-3px color-coded by kind: door=#8d6e63, spawn=
+  #26c6da, key_flag=#66bb6a, factory=#ffb300, gun=#ef5350,
+  mine=#ffa726, teleport=#7e57c2, conveyor=#bdbdbd,
+  bot_factory=#26a69a), worms (2x2 purple), bullets (1x1 orange),
+  items (1x1 yellow), and players (yellow 3px for me, 2px for
+  others). Players drawn last so they sit on top. Border added
+  for the 4000x3000 hard-ground zone.
+
+**3-color ammo system (server + client):**
+- `src/constants.js`: new `AMMO_TYPES = ['green', 'blue', 'red']`,
+  `AMMO_STATS` per type (fireMult / dmgMult / rangeMult / cost / label):
+  - `green`: 3.0 / 1.0 / 1.0 / 1 / "ЗЕЛЁНЫЕ" — cheap default;
+    3x faster reload than the legacy `FIRE_RATE_HZ=8` (24/s)
+  - `blue`: 1.0 / 1.0 / 2.0 / 1 / "СИНИЕ" — long range; 2x of green
+  - `red`: 0.1 / 10.0 / 3.0 / 10 / "КРАСНЫЕ" — heavy; 10x rarer fire
+    rate, 10x dmg, 3x range, costs 10 ammo per shot
+  - `black`: 0.33 / 1.0 / 0.33 / 0 / "ЧЁРНЫЕ" — fallback when all
+    ammo empty; 3x closer, 3x slower, free
+  `AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 5 }`,
+  `AMMO_DEFAULT_TYPE = 'green'`, `AMMO_BULLET_COLORS` / `RADIUS`
+  for client-side rendering.
+- `src/player.js#makePlayer`: new `p.ammo = {...AMMO_INITIAL_INVENTORY}`
+  and `p.ammoType = AMMO_DEFAULT_TYPE`.
+- `src/bullet.js#makeBullet`: optional `ammoType` parameter
+  populates `b.ammoType` / `b.color` / `b.radius`. Falls back to
+  `owner.color` / `BULLET_RADIUS` for legacy shape bullets.
+- `src/game.js#tryFire`: resolves effective ammo type (with
+  auto-switch on empty), checks cost (bots skip), applies fire-rate
+  / dmg / range multipliers, passes ammoType to makeBullet.
+  Replaces the old `consumeResourceForShot` path — the ammo
+  system IS the new shot cost. Bots still skip the cost (TZ §9.1)
+  and always fire green.
+- `src/game.js#applyInput`: new `a` field on the INPUT frame
+  (additive, non-breaking) sets `p.ammoType` when present. Old
+  clients that omit the field simply keep their previous selection.
+- `src/game.js#buildSnapshot`: serialises `p.ammo` and
+  `p.ammoType` to the player record.
+- `public/js/constants.js`: mirror of the above for the client.
+- `public/js/bullet.js`: ammo-aware radius (uses `b.radius` from
+  server) and inner-core colour tinted by ammo type
+  (red=#ff8a80, blue=#bbdefb, green=#c8e6c9, black=#bdbdbd).
+  Outer halo still uses the ammo colour.
+- `public/js/input.js`: hotkeys G/H/J on the home row switch
+  ammo type; `setAmmoType()` flushes an immediate INPUT frame
+  via the new `onAmmo` callback.
+- `public/js/main.js`: input created with `onAmmo: sendInputNow`
+  flush. The INPUT frame now carries `a: input.ammoType`.
+- `public/js/hud.js`: new ammo panel — 3 colour-coded buttons
+  with live counts, `.active` class on the current selection,
+  `.empty` class on depleted types, click handlers delegated
+  to `input.setAmmoType` via the `wireAmmoPanel` hook.
+- `public/index.html`: `<div id="ammo-panel">` with 3 buttons
+  (`data-ammo="green|blue|red"`); each shows a colour dot, the
+  current ammo count, and the hotkey letter (G/H/J).
+- `public/style.css`: `#ammo-panel` (flex row), `.ammo-btn`
+  (active highlight via #ffeb3b border + glow, empty class at
+  0.45 opacity), `.ammo-dot-{green,blue,red}` (10x10 dots with
+  matching glow), `.ammo-count` (monospace), `.ammo-hotkey`
+  (small framed key letter).
+
+**Tests:**
+- `tests/ammo_smoke.js` (NEW, ~120 LOC): live WS smoke test.
+  Connects to the running server, joins, sends 30 INPUT frames
+  cycling through green/blue/red with auto-fire, verifies:
+  - snapshot.me.ammo and me.ammoType are present
+  - initial inventory (green=200, blue=30, red=5) — allows up
+    to 5 lost to the WELCOME→snapshot race
+  - ammoType is a valid value
+  - ammo decreases over time
+  - fired bullets carry ammoType and color
+  Prints `AMMO SMOKE OK` on pass.
+
+**Frozen files check** (zero diff):
+- `server.js`, `package.json`, `package-lock.json`,
+  `docs/PROTOCOL.md`. `PROTOCOL_VERSION=1`, opcodes 1-13, port
+  8080. The new `a` field on INPUT frames is additive — old
+  clients simply omit it and the server keeps the player's
+  previous selection.
+
+**Tag chain**: v0.3.0-pre14 → **v0.3.0-pre15** (annotated, on
+this fix commit).
+
 ## v0.3.0-pre14 - 2026-09-05 (Infinite-sand world + 0.5x zoom + 1.5x speed + 3x range + red doors + HUD coords)
 
 Two-user-directive batch (2026-09-05 11:34 + 17:59 PKT). Seven independent
