@@ -30,10 +30,13 @@ const TANK_TIERS = {
   // vanished mid-air before they reached a target across a small room.
   // Doubled scout/light, +50% on medium/heavy. Still tier-locked; larger
   // tier still feels meaningfully punchier.
-  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 8  },
-  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 12 },
-  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 14 },
-  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 16 },
+  // v0.3.0-pre14: tripled the per-tier range (8/12/14/16 → 24/36/42/48)
+  // per user request «дальность полета пуль увеличь в 3 раза». Effective
+  // px: 768/1152/1344/1536. Flight times at 520 px/s: 1.48/2.22/2.58/2.95 s.
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 24 },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 36 },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 42 },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 48 },
 };
 const DEFAULT_TANK_TIER = 'scout';
 

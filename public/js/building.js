@@ -116,13 +116,18 @@ function drawBuilding(ctx, camera, b, me) {
   } else if (b.kind === 'door') {
     // Phase 5: brown by default; green when passable for the local
     // player (own door OR standing on the door-owner's key_flag).
+    // v0.3.0-pre14: foreign doors get a SOLID red frame (#e53935) so
+    // they read as "hostile, not passable for you" at a glance — even
+    // at the pre14 0.5× zoom. Own / passable doors keep the existing
+    // green frame; the body fill stays the default brown so the door
+    // shape remains consistent.
     const passable = isDoorPassableForPlayer(b, me);
     const fillColor = passable ? '#66bb6a' : color;   // green when passable
-    const frameColor = passable ? '#2e7d32' : 'rgba(0,0,0,0.25)';
+    const frameColor = passable ? '#2e7d32' : '#e53935';  // green own / red foreign
     ctx.fillStyle = fillColor;
     ctx.fillRect(sx, sy, sz, sz);
     // Door "frame" — a darker inset to suggest a door panel; bright
-    // green inset when passable for the local player.
+    // green inset when passable for the local player, red otherwise.
     ctx.fillStyle = frameColor;
     ctx.fillRect(sx + 2, sy + 2, sz - 4, sz - 4);
     drawHpBar(ctx, sx, sy - 4, sz, 3, buildingHpRatio(b), b);

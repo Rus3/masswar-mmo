@@ -32,18 +32,20 @@ function case1() {
   for (const k of ['scout', 'light', 'medium', 'heavy']) {
     check(TANK_TIERS[k] !== undefined, `tier-${k}-exists`, `missing tier ${k}`);
   }
+  // v0.3.0-pre14: range tripled (8/12/14/16 → 24/36/42/48) per user
+  // request «дальность полета пуль увеличь в 3 раза».
   check(TANK_TIERS.scout.size  === 2 && TANK_TIERS.scout.hp === 100
         && TANK_TIERS.scout.speed === 1.0 && TANK_TIERS.scout.cost === 0
-        && TANK_TIERS.scout.range === 8, 'scout-stats', `got ${JSON.stringify(TANK_TIERS.scout)}`);
+        && TANK_TIERS.scout.range === 24, 'scout-stats', `got ${JSON.stringify(TANK_TIERS.scout)}`);
   check(TANK_TIERS.light.size  === 3 && TANK_TIERS.light.hp === 200
         && TANK_TIERS.light.speed === 0.9 && TANK_TIERS.light.cost === 10000
-        && TANK_TIERS.light.range === 12, 'light-stats', `got ${JSON.stringify(TANK_TIERS.light)}`);
+        && TANK_TIERS.light.range === 36, 'light-stats', `got ${JSON.stringify(TANK_TIERS.light)}`);
   check(TANK_TIERS.medium.size === 4 && TANK_TIERS.medium.hp === 400
         && TANK_TIERS.medium.speed === 0.7 && TANK_TIERS.medium.cost === 100000
-        && TANK_TIERS.medium.range === 14, 'medium-stats', `got ${JSON.stringify(TANK_TIERS.medium)}`);
+        && TANK_TIERS.medium.range === 42, 'medium-stats', `got ${JSON.stringify(TANK_TIERS.medium)}`);
   check(TANK_TIERS.heavy.size  === 5 && TANK_TIERS.heavy.hp === 800
         && TANK_TIERS.heavy.speed === 0.5 && TANK_TIERS.heavy.cost === 1000000
-        && TANK_TIERS.heavy.range === 16, 'heavy-stats', `got ${JSON.stringify(TANK_TIERS.heavy)}`);
+        && TANK_TIERS.heavy.range === 48, 'heavy-stats', `got ${JSON.stringify(TANK_TIERS.heavy)}`);
   check(DEFAULT_TANK_TIER === 'scout', 'default-tier', `got ${DEFAULT_TANK_TIER}`);
 }
 
@@ -60,14 +62,15 @@ function case2() {
 // ── Case 3: rangeForTierPx (no branch) — TZ §4.3: cells × TILE ──────
 function case3() {
   console.log('[tiers] case 3: rangeForTierPx (no branch)');
-  // v0.3.0-pre11: ranges were doubled (scout 4→8, light 6→12, medium 8→14, heavy 10→16)
-  check(rangeForTierPx('scout')  === 8  * GRID, 'range-scout',  `got ${rangeForTierPx('scout')}`);
-  check(rangeForTierPx('light')  === 12 * GRID, 'range-light',  `got ${rangeForTierPx('light')}`);
-  check(rangeForTierPx('medium') === 14 * GRID, 'range-medium', `got ${rangeForTierPx('medium')}`);
-  check(rangeForTierPx('heavy')  === 16 * GRID, 'range-heavy',  `got ${rangeForTierPx('heavy')}`);
-  check(rangeForTierPx('scout', 'green')  === 8  * GRID, 'range-scout-branch-ignored', `got ${rangeForTierPx('scout', 'green')}`);
-  check(rangeForTierPx('medium', 'blue') === 14 * GRID, 'range-medium-branch-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
-  check(rangeForTierPx('heavy', 'red')   === 16 * GRID, 'range-heavy-branch-ignored',  `got ${rangeForTierPx('heavy', 'red')}`);
+  // v0.3.0-pre11: doubled (scout 4→8, light 6→12, medium 8→14, heavy 10→16).
+  // v0.3.0-pre14: tripled to 24/36/42/48 cells = 768/1152/1344/1536 px.
+  check(rangeForTierPx('scout')  === 24 * GRID, 'range-scout',  `got ${rangeForTierPx('scout')}`);
+  check(rangeForTierPx('light')  === 36 * GRID, 'range-light',  `got ${rangeForTierPx('light')}`);
+  check(rangeForTierPx('medium') === 42 * GRID, 'range-medium', `got ${rangeForTierPx('medium')}`);
+  check(rangeForTierPx('heavy')  === 48 * GRID, 'range-heavy',  `got ${rangeForTierPx('heavy')}`);
+  check(rangeForTierPx('scout', 'green')  === 24 * GRID, 'range-scout-branch-ignored', `got ${rangeForTierPx('scout', 'green')}`);
+  check(rangeForTierPx('medium', 'blue') === 42 * GRID, 'range-medium-branch-ignored', `got ${rangeForTierPx('medium', 'blue')}`);
+  check(rangeForTierPx('heavy', 'red')   === 48 * GRID, 'range-heavy-branch-ignored',  `got ${rangeForTierPx('heavy', 'red')}`);
 }
 
 // ── Case 4: tryAutoUpgrade — scout → light (with branch) ───────────
@@ -199,7 +202,8 @@ function case10() {
   check(p.maxHp === 100 && p.hp === 100, 'p-hp', `hp=${p.hp} maxHp=${p.maxHp}`);
   // damageForTier for the default scout must match the formula.
   check(damageForTier(p.tier) === 40, 'p-default-dmg', `got ${damageForTier(p.tier)}`);
-  check(rangeForTierPx(p.tier) === 8 * GRID, 'p-default-range', `got ${rangeForTierPx(p.tier)}`);
+  // v0.3.0-pre14: default scout range is 24 cells = 768 px (was 8).
+  check(rangeForTierPx(p.tier) === 24 * GRID, 'p-default-range', `got ${rangeForTierPx(p.tier)}`);
 }
 
 function main() {

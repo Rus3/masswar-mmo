@@ -63,11 +63,14 @@ export const COIN_DENOM_SIZES_PX = { 1: 4, 10: 6, 100: 8 };
 // client uses these to (a) pick the body tint for a 3×3 light tank
 // (its `branch` overrides the random `color` hex) and (b) size the
 // HUD / name-tag layout. Damage / range math stays server-side.
+// v0.3.0-pre14: mirror the server TANK_TIERS range (8/12/14/16 →
+// 24/36/42/48, ×3 per user request). Server is authoritative; the
+// client values are used only for display fallbacks / UI labels.
 export const TANK_TIERS = {
-  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 4  },
-  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 6  },
-  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 8  },
-  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 10 },
+  scout:  { size: 2, hp: 100, speed: 1.0,  cost: 0,       range: 24 },
+  light:  { size: 3, hp: 200, speed: 0.9,  cost: 10000,   range: 36 },
+  medium: { size: 4, hp: 400, speed: 0.7,  cost: 100000,  range: 42 },
+  heavy:  { size: 5, hp: 800, speed: 0.5,  cost: 1000000, range: 48 },
 };
 export const BRANCH_TYPES = ['green', 'blue', 'red'];
 export const BRANCH_DMG_MULT = { green: 1.0, blue: 0.7, red: 1.5 };
