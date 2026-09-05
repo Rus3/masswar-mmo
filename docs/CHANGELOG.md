@@ -1,5 +1,151 @@
 # Changelog
 
+## v0.3.0-pre14 - 2026-09-05 (Infinite-sand world + 0.5x zoom + 1.5x speed + 3x range + red doors + HUD coords)
+
+Two-user-directive batch (2026-09-05 11:34 + 17:59 PKT). Seven independent
+changes, three of which (world scale 0.5x, 3x range, foreign door red
+frame) were confirmed in the same Q&A as the earlier pre14 plan. Four
+more (tank speed +50%, infinite sand beyond the hard-ground zone,
+hard-ground tile coverage, HUD global coordinates) came in as a
+second user message later in the day.
+
+**Architectural change — infinite-sand world** (server-side, 5 hot-path
+functions):
+- `src/world.js#isWalkable` rewritten as overlap-based. Cells entirely
+  outside the `[0, TILES_X) x [0, TILES_Y)` hard-ground zone are
+  walkable (pure sand). Footprints straddling the boundary check only
+  the in-map portion. Tanks drive infinitely in any direction.
+- `src/world.js#isSandCell` and `#tileAt` treat OOB as `TILE_SAND`
+  (was: OOB = brick for `tileAt`). `isSolid` / `isWater` correctly
+  return false for OOB (they delegate to `tileAt`).
+- `src/systems/combat.js#stepBullets` removes the OOB cull — bullets
+  now fly until `maxDist` (rangePx) or `BULLET_LIFE_MS=1400ms` hard
+  cap. The hard cap is shorter than heavy's new 1536 px range, so
+  heavy bullets die on the time-cap, not the range-cap. If user
+  feedback is "heavy bullets don't fly far enough", bump
+  `BULLET_LIFE_MS` in the next pre.
+- `src/systems/player_motion.js#updatePlayer` AABB sweep works
+  without changes because `firstBlockingCell` now returns null for
+  OOB cells (isWalkable says walkable).
+- `src/worm.js#WormManager.spawn` switched from bounded
+  `findCellsByType(map, TILE_SAND)` to new `pickRandomSandCell(map, 1)`
+  which samples the infinite plane (1) preferentially from the in-map
+  sand pool, 2) falling back to a far-OOB cell if the pool is empty.
+  Worms can now spawn anywhere on the infinite sand plane; their
+  `clampToSand` motion works automatically because `isSandCell` is
+  true OOB.
+- `src/systems/spawn.js` and `src/systems/buildings.js` unchanged —
+  respawn stays inside the hard-ground zone (no spawning in far
+  sand), and `placeBuilding → canBuildOnCell` already rejects OOB +
+  sand cells. `src/game.js#placeWall` (legacy v0.1 path) keeps its
+  OOB-reject line so the legacy wall kind also can't be placed in
+  sand.
+- Sharding model unchanged: one shard = one Island = one 4000x3000
+  hard-ground zone + infinite sand around it. Migration stays
+  useful for load balancing.
+
+**Cosmetic + balance** (3 mechanical changes):
+- **World drawn at 0.5x** (`public/js/render.js`, `public/js/main.js`).
+  `Renderer.worldScale = 0.5` static field. World-drawing block is
+  wrapped in `ctx.save()/scale(0.5, 0.5)/restore()`. Camera
+  `viewW/viewH` is set in world units (`innerWidth / worldScale` =
+  2× screen) so the camera shows 2x the world area. Mouse-to-world
+  divides `m.x, m.y` by `worldScale` so the server receives the
+  same world pixel. HUD (DOM) stays 1:1.
+- **Tank speed +50%** (`src/constants.js`, `src/systems/player_motion.js`).
+  New `TANK_SPEED_MULT = 1.5` constant. Applied multiplicatively in
+  `updatePlayer` on top of tier speed + water/sand modifiers.
+  Effective speeds: scout 210, light 189, medium 147, heavy 105
+  px/s. `TANK_BASE_SPEED` itself is unchanged (140 px/s) so all
+  existing tests that reference the tier-multiplier baseline keep
+  working.
+- **Bullet range ×3** (`src/constants.js`, `public/js/constants.js`).
+  `TANK_TIERS.{scout,light,medium,heavy}.range` 8/12/14/16 →
+  24/36/42/48 cells. Effective px: 768/1152/1344/1536. Flight times
+  at 520 px/s: 1.48/2.22/2.58/2.95 s. Branch multipliers (green/blue/
+  red on the 3x3 light tier) compose on the new base.
+- **Foreign door red frame** (`public/js/building.js`). The
+  door-render branch's non-passable `frameColor` changes from
+  `rgba(0,0,0,0.25)` to `#e53935` (solid red). Own / passable doors
+  keep the existing `#2e7d32` green frame. Reads at a glance even
+  through the 0.5x zoom.
+- **Hard-ground tile coverage** (`public/js/world.js`, `public/js/render.js`).
+  Renderer background is `#d2b48c` (sand tan) instead of `#1a1a1a`.
+  `TILE_COLORS[0] = '#8B4513'` (saddle brown) — was `null`. The
+  drawWorld tile-0 branch now paints a diagonal hatch
+  (`rgba(101, 67, 33, 0.45)`) so the hard-ground zone is
+  visually distinct from the surrounding infinite sand. Tile 5
+  (in-map sand) gets the sand-tan fill with no detail.
+- **HUD global coordinates** (`public/index.html`, `public/style.css`,
+  `public/js/hud.js`). New DOM block `<div id="coords">0:0</div>` at
+  the bottom of the existing `#hud` column. `hud.js#update` writes
+  `Math.floor(me.x / 32) + ':' + Math.floor(me.y / 32)` every frame.
+  `Math.floor` correctly handles negative numbers, so far-OOB
+  positions render as e.g. `-10023040123:-12343214123`. Style:
+  monospace, dark bg, `#f5deb3` text. Pure DOM, no canvas.
+- **Minimap clamp** (`public/js/hud.js`). Players who drive into far
+  sand (e.g. p.x = 10000) would otherwise render off-canvas on the
+  180x135 minimap. Now clamped to the canvas bounds so the dot is
+  always visible — useful as a "you are off the map" indicator.
+
+**Tests** (new + updated):
+- `tests/world_bounds.js` (NEW, 7 cases / ~100 assertions). Covers
+  the 5 hot-path functions: `isWalkable` (pure-sand OOB is walkable;
+  straddling footprint checks only in-map portion; 5x5 far-OOB
+  walkable), `isSandCell` (OOB = sand), `tileAt` (OOB = `TILE_SAND`),
+  `canBuildOnCell` (OOB rejected), `pickRandomSandCell` (100
+  iterations all return valid sand; null-map fallback returns
+  cell at distance >= TILES_X from origin), and `stepBullets` (bullet
+  beyond map bounds is not culled by OOB anymore).
+- `tests/grid.js` case 2 — the four OOB assertions (`TILES_X-1`,
+  `TILES_Y-1`, `-1`, `10,-1`) flipped from `false` to `true`
+  (infinite-sand model). Two new pure-OOB assertions added.
+  Case 9 cell-accumulator range `3..6` → `4..8` (1.5x speed).
+- `tests/combat.js` — speed assertions multiplied by
+  `TANK_SPEED_MULT`. Effective: scout 210, light 189, medium 147,
+  heavy 105 px/s. Water+sand combo 19.6 → 29.4 px/s.
+- `tests/motion_smoke.js` — drift threshold 600 → 900 (1.5x
+  speed); OK message text updated to 210 px/s.
+- `tests/branches.js` — case 1/2/3 base light range 12 → 36 cells.
+  Case 4 scout/medium/heavy ranges 8/14/16 → 24/42/48. Case 5
+  red-range final `Math.round(12*GRID*0.7)` → `Math.round(36*GRID*0.7)`.
+- `tests/tiers.js` — case 1 `TANK_TIERS.range` 8/12/14/16 →
+  24/36/42/48. Case 3 `rangeForTierPx` 8/12/14/16 → 24/36/42/48
+  (with branch-ignored checks). Case 10 `p-default-range` 8 → 24.
+
+**Frozen files check** (zero diff):
+- `package.json` — byte-identical ✓
+- `package-lock.json` — byte-identical ✓
+- `server.js` — byte-identical ✓ (port 8080 unchanged, no new
+  protocol/code paths; infinite-sand is an internal model change)
+- `docs/PROTOCOL.md` — unchanged (opcodes 1-13 still frozen,
+  `PROTOCOL_VERSION=1`)
+
+**Tag chain**: v0.3.0-pre13 → **v0.3.0-pre14** (annotated, on the
+`phase14a` commit, before the `phase14b` balance commit).
+
+## v0.3.0-pre13 - 2026-09-05 (Wall-bullet interaction: no pierce, damage cracks, destroyed walls vanish)
+
+User feedback after pre12: «взаимодействие стен и пуль поправь. стены должны повреждаться и разрушаться визуально. пули сквозь стены пролетать не должны». Translation: walls must visibly crack and disappear when shot, and bullets must not pass through walls. Server was permissive (bullets had BULLET_HP_DEFAULT=2 and could pierce one brick, then continue to damage a player on the other side; BRICK_HP=25 was too low to show the full crack progression).
+
+- **`src/constants.js`**:
+  - `BULLET_HP_DEFAULT 2 → 1` (player-fired bullets die on first wall hit, no pierce).
+  - `BRICK_HP 25 → 200` (scout dmg 40 takes 5 hits → all 4 crack tiers
+    visible: hairline → medium → vertical fissure → horizontal split →
+    gone).
+- **`public/js/world.js#drawWorld`**: builds an `aliveBricks` Set from
+  `state.staticBricks` (the server-authoritative list of alive brick
+  keys) and **skips** drawing a brick cell whose key is not in the
+  set. The local map (built from seed 42) doesn't know about
+  server-side destruction, so without this skip the client kept
+  showing the wall after it was shot away.
+- **`public/js/world.js#drawStaticBricks`**: re-paints alive bricks
+  with deterministic progressive damage cracks based on `b.hp /
+  b.maxHp`. Three tiers: normal / cracked / critical.
+- Tests: covered in-process — `state.staticBricks` reconciliation
+  verified, no new test file added.
+- Frozen files unchanged. `PROTOCOL_VERSION=1`.
+
 ## v0.3.0-pre10c - 2026-09-04 (Phase 10c: multi-shard stress test 100 split, default N=60)
 
 Closes the Phase 10c deliverable from `IMPLEMENTATION_PLAN.md`: "Multi-shard stress
