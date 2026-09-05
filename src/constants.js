@@ -101,7 +101,7 @@ const FIRE_RATE_HZ = 8;         // shots/s (fast!)
 const FIRE_COST_MASS = 1.0;     // mass per shot
 const BULLET_DMG_BASE = 12;
 const BULLET_DMG_PER_MASS = 0.20; // 0..∞ damage per mass
-const BULLET_HP_DEFAULT = 2;       // player-fired bullets: pierce 1, hit 2nd, die
+const BULLET_HP_DEFAULT = 1;       // player-fired bullets: die on first wall hit (no pierce)
 const BULLET_HP_SHAPE = 1;         // shape-fired (pentagon/alpha): one-shot, old behaviour
 
 // Recoil (shooter pushed back per shot) + Knockback (victim pushed on hit).
@@ -110,7 +110,7 @@ const RECOIL_PUSH_PX = 3.5;        // per-shot positional push opposite to turre
 const KNOCKBACK_PUSH_PX = 2.5;     // per-hit positional push along bullet/mine direction
 
 // ─── Walls / Build ────────────────────────────────────────────────────────
-const BRICK_HP = 25;
+const BRICK_HP = 200;      // v0.3.0-pre13: 200 HP/brick so a scout (dmg 40) takes 5 hits to destroy, showing the full crack progression (hairline → medium → vertical → horizontal → gone)
 const STEEL_HP = 9999;          // effectively unbreakable
 const WALL_PLACE_RANGE = 220;   // max distance from player center
 const BUILD_COST_BRICK = 3;

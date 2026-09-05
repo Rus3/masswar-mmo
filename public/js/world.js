@@ -81,10 +81,28 @@ export function drawWorld(ctx, camera, state) {
   const maxTx = Math.min(m.tilesX - 1, Math.ceil((camera.x + camera.viewW) / TILE) + 1);
   const minTy = Math.max(0, Math.floor(camera.y / TILE) - 1);
   const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
+  // v0.3.0-pre13 user-feedback: «взаимодействие стен и пуль поправь.
+  // стены должны повреждаться и разрушаться визуально. пули сквозь
+  // стены пролетать не должны». The local map is built from seed and
+  // doesn't know about server-side tile destruction. Build a Set of
+  // server-authoritative alive-brick keys from state.staticBricks and
+  // SKIP the local-map draw for any brick that's not in the set
+  // (i.e. was destroyed by the server). Pre-snapshot fallback: if
+  // state.staticBricks hasn't arrived yet, draw everything (initial
+  // render is OK to be "pre-destruction" — the first snapshot will
+  // reconcile).
+  const aliveBricks = state.staticBricks && state.staticBricks.length > 0
+    ? new Set(state.staticBricks.map(b => b.tx + ',' + b.ty))
+    : null;
   for (let ty = minTy; ty <= maxTy; ty++) {
     for (let tx = minTx; tx <= maxTx; tx++) {
       const t = m.tiles[ty * m.tilesX + tx];
       if (!t) continue;
+      // Skip destroyed static bricks — they were tile=1 in the local
+      // map (built from seed) but the server has marked them tile=0
+      // (no longer in state.staticBricks). Without this skip, the
+      // client keeps showing the wall even after it's been shot away.
+      if (t === 1 && aliveBricks && !aliveBricks.has(tx + ',' + ty)) continue;
       const color = TILE_COLORS[t];
       if (!color) continue;
       const sx = tx * TILE - camera.x;
