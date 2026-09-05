@@ -123,6 +123,17 @@ net.on('snapshot', (msg) => {
   // Phase 4a: new building system (BigInt-hp walls/doors + flat
   // spawn/key-flag/factory). Falls back to [] on older snapshots.
   state.buildings = msg.buildings || [];
+  // v0.3.0-pre15: sync the client's input.ammoType to the server's
+  // authoritative ammoType. Without this, the client keeps sending
+  // its stale selection (e.g. 'green' after it ran out) and the
+  // server's auto-switch on the next fire is undone by the next
+  // INPUT frame that re-applies the old selection. Syncing here
+  // makes the next INPUT carry the resolved type (or 'black' if
+  // all empty), so the client HUD always matches the server state.
+  const me = state.me();
+  if (me && me.ammoType && me.ammoType !== input.ammoType) {
+    input.ammoType = me.ammoType;
+  }
   hud.update();
 });
 

@@ -127,8 +127,13 @@ const KNOCKBACK_PUSH_PX = 2.5;     // per-hit positional push along bullet/mine 
 // whichever has the most ammo. If all 3 are empty the tank fires
 // "black" bullets (free, weak, close, slow).
 //
-// Multipliers are relative to the per-tier base values from
-// damageForTier() / rangeForTierPx() / FIRE_RATE_HZ.
+// v0.3.0-pre15 user follow-up: red ammo now costs 1 per shot
+// (was 10) so the player can fire every red they have one at a
+// time. The rarity is encoded in the initial inventory: red is
+// 10x less common than green/blue (per user "их просто будет в
+// 10раз меньше на карте"). Auto-switch on empty + recovery from
+// black is enforced by Game.resolveAmmoType on every tryFire and
+// on every server tick.
 const AMMO_TYPES = ['green', 'blue', 'red'];
 const AMMO_STATS = {
   // Green: cheap default. 3× faster reload than the legacy
@@ -138,18 +143,20 @@ const AMMO_STATS = {
   // 1 per shot. Best for sniping.
   blue:  { fireMult: 1.0, dmgMult: 1.0, rangeMult: 2.0, cost: 1, label: 'СИНИЕ'   },
   // Red: heavy. 10× rarer (fire rate ÷10), 10× dmg, 3× range.
-  // Costs 10 ammo per shot — uses up 1/10th of inventory per trigger
-  // pull. The user-facing value: 1 red shot = 10× the impact of 1
-  // green, at 1/30 the trigger rate, at 3× the reach.
-  red:   { fireMult: 0.1, dmgMult: 10.0, rangeMult: 3.0, cost: 10, label: 'КРАСНЫЕ' },
+  // Cost 1 per shot (same as the others) so the player can fire
+  // every red they have one at a time. Rarity comes from the
+  // initial inventory + future pickup drop rates.
+  red:   { fireMult: 0.1, dmgMult: 10.0, rangeMult: 3.0, cost: 1, label: 'КРАСНЫЕ' },
   // Black (fallback when ALL ammo is empty). 3× closer range,
   // 3× slower fire rate, 1× dmg, 0 per shot (free). Visually
   // distinct from the coloured rounds.
   black: { fireMult: 0.33, dmgMult: 1.0, rangeMult: 0.33, cost: 0, label: 'ЧЁРНЫЕ' },
 };
-// Initial ammo on spawn. Generous green, moderate blue, few red.
-// Bots skip the cost (TZ v0.6 §9.1) and fire green by default.
-const AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 5 };
+// Initial ammo on spawn. v0.3.0-pre15: red reduced 5 → 1 to
+// match the "10× less on the map" user intent (per-colour cost is
+// 1 each, rarity is in the initial count). Bots skip the cost
+// (TZ v0.6 §9.1) and fire green by default.
+const AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 1 };
 const AMMO_DEFAULT_TYPE = 'green';
 // Color for the bullet (rendered as fill in public/js/bullet.js).
 const AMMO_BULLET_COLORS = {

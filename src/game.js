@@ -47,6 +47,37 @@ function buildingKindFromMode(mode) {
   }
 }
 
+// v0.3.0-pre15: resolve the effective ammo type for a player.
+//   1. If the player's current selection is a colored type AND it
+//      has ammo, respect the selection (the user picked this on
+//      purpose).
+//   2. Otherwise, find the colored type with the most ammo
+//      (auto-switch / recovery from black). Ties broken by the
+//      canonical AMMO_TYPES order: green > blue > red.
+//   3. If no colored type has ammo, fall back to the free 'black'
+//      bullets.
+//
+// Pure function (no side effects on the player record). Callers
+// (tryFire / applyInput / tick) update `p.ammoType` to the returned
+// value so the snapshot reflects the new state. The function is
+// shared between bots and humans — bots always fire green, so they
+// skip the call entirely.
+function resolveAmmoType(player) {
+  const inv = (player && player.ammo) || { green: 0, blue: 0, red: 0 };
+  const current = (player && player.ammoType) || AMMO_DEFAULT_TYPE;
+  // 1. Respect the player's current selection if it has ammo.
+  if (current !== 'black' && (inv[current] || 0) > 0) return current;
+  // 2. Auto-switch / recover from black — pick the best colored.
+  let best = null, bestN = -1;
+  for (const t of AMMO_TYPES) {
+    const n = inv[t] || 0;
+    if (n > bestN) { bestN = n; best = t; }
+  }
+  if (best && bestN > 0) return best;
+  // 3. All empty — fall back to free black.
+  return 'black';
+}
+
 const { updatePlayer } = require('./systems/player_motion');
 const {
   stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines,
@@ -246,10 +277,15 @@ class Game {
     player.autoFire = !!(input.flags & INPUT.AUTO_FIRE);
     // v0.3.0-pre14: ammo type switch. `input.a` is one of
     // 'green' | 'blue' | 'red' (string) or undefined (no change).
-    // Server stores the latest selection; the combat step applies
-    // auto-switch if the type is empty. Bots ignore (always green).
+    // Server stores the latest selection; v0.3.0-pre15 then runs
+    // resolveAmmoType to handle the "user selected an empty type"
+    // case (auto-switch to the best colored with ammo, or black
+    // if all empty). Bots ignore (always green).
     if (typeof input.a === 'string' && !player.bot) {
-      if (AMMO_STATS[input.a]) player.ammoType = input.a;
+      if (AMMO_STATS[input.a]) {
+        player.ammoType = input.a;
+        player.ammoType = resolveAmmoType(player);
+      }
     }
   }
 
@@ -306,37 +342,26 @@ class Game {
 
   tryFire(player, now) {
     if (!player || !player.alive) return false;
-    // v0.3.0-pre14: ammo system. Resolve the effective ammo type
-    // (with auto-switch) BEFORE the fire-rate check so the cooldown
-    // matches the resolved type. Bots always fire green and skip the
-    // inventory cost.
+    // v0.3.0-pre14/15: ammo system. Resolve the effective ammo type
+    // via resolveAmmoType (handles auto-switch on empty, recover
+    // from black, "best colored" pick). Bots always fire green and
+    // skip the inventory cost.
     let ammoType = (player.bot || !player.ammo)
       ? 'green'
-      : (player.ammoType || AMMO_DEFAULT_TYPE);
+      : resolveAmmoType(player);
     if (!player.bot) {
-      // Auto-switch: if the selected type is empty (and not the
-      // free-fallback 'black'), pick the type with the most ammo.
-      const inv = player.ammo;
-      if (ammoType !== 'black' && (inv[ammoType] || 0) <= 0) {
-        let best = null, bestN = -1;
-        for (const t of AMMO_TYPES) {
-          const n = inv[t] || 0;
-          if (n > bestN) { bestN = n; best = t; }
-        }
-        if (best && bestN > 0) {
-          ammoType = best;
-          player.ammoType = best;  // publish to snapshot
-        } else {
-          ammoType = 'black';  // all empty → free fallback
-          player.ammoType = 'black';
-        }
-      }
       // Cost check. Bots don't pay; black is free.
+      const inv = player.ammo;
       const stats = AMMO_STATS[ammoType];
       if (stats.cost > 0) {
         if ((inv[ammoType] || 0) < stats.cost) return false;  // edge: race
         inv[ammoType] -= stats.cost;
       }
+      // v0.3.0-pre15: publish the resolved type to the snapshot
+      // so the client HUD highlights the active button. Without
+      // this, the auto-switched type is invisible to the user
+      // until the next input frame.
+      player.ammoType = ammoType;
     }
     const stats = AMMO_STATS[ammoType];
     // Effective fire rate = base × ammo multiplier. Bots use the
@@ -431,6 +456,22 @@ class Game {
     // 6. Respawn dead
     for (const p of this.players.values()) {
       if (!p.alive && p.respawnAt && Date.now() >= p.respawnAt) actualRespawn(this, p);
+    }
+    // 6b. v0.3.0-pre15: keep each player's ammoType in sync with
+    // available ammo. Runs every server tick (30 Hz) so the HUD
+    // highlights the right button promptly when:
+    //   - the selected type runs out (auto-switch)
+    //   - ammo is replenished while on black (recover)
+    //   - the client never sent a selection (defaults to green
+    //     but might not match what's available)
+    // Bots fire green regardless of this; they always read
+    // p.ammoType (which stays 'green' for them) so this is a
+    // no-op for AI players.
+    for (const p of this.players.values()) {
+      if (p.disconnected || !p.alive) continue;
+      if (p.bot) continue;
+      const resolved = resolveAmmoType(p);
+      if (p.ammoType !== resolved) p.ammoType = resolved;
     }
     // 7. Regen + effect decay
     tickRegen(this, dt);
@@ -557,7 +598,23 @@ class Game {
       return out;
     }).filter(Boolean);
     const walls = this.walls.map(w => ({ id: w.id, type: w.type, x: w.x, y: w.y, hp: w.hp, maxHp: w.maxHp }));
-    const bullets = this.bullets.map(b => ({ id: b.id, x: Math.round(b.x * 10) / 10, y: Math.round(b.y * 10) / 10, owner: b.owner, color: b.ownerColor, hp: b.hp, maxHp: b.maxHp }));
+    const bullets = this.bullets.map(b => ({
+      id: b.id,
+      x: Math.round(b.x * 10) / 10,
+      y: Math.round(b.y * 10) / 10,
+      owner: b.owner,
+      // v0.3.0-pre14: `color` and `radius` come from the bullet's
+      // own field (set by makeBullet from AMMO_BULLET_COLORS /
+      // AMMO_BULLET_RADIUS). Fall back to ownerColor / BULLET_RADIUS
+      // for legacy shape bullets that don't carry an ammoType.
+      color: b.color || b.ownerColor,
+      radius: b.radius,
+      // v0.3.0-pre14: ammoType drives the client's bullet renderer
+      // (fill colour, inner core tint, radius). Null for legacy
+      // shape bullets.
+      ammoType: b.ammoType || null,
+      hp: b.hp, maxHp: b.maxHp,
+    }));
     // Static (map) bricks — needed by client to draw damage cracks.
     const staticBricks = [];
     if (this.staticMap) {
