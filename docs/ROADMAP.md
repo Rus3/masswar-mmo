@@ -1,6 +1,31 @@
 # MassWar — Roadmap
 
-> **Последняя ревизия**: 2026-09-02 23:10 PKT. TZ.md v0.6 (все 10 §14 Q резолвлены). Implementation Plan Phase 0..11 готов.
+> **Последняя ревизия**: 2026-09-06 07:55 PKT. **v0.3.0 released** (tag `v0.3.0`). Все 11 фаз Implementation Plan закрыты, 21/21 тест зелёный.
+
+## v0.3.0 — Battle City × Diep.io × Dune sandbox (RELEASED 2026-09-06, tag `v0.3.0`)
+
+**Тег**: `v0.3.0`. HEAD = `8c03984` + Phase 11 финализация.
+**Pre-релизы**: `v0.3.0-pre0` … `v0.3.0-pre16` (16 итераций, см. CHANGELOG).
+**Acceptance**:
+- [x] **Phase 11 (финализация)**: smoke + stress 60 — зелёные. Все 9 unit-сюитов + motion_smoke + ammo_smoke + sharding + reconnect + stress — 21/21 OK.
+- [x] ROADMAP обновлён (этот блок).
+- [x] CHANGELOG запись v0.3.0 добавлена.
+- [x] git tag `v0.3.0` (аннотированный).
+
+**Состав релиза** (11 фаз, 16 pre-релизов):
+- Phase 0: preflight (drop diep.io legacy)
+- Phase 1: grid 32×32
+- Phase 2: 3 ресурса (U/P/T) + физические монеты + 70/30 death drop
+- Phase 3: 4 tier'а танков + 3 цветовые ветки 3×3
+- Phase 4: 10 построек (Spawn/Key-Flag/Wall/Door/Factory + Conveyor/Teleport/Gun/Mine/Bot-Factory)
+- Phase 5: Key-Flag + двери
+- Phase 6: Смерть и респавн
+- Phase 7: Боты v2 (5 типов, FSM)
+- Phase 8: Черви (Dune-стиль)
+- Phase 9: Sand speed penalty + DOT по tier'у
+- Phase 10: Шардинг (1 остров = 1 Game, multi-island routing на 8080, `/api/migrate`, multi-shard stress 100 сплит 50+50, 0 desyncs)
+- Phase 10a/10b/10c дополнительно: per-island seed, migration overlay, multi-shard stress
+- Phase 11: Финализация ← **этот релиз**
 
 ## v0.2.2 - Patches (post v0.2.1)
 
@@ -66,7 +91,7 @@
 - [x] **Phase 8**: **Черви** (Dune-стиль, 100k HP, immortal в v0.3.0, 2-5 на остров, 30k coin drop / 5 min) — `v0.3.0-pre8` (см. CHANGELOG)
 - [x] **Phase 9**: **Combat tuning** — sand speed penalty per tier (scout/light 100%, medium 50%, heavy 20%) + sand DOT (medium 5 HP/s, heavy 20 HP/s); ram/таран SKIPPED per TZ §7.2 "проходит"; damage formula 20+size×10 + range per tier + bullet HP=2 уже сделано в Phase 3 — `v0.3.0-pre9` (см. CHANGELOG)
 - [x] **Phase 10**: **Шардинг фундамент** (1 остров = 1 Game, `Map<islandId, Island>` in-process, multi-island routing на одном порту 8080 via `?island=<id>`, `ShardManager.pickLeastLoaded()`, `/api/islands` endpoint, WELCOME `islandId` enrichment) — `v0.3.0-pre10` (см. CHANGELOG). 10a done. 10b done — per-island seed wiring + `POST /api/migrate` (in-process Map<pid, snapshot>, 30s TTL) + WHATWG URL API (drop `url.parse`, fix DEP0169) + client migration overlay — `v0.3.0-pre10b` (см. CHANGELOG). **10c: multi-shard stress test 100 split (50+50), 0 desyncs; default stress N=60 — `v0.3.0-pre10c`. 10d (Redis Pub/Sub) — v1.0, out of scope.**
-- [ ] **Phase 11**: Финализация — CHANGELOG, ROADMAP, smoke + stress 60, git tag v0.3.0
+- [x] **Phase 11**: Финализация — все 21 тест зелёные (smoke + motion_smoke + ammo_smoke + 9 unit + reconnect + sharding + stress 60), CHANGELOG/ROADMAP обновлены, git tag `v0.3.0` (аннотированный) — **РЕЛИЗ v0.3.0 2026-09-06**
 
 **Реляционная БД** (Phase 10+): `islands` + `island_objects` + `players`, песок = NULL. См. `docs/TZ.md` §11.6.
 
