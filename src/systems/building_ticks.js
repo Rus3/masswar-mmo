@@ -24,6 +24,11 @@ const {
   TELEPORT_COOLDOWN_MS, TELEPORT_COMBAT_LOCK_MS,
   GUN_RANGE_CELLS, GUN_FIRE_INTERVAL_MS, GUN_BULLET_DMG,
   MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT,
+  // v0.3.0-pre25: chromodynamics — mine escalating. MINE_DROP_INTERVAL_MS
+  // is the per-tick throttle for the new crystal-drop logic (replaces
+  // the legacy MINE_INCOME_INTERVAL_MS path; the legacy constant is
+  // still imported for backward compat but unused).
+  MINE_DROP_INTERVAL_MS, BOT_STARTING_CRYSTALS,
   BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
   EV, RESOURCE_TYPES, TANK_TIERS,
 } = require('../constants');
@@ -211,7 +216,18 @@ function tickGuns(game) {
     // Aim + fire. The bullet carries owner=building.id, dmg=GUN_BULLET_DMG,
     // and range=GUN_RANGE_CELLS px so it expires after the scan radius.
     const angle = Math.atan2(target.y - cy, target.x - cx);
+    // v0.3.0-pre25: chromodynamics — turret fires bullets in its
+    // OWN color (b.angle), not the target's. This is the
+    // "color resonance" mechanic: a Red turret fires Red bullets
+    // that REPAIR Red walls and DAMAGE non-Red walls. Pass
+    // `turretAngle` through makeBullet's ammoType slot so the
+    // bullet's `angle` field is set (the bullet / buildings
+    // collision reads `bul.angle` for the own-color check).
     const bul = makeBullet(fakeOwner, cx, cy, angle, GUN_BULLET_DMG, 1, rangePx);
+    // v0.3.0-pre25: tag bullet with turret's color so the
+    // chromodynamics wall-repair path picks it up. The field
+    // is additive on the wire (pre25 clients ignore).
+    if (typeof b.angle === 'number') bul.angle = b.angle;
     game.bullets.push(bul);
     b.lastFireAt = now;
     fired++;
@@ -220,45 +236,139 @@ function tickGuns(game) {
 }
 
 // ─── Mine tick ───────────────────────────────────────────────────────
-// For every mine building, see if MINE_INCOME_INTERVAL_MS has elapsed
-// since `lastIncomeAt`. If so, add MINE_INCOME_AMOUNT of the first
-// available resource type to the owner's inventory (U → P → T) and
-// reset the timer. No resources are consumed from the owner — the
-// mine is a generator.
-// v0.3.0-pre22: iterate `game.volumetricBuildings` (L3 array) — mine
-// is an L3 (volumetric) kind. (Previously iterated `game.buildings`
-// and filtered by kind — same result with the new array, but the
-// L3-only semantics are now explicit.)
+// For every mine building, see if MINE_DROP_INTERVAL_MS has elapsed
+// since `lastSpawnAt`. If so:
+//   1. Try to spawn 1 crystal of mass=100 at the mine's color
+//      (angle = b.angle) in a random adjacent cell (N/E/S/W).
+//      If a cell is occupied, skip (no accumulation).
+//   2. Check escalation thresholds (10k/100k/1M/10M). When
+//      accumMass crosses a threshold, spawn the escalated
+//      drop and decrement accumMass.
+// v0.3.0-pre25: chromodynamics — mine drops are now crystals
+// (angle = b.angle, color = mine color), and they escalate into
+// ingot/diamond/sphere/glowing_cube based on accumMass. Old
+// "U → P → T income" is replaced.
 function tickMines(game) {
   if (!game || !game.volumetricBuildings || !game.players) return 0;
   const now = Date.now();
   let generated = 0;
+  // Lazy import of MINE_ESCALATION_THRESHOLDS so this file
+  // remains a single import group.
+  let thresholds;
+  try {
+    thresholds = require('../constants').MINE_ESCALATION_THRESHOLDS;
+  } catch (e) {
+    thresholds = [];
+  }
   for (const b of game.volumetricBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'mine') continue;
-    if (now - (b.lastIncomeAt || 0) < MINE_INCOME_INTERVAL_MS) continue;
-    const owner = game.players.get(b.owner);
-    if (!owner) { b.lastIncomeAt = now; continue; }
-    if (!owner.inventory) owner.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
-    // Add 1 unit of the first resource with at least 0 currently; we
-    // always credit to uranium (the canonical "first" type). The spec
-    // says "U → P → T — same order as `consumeResourcesForBuild`", which
-    // is satisfied by always picking the first one.
-    const type = RESOURCE_TYPES[0];
-    owner.inventory[type] = (owner.inventory[type] || 0) + MINE_INCOME_AMOUNT;
-    b.lastIncomeAt = now;
-    generated++;
+    if (typeof b.accumMass !== 'number') b.accumMass = 0;
+    if (typeof b.lastSpawnAt !== 'number') b.lastSpawnAt = 0;
+    if (now - b.lastSpawnAt < MINE_DROP_INTERVAL_MS) continue;
+    b.lastSpawnAt = now;
+    // 1. Spawn 1 crystal of mass=100 in an adjacent cell.
+    const dir = Math.floor(Math.random() * 4);
+    const dx = (dir === 2) ? 1 : (dir === 3) ? -1 : 0;
+    const dy = (dir === 0) ? -1 : (dir === 1) ? 1 : 0;
+    const cellX = b.gridX + dx;
+    const cellY = b.gridY + dy;
+    // Check if the cell is occupied (by a player or another building).
+    // The cell is "occupied" if there's a non-destroyed building on it.
+    let occupied = false;
+    if (game.volumetricBuildings) {
+      for (const other of game.volumetricBuildings) {
+        if (other === b || other.destroyedAt) continue;
+        if (other.gridX === cellX && other.gridY === cellY) { occupied = true; break; }
+      }
+    }
+    if (!occupied && game.flatBuildings) {
+      for (const other of game.flatBuildings) {
+        if (other.destroyedAt) continue;
+        if (other.gridX === cellX && other.gridY === cellY) { occupied = true; break; }
+      }
+    }
+    if (!occupied) {
+      b.accumMass += 100;
+      // Drop a crystal item at the cell center.
+      if (game.items) {
+        const px = cellX * GRID + GRID / 2;
+        const py = cellY * GRID + GRID / 2;
+        game.items.push({
+          id: (game._itemIdCounter = (game._itemIdCounter || 0) + 1),
+          type: 'crystal',
+          mass: 100,
+          angle: (typeof b.angle === 'number') ? b.angle : 0,
+          x: px, y: py,
+          pickedUpAt: 0,
+        });
+      }
+    }
+    // 2. Check escalation thresholds. Loop in descending mass order
+    //    so the highest threshold wins.
+    for (const t of thresholds) {
+      if (b.accumMass >= t.mass) {
+        const cell2 = findFreeAdjacentCell(game, b, cellX, cellY);
+        if (cell2) {
+          b.accumMass -= t.mass;
+          if (game.items) {
+            game.items.push({
+              id: (game._itemIdCounter = (game._itemIdCounter || 0) + 1),
+              type: 'crystal',
+              mass: t.mass,
+              angle: (typeof b.angle === 'number') ? b.angle : 0,
+              kind: t.kind,  // 'ingot' | 'diamond' | 'sphere' | 'glowing_cube'
+              x: cell2.x * GRID + GRID / 2,
+              y: cell2.y * GRID + GRID / 2,
+              pickedUpAt: 0,
+            });
+          }
+        }
+        break;  // one escalation per tick
+      }
+    }
     if (typeof game.emitEvent === 'function') {
       game.emitEvent({
         t: EV.RESOURCE_GENERATED,
         buildingId: b.id,
-        ownerId: owner.id,
-        type,
-        amount: MINE_INCOME_AMOUNT,
+        ownerId: b.owner,
+        amount: 100,
       });
     }
+    generated++;
   }
   return generated;
+}
+
+// Find a free adjacent cell to a mine for escalation drops. Prefers
+// the cell used for the small drop; falls back to N/E/S/W.
+function findFreeAdjacentCell(game, mine, prefX, prefY) {
+  const candidates = [
+    { x: prefX, y: prefY },
+    { x: mine.gridX,     y: mine.gridY - 1 },
+    { x: mine.gridX,     y: mine.gridY + 1 },
+    { x: mine.gridX + 1, y: mine.gridY },
+    { x: mine.gridX - 1, y: mine.gridY },
+  ];
+  for (const c of candidates) {
+    if (c.x < 0 || c.y < 0) continue;
+    let occupied = false;
+    if (game.volumetricBuildings) {
+      for (const other of game.volumetricBuildings) {
+        if (other === mine || other.destroyedAt) continue;
+        if (other.gridX === c.x && other.gridY === c.y) { occupied = true; break; }
+      }
+    }
+    if (occupied) continue;
+    if (game.flatBuildings) {
+      for (const other of game.flatBuildings) {
+        if (other.destroyedAt) continue;
+        if (other.gridX === c.x && other.gridY === c.y) { occupied = true; break; }
+      }
+    }
+    if (!occupied) return c;
+  }
+  return null;
 }
 
 // ─── Bot-factory tick ────────────────────────────────────────────────
@@ -321,6 +431,23 @@ function tickBotFactories(game) {
     }
     if (bot.tier === 'light' && owner.branch) {
       bot.branch = owner.branch;
+    }
+    // v0.3.0-pre25: chromodynamics — factory-spawned bots INHERIT
+    // the owner's color at spawn time (TZ §4.9). The bot copies
+    // owner.colorAngle, seeds its crystal bag with
+    // BOT_STARTING_CRYSTALS (10 000) of that color, and gets
+    // mTank = tier's inertia threshold. Subsequent color shifts
+    // by the owner do NOT propagate to existing bots — the bot
+    // is "frozen" at its initial color (the user spec: «if the
+    // owner shifts color later, existing bots keep their
+    // initial color»).
+    const { addCrystalToInventory, initChromodynamics } = require('../player');
+    if (typeof owner.colorAngle === 'number') {
+      initChromodynamics(bot, /* cornerId */ 0, /* startingCrystals */ 0);
+      bot.colorAngle = owner.colorAngle;
+      bot.chosenCorner = owner.chosenCorner;
+      bot.mTank = (TANK_TIERS[bot.tier] && (TANK_TIERS[bot.tier].mTank || 0)) || 0;
+      addCrystalToInventory(bot, owner.colorAngle, BOT_STARTING_CRYSTALS);
     }
     const spot = findEmptySpawn(game.staticMap, owner.id);
     // spot may be {x,y} or {x,y,ownerPlayerId} — we don't need the

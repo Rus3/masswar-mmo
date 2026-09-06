@@ -14,10 +14,25 @@
 // "all else failed" fallback still consults `staticMap.bases[]` so
 // the game doesn't deadlock on a degenerate map.
 //
+// v0.3.0-pre25: chromodynamics v0.7 — respawn by corner (TZ §3.5.7).
+// On death:
+//   - If the death tile is INSIDE the chosen corner's ring, respawn
+//     in the same corner with full inventory (100 000 crystals of
+//     the corner color) and reset θ_tank to the corner color.
+//   - Otherwise (death in the "field"), respawn in the NEAREST
+//     corner (Manhattan distance). The penalty is 50 000 crystals
+//     (instead of 100 000) — the "died in field" tax.
+//
 // PROTOCOL_VERSION=1 unchanged. The 30 s respawn timer, vault
 // transfer, and location pick are all server-authoritative.
-const { GRID, VAULT_TRANSFER_RATES, RESPAWN_RANDOM_MAX_ATTEMPTS } = require('../constants');
-const { respawn, transferVaultToInventory } = require('../player');
+const { GRID, VAULT_TRANSFER_RATES, RESPAWN_RANDOM_MAX_ATTEMPTS,
+  COLOR_CORNERS, COLOR_CORNER_ANGLES, PLAYER_STARTING_CRYSTALS, PLAYER_RESPAWN_PENALTY,
+  TANK_TIERS,
+} = require('../constants');
+const { respawn, transferVaultToInventory, initChromodynamics, addCrystalToInventory,
+  removeCrystalFromInventory, findDominantAngle, getShotCost, canCollectCrystal, crystalDamage,
+  splitCrystalByColor, recomputeColorAngle,
+} = require('../player');
 const { findRandomWalkableCell } = require('../world');
 
 // Pick the respawn location for `p` on `game` and return a
@@ -92,6 +107,14 @@ function pickSpawnLocation(game, p) {
 // confuse the existing corner-base code paths. The phase 11 cleanup
 // pass will remove the field entirely.
 function actualRespawn(game, p) {
+  // v0.3.0-pre25: chromodynamics respawn by corner (TZ §3.5.7).
+  // If the player has a chosenCorner, use the corner-based
+  // respawn path (reset θ_tank + inventory, pick cell in the
+  // corner's ring). Otherwise fall back to the legacy
+  // Spawn/Factory/Random hierarchy.
+  if (p.chosenCorner != null) {
+    return chromodynamicsRespawn(game, p);
+  }
   const loc = pickSpawnLocation(game, p);
   if (!loc) {
     // No respawn possible — keep player dead until something changes
@@ -117,4 +140,97 @@ function actualRespawn(game, p) {
   return true;
 }
 
-module.exports = { actualRespawn, pickSpawnLocation };
+// v0.3.0-pre25: chromodynamics respawn path. Picks a corner
+// (chosen corner if death was inside its ring, else nearest by
+// Manhattan distance). Resets the player's θ_tank + crystal bag
+// to that corner's color, with PLAYER_STARTING_CRYSTALS (100k)
+// or PLAYER_RESPAWN_PENALTY (50k) depending on the
+// "died-in-field" flag. Spawns at a random walkable cell inside
+// the corner's ring (within the static map's base zone + 1
+// cell margin).
+function chromodynamicsRespawn(game, p) {
+  if (!p || p.chosenCorner == null) return false;
+  const chosenCorner = p.chosenCorner;
+  // Determine the death cell (where the player died). The
+  // killPlayer path doesn't store this on the player record, so
+  // we use the current gridX/Y if `p.alive` is false. (Both are
+  // set to the last known position when the player dies — the
+  // body doesn't move, and gridX/Y are only re-derived from
+  // motion ticks.)
+  const dx = (typeof p.gridX === 'number') ? p.gridX : 0;
+  const dy = (typeof p.gridY === 'number') ? p.gridY : 0;
+  // Was the death inside the chosen corner's ring? The ring is
+  // the 12×12 base zone centered on the corner.
+  const base = (game.staticMap && game.staticMap.bases) ? game.staticMap.bases[chosenCorner] : null;
+  let inCorner = false;
+  if (base) {
+    const x0 = base.x / GRID;
+    const y0 = base.y / GRID;
+    if (dx >= x0 && dx < x0 + 12 && dy >= y0 && dy < y0 + 12) inCorner = true;
+  }
+  // Pick the respawn corner: chosen if inCorner, else nearest.
+  let respawnCorner = chosenCorner;
+  if (!inCorner) {
+    respawnCorner = nearestCorner(dx, dy, game);
+  }
+  // Reset θ_tank + crystal bag to the respawn corner's color.
+  // Penalty: PLAYER_RESPAWN_PENALTY (50k) if died in field, full
+  // PLAYER_STARTING_CRYSTALS (100k) if died in own corner.
+  const crystals = inCorner ? PLAYER_STARTING_CRYSTALS : PLAYER_RESPAWN_PENALTY;
+  // Use initChromodynamics to reset the bag (overwrites any
+  // existing fields). This is intentional — the user spec
+  // says: "If the player died but their color shifted (e.g.
+  // Red player picked up Blue crystals and became Purple):
+  // respawn returns to Red corner, θ_tank resets to Red (0°),
+  // inventory = 100k Red (loss of all that was collected)."
+  initChromodynamics(p, respawnCorner, crystals);
+  // Snap to a walkable cell inside the corner's ring. Reuse
+  // the legacy findRandomWalkableCell (size = 2 for scout).
+  const size = (p.tier && TANK_TIERS[p.tier] && TANK_TIERS[p.tier].size) || 2;
+  const cell = findRandomWalkableCell(game.staticMap, size,
+                                      RESPAWN_RANDOM_MAX_ATTEMPTS);
+  if (!cell) {
+    // No walkable cell — fall back to the base's interior.
+    const fb = game.staticMap.bases[respawnCorner];
+    game.snapPlayerToGrid(p, { gridX: (fb.x / GRID) + 1, gridY: (fb.y / GRID) + 1 });
+  } else {
+    // Constrain to the corner's ring (12×12 zone starting at base.x/base.y).
+    const fb = game.staticMap.bases[respawnCorner];
+    const x0 = fb.x / GRID;
+    const y0 = fb.y / GRID;
+    let gx = Math.max(x0, Math.min(x0 + 11, cell.gridX));
+    let gy = Math.max(y0, Math.min(y0 + 11, cell.gridY));
+    game.snapPlayerToGrid(p, { gridX: gx, gridY: gy });
+  }
+  respawn(p, p.gridX, p.gridY);
+  p.base = null;
+  p.spectateId = null;
+  if (game.emitEvent) {
+    game.emitEvent({
+      t: 'respawn',
+      by: p.id,
+      corner: respawnCorner,
+      diedInField: !inCorner,
+      crystals,
+      angle: p.colorAngle,
+    });
+  }
+  return true;
+}
+
+// Manhattan-nearest corner to (x, y). Uses the 4 corner bases
+// from the static map.
+function nearestCorner(x, y, game) {
+  if (!game.staticMap || !game.staticMap.bases) return 0;
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < game.staticMap.bases.length; i++) {
+    const b = game.staticMap.bases[i];
+    const bx = b.x / GRID;
+    const by = b.y / GRID;
+    const d = Math.abs(x - bx) + Math.abs(y - by);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+module.exports = { actualRespawn, pickSpawnLocation, chromodynamicsRespawn, nearestCorner };

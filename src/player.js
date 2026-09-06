@@ -10,6 +10,11 @@ const {
   BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE,
   RESOURCE_TYPES, RESOURCE_PER_SHOT, EV,
   AMMO_INITIAL_INVENTORY, AMMO_DEFAULT_TYPE,
+  // v0.3.0-pre25: chromodynamics v0.7. M_TANK_BY_SIZE drives the
+  // tier-based color inertia; CRYSTAL_ANGULAR_EPSILON protects
+  // splitCrystalByColor from division by zero; COLOR_THRESHOLD_DEG
+  // is the 120° safe-pickup angle.
+  M_TANK_BY_SIZE, CRYSTAL_ANGULAR_EPSILON, COLOR_THRESHOLD_DEG,
 } = require('./constants');
 
 let _id = 0;
@@ -173,6 +178,26 @@ function makePlayer(name, pid) {
     // with the most ammo (and updates ammoType in the snapshot).
     // Bots use AMMO_DEFAULT_TYPE ('uranium') and skip the cost.
     ammoType: AMMO_DEFAULT_TYPE,
+    // ─── v0.3.0-pre25: chromodynamics v0.7 (TZ §4) ────────────────
+    // Continuous color circle. The player's current θ_tank is the
+    // vector sum of all crystals in the `crystals` bag, weighted
+    // by mass at each angle. The Sx/Sy/TotalMass fields are the
+    // incremental O(1) update path (TZ §5.6) — they avoid
+    // re-summing the bag on every pickup. `crystals` is a sparse
+    // {angleDeg → mass} map (integer angle in degrees, mass in
+    // crystals). `colorAngle` is the atan2 result in radians,
+    // normalised to [0, 2π); null when totalMass is 0.
+    // `chosenCorner` is the 0..3 id of the spawn corner (set
+    // once on first addPlayer). `mTank` is the tier's inertia
+    // threshold — the new color has to reach this mass before
+    // θ_tank shifts toward it.
+    colorAngle: null,            // θ_tank, radians, [0, 2π); null if no mass
+    colorSx: 0,                  // Σ m_i · cos(θ_i) — incremental
+    colorSy: 0,                  // Σ m_i · sin(θ_i)
+    colorTotalMass: 0,           // Σ m_i
+    crystals: null,              // { 0: m0, 60: m60, 120: m120, ... }
+    chosenCorner: null,          // 0..3, set on first join
+    mTank: 0,                    // = M_TANK_BY_SIZE[DEFAULT_TANK_TIER]
   };
 }
 
@@ -412,6 +437,195 @@ function consumeResourceForShot(player) {
   return false;
 }
 
+// ─── v0.3.0-pre25: chromodynamics v0.7 — pure helpers ─────────────
+//
+// These are kept in src/player.js (not a new file) because they're
+// small, called from many systems, and have no I/O. All take/return
+// plain Numbers (radians + integer mass) so they can be unit-tested
+// without a Game.
+//
+// `angularDistance(a, b)` — shortest angular distance in radians
+// between two angles, in [0, π]. Wraps around 2π.
+function angularDistance(a, b) {
+  if (typeof a !== 'number' || typeof b !== 'number') return Math.PI;
+  let d = Math.abs(a - b) % (2 * Math.PI);
+  if (d > Math.PI) d = 2 * Math.PI - d;
+  return d;
+}
+
+// `recomputeColorAngle(player)` — sets player.colorAngle from the
+// current Sx/Sy vector. Called on every crystal add/remove. Safe
+// when totalMass is 0 (sets colorAngle to null).
+function recomputeColorAngle(player) {
+  if (!player) return;
+  if (!player.colorTotalMass || player.colorTotalMass <= 0) {
+    player.colorAngle = null;
+    return;
+  }
+  let a = Math.atan2(player.colorSy || 0, player.colorSx || 0);
+  if (a < 0) a += 2 * Math.PI;
+  player.colorAngle = a;
+}
+
+// `addCrystalToInventory(player, angleRad, mass)` — adds `mass`
+// units at `angleRad` to the player's crystal bag. Updates the
+// incremental Sx/Sy/TotalMass fields and recomputes colorAngle.
+// Angle is quantised to 1° resolution for the storage key
+// (TZ §4.1: "stored at 1° resolution"). Negative masses are
+// silently ignored.
+function addCrystalToInventory(player, angleRad, mass) {
+  if (!player || !Number.isFinite(mass) || mass <= 0) return;
+  if (!player.crystals) player.crystals = {};
+  if (!Number.isFinite(angleRad)) angleRad = 0;
+  let a = angleRad % (2 * Math.PI);
+  if (a < 0) a += 2 * Math.PI;
+  // Storage key: integer degrees. 0..359.
+  const key = Math.round(a * 180 / Math.PI) % 360;
+  player.crystals[key] = (player.crystals[key] || 0) + mass;
+  player.colorSx = (player.colorSx || 0) + mass * Math.cos(angleRad);
+  player.colorSy = (player.colorSy || 0) + mass * Math.sin(angleRad);
+  player.colorTotalMass = (player.colorTotalMass || 0) + mass;
+  recomputeColorAngle(player);
+}
+
+// `removeCrystalFromInventory(player, angleRad, mass)` — removes
+// `mass` units at `angleRad`. Returns true if the removal was
+// successful, false if the bag had less than `mass` at that
+// angle. Updates the incremental fields.
+function removeCrystalFromInventory(player, angleRad, mass) {
+  if (!player || !player.crystals || !Number.isFinite(mass) || mass <= 0) return false;
+  if (!Number.isFinite(angleRad)) angleRad = 0;
+  let a = angleRad % (2 * Math.PI);
+  if (a < 0) a += 2 * Math.PI;
+  const key = Math.round(a * 180 / Math.PI) % 360;
+  const have = player.crystals[key] || 0;
+  if (have < mass) return false;
+  player.crystals[key] = have - mass;
+  if (player.crystals[key] === 0) delete player.crystals[key];
+  player.colorSx = (player.colorSx || 0) - mass * Math.cos(angleRad);
+  player.colorSy = (player.colorSy || 0) - mass * Math.sin(angleRad);
+  player.colorTotalMass = (player.colorTotalMass || 0) - mass;
+  if (player.colorTotalMass < 0) player.colorTotalMass = 0;
+  recomputeColorAngle(player);
+  return true;
+}
+
+// `findDominantAngle(player)` — returns the angle (radians) of
+// the crystal entry with the most mass. Falls back to the
+// player's current colorAngle if the bag is empty/null. This is
+// the angle a shot consumes from (TZ §4.6).
+function findDominantAngle(player) {
+  if (!player) return 0;
+  if (!player.crystals) return player.colorAngle || 0;
+  let bestAngle = player.colorAngle || 0;
+  let bestMass = -1;
+  for (const k of Object.keys(player.crystals)) {
+    const m = player.crystals[k];
+    if (m > bestMass) { bestMass = m; bestAngle = Number(k) * Math.PI / 180; }
+  }
+  return bestAngle;
+}
+
+// `getShotCost(player)` — returns { angle, mass } for the next
+// shot. Always 1 unit (TZ §4.6). Bots return null (free ammo).
+// v0.3.0-pre25: chromodynamics — dominant angle, not random.
+function getShotCost(player) {
+  if (!player) return null;
+  if (player.bot) return null;  // bots: free ammo
+  if (!player.crystals || player.colorTotalMass <= 0) {
+    return null;  // No crystals — caller should fall back to legacy U/P/T
+  }
+  return { angle: findDominantAngle(player), mass: 1 };
+}
+
+// `canCollectCrystal(player, crystalAngleRad)` — TZ §4.2:
+// |Δθ| ≤ 120° (safe split) | |Δθ| > 120° (toxic). When
+// player.colorAngle is null (no crystals yet) the pickup is
+// always safe (the crystal sets the initial θ_tank).
+function canCollectCrystal(player, crystalAngleRad) {
+  if (!player) return false;
+  if (player.colorAngle == null) return true;
+  const d = angularDistance(player.colorAngle, crystalAngleRad);
+  return d <= COLOR_THRESHOLD_DEG * Math.PI / 180;
+}
+
+// `crystalDamage(crystalMass)` — damage from a toxic
+// (Δθ > 120°) crystal. v0.7: 1 unit crystal = 1 unit damage
+// (full mass; the crystal isn't absorbed).
+function crystalDamage(crystalMass) {
+  return Math.round(Math.max(0, crystalMass || 0));
+}
+
+// `splitCrystalByColor(thetaTankRad, crystalAngleRad, mass)` —
+// TZ §4.2 Variant A: split the picked-up crystal into 3
+// components (θ_tank + 2 nearest base colors). Returns an array
+// of {angle, mass} entries summing to ≤ mass (rounding). When
+// |Δθ| > 120° (toxic), returns null — caller should apply
+// damage instead.
+function splitCrystalByColor(thetaTankRad, crystalAngleRad, mass) {
+  if (!Number.isFinite(thetaTankRad) || !Number.isFinite(crystalAngleRad) ||
+      !Number.isFinite(mass) || mass <= 0) return null;
+  const d = angularDistance(thetaTankRad, crystalAngleRad);
+  if (d > COLOR_THRESHOLD_DEG * Math.PI / 180) return null;
+  // The 3 base color angles (radians). R=0, G=120°, B=240°.
+  const bases = [0, 2 * Math.PI / 3, 4 * Math.PI / 3];
+  // Find the 2 bases nearest to θ_tank (CCW + CW).
+  const sorted = bases
+    .map((b) => ({ angle: b, d: angularDistance(thetaTankRad, b) }))
+    .sort((a, b) => a.d - b.d);
+  const base1 = sorted[0].angle;
+  const base2 = sorted[1].angle;
+  // Weights by inverse angular distance to the crystal angle,
+  // with epsilon to avoid division by zero.
+  const w1 = 1 / (angularDistance(crystalAngleRad, thetaTankRad) + CRYSTAL_ANGULAR_EPSILON);
+  const w2 = 1 / (angularDistance(crystalAngleRad, base1) + CRYSTAL_ANGULAR_EPSILON);
+  const w3 = 1 / (angularDistance(crystalAngleRad, base2) + CRYSTAL_ANGULAR_EPSILON);
+  const wSum = w1 + w2 + w3;
+  const m1 = Math.floor(mass * w1 / wSum);
+  const m2 = Math.floor(mass * w2 / wSum);
+  let m3 = mass - m1 - m2;
+  if (m3 < 0) m3 = 0;
+  return [
+    { angle: thetaTankRad, mass: m1 },
+    { angle: base1,        mass: m2 },
+    { angle: base2,        mass: m3 },
+  ];
+}
+
+// `initChromodynamics(player, cornerId, startingCrystals)` —
+// Set up the chromodynamics fields for a fresh player. Called
+// from addPlayer on first join. cornerId is 0..3 (or null for
+// unconstrained / random). `startingCrystals` defaults to
+// 100 000 at the corner's base angle. Pass `startingCrystals: 0`
+// (or any non-positive) to skip the seed (e.g. factory-spawned
+// bots add their own crystals afterwards). Idempotent: safe to
+// call when fields already exist.
+function initChromodynamics(player, cornerId, startingCrystals) {
+  if (!player) return;
+  if (typeof cornerId !== 'number' || cornerId < 0 || cornerId > 3) {
+    cornerId = 0;
+  }
+  const { COLOR_CORNER_ANGLES } = require('./constants');
+  const angleDeg = COLOR_CORNER_ANGLES[cornerId];
+  const angleRad = angleDeg * Math.PI / 180;
+  player.chosenCorner = cornerId;
+  player.colorAngle = angleRad;
+  player.colorSx = 0;
+  player.colorSy = 0;
+  player.colorTotalMass = 0;
+  player.crystals = {};
+  // Only seed when startingCrystals is a finite number > 0.
+  // This is important for the bot-factory path: the bot's
+  // init call passes 0 and then immediately adds the right
+  // amount via addCrystalToInventory.
+  if (typeof startingCrystals === 'number' && startingCrystals > 0) {
+    addCrystalToInventory(player, angleRad, startingCrystals);
+  }
+  // mTank = tier's inertia threshold. Default 'scout' = 0.
+  const tier = player.tier || 'scout';
+  player.mTank = M_TANK_BY_SIZE[tier] || 0;
+}
+
 // Auto-upgrade: if `player.tier` can be promoted and the player's
 // available resources (sum of inventory) meet the next tier's cost,
 // promote the tank. Returns the new tier name on success, or null
@@ -457,7 +671,15 @@ function tryAutoUpgrade(player, emitFn, opts) {
   const from = player.tier;
   const to = order[idx + 1];
   const cost = TANK_TIERS[to].cost;
-  if (totalResources(player) < cost) return null;
+  // v0.3.0-pre25: chromodynamics — the upgrade cost can be paid
+  // from EITHER the legacy U/P/T inventory OR the crystal bag
+  // (sum of all masses). The U/P/T path is the pre25 default;
+  // chromodynamics is the new path. The two totals are summed
+  // so a player who has 5k U/P/T + 5k crystals can still
+  // promote scout→light (10k cost).
+  const invTotal = totalResources(player) || 0;
+  const crystTotal = (player.colorTotalMass || 0);
+  if ((invTotal + crystTotal) < cost) return null;
 
   // Promote: new size + maxHp. HP is refilled to maxHp on upgrade
   // (the player is rewarded for the achievement, not penalised).
@@ -465,6 +687,11 @@ function tryAutoUpgrade(player, emitFn, opts) {
   player.size = TANK_TIERS[to].size;
   player.maxHp = TANK_TIERS[to].hp;
   player.hp = player.maxHp;
+  // v0.3.0-pre25: chromodynamics — bump mTank to the new tier's
+  // inertia threshold. The bigger the tank, the harder it is to
+  // shift θ_tank. mTank is the "you need this much of the new
+  // color before θ_tank follows" gate (TZ §4.3).
+  player.mTank = M_TANK_BY_SIZE[to] || 0;
 
   // Scout→light: pick a branch. Caller may force a specific value
   // via opts.branch (validated against BRANCH_TYPES); otherwise
@@ -495,4 +722,10 @@ module.exports = {
   transferVaultToInventory,
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
   playerOwnsBuilding, addOwnedBot, removeOwnedBot,
+  // v0.3.0-pre25: chromodynamics v0.7 — pure helpers (no Game/I/O).
+  angularDistance, recomputeColorAngle,
+  addCrystalToInventory, removeCrystalFromInventory,
+  findDominantAngle, getShotCost,
+  canCollectCrystal, crystalDamage, splitCrystalByColor,
+  initChromodynamics,
 };

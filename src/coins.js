@@ -23,6 +23,25 @@ function makeCoin(type, denom, x, y) {
   };
 }
 
+// v0.3.0-pre25: chromodynamics crystal item. New item shape:
+//   { type: 'crystal', mass: <integer>, angle: <radians>, [kind] }
+// Used by the mine escalating path (dropCoinsAtAtMines in
+// building_ticks.js) and by the new pool top-up. Optional `kind`
+// is 'ingot' | 'diamond' | 'sphere' | 'glowing_cube' for the
+// escalated drops — the client uses it to pick a sprite. The
+// legacy U/P/T coin is unaffected (makeCoin above).
+function makeCrystal(mass, angle, kind, x, y) {
+  return {
+    id: nextId(),
+    type: 'crystal',
+    mass: Math.max(1, Math.floor(mass || 0)),
+    angle: (typeof angle === 'number') ? angle : 0,
+    kind: kind || null,
+    x, y,
+    pickedUpAt: 0,
+  };
+}
+
 // Weighted random pick of a denomination. Returns an integer ∈ COIN_DENOMS.
 function weightedDenom() {
   const r = Math.random();
@@ -148,4 +167,6 @@ module.exports = {
   breakIntoDenoms, randomCellNear,
   weightedDenom,
   dropCoinsAt,
+  // v0.3.0-pre25: chromodynamics crystal item.
+  makeCrystal,
 };

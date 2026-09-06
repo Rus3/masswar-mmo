@@ -346,7 +346,21 @@ function placeBuilding(game, player, kind, gridX, gridY) {
   player._game = game;
   removeOldUniqueBuilding(player, kind);
   // 7. create the building
-  const b = makeBuilding(kind, gridX, gridY, player.id, player.tier);
+  // v0.3.0-pre25: chromodynamics — walls (and guns, doors) inherit
+  // the builder's θ_tank at construction time (TZ §6.7 / §4.5).
+  // Pass the angle via the `extras` bag; makeBuilding default is 0
+  // for backward compat.
+  const extras = {};
+  if (kind === 'wall' || kind === 'door' || kind === 'gun') {
+    // Use the builder's colorAngle (radians). If the player has no
+    // chromodynamics state yet, default to 0 (Red).
+    if (typeof player.colorAngle === 'number') {
+      extras.angle = player.colorAngle;
+    } else {
+      extras.angle = 0;
+    }
+  }
+  const b = makeBuilding(kind, gridX, gridY, player.id, player.tier, extras);
   // v0.3.0-pre22: layer-split storage. The building goes into the
   // layer-specific array AND the legacy `game.buildings` mirror.
   // The mirror is read-only-ish: placeBuilding and removeBuilding
@@ -576,6 +590,69 @@ function bulletsVsBuildings(game) {
     if (bul.dead) continue;
     for (const bld of targets) {
       if (!bulletHitsBuilding(bld, bul.x, bul.y, bulletR)) continue;
+      // v0.3.0-pre25: chromodynamics — if the bullet's color
+      // matches the building's angle, the bullet repairs instead
+      // of damaging (TZ §6.2). Walls: hp<hpMax → restore for
+      // free; hp==hpMax → +1 hpMax per crystal at the wall's
+      // angle from the shooter. Doors: same rule. Other L1
+      // kinds (gun/mine/factory/bot_factory) are NOT
+      // chromodynamics-pierceable — foreign bullets always damage.
+      const bulColor = (typeof bul.angle === 'number') ? bul.angle : null;
+      const bldColor = (typeof bld.angle === 'number') ? bld.angle : null;
+      const isOwnColor = (bld.kind === 'wall' || bld.kind === 'door') &&
+                         bulColor != null && bldColor != null &&
+                         Math.abs(bulColor - bldColor) < 1e-6;
+      if (isOwnColor) {
+        const wasFull = BigInt(bld.hp) >= BigInt(bld.hpMax);
+        if (!wasFull) {
+          // Free restore.
+          bld.hp = bld.hpMax;
+        } else {
+          // Try to consume 1 crystal at the wall's angle from the
+          // shooter. Gun-fired bullets have no player shooter.
+          const shooter = (typeof bul.owner === 'number' && game.players)
+            ? game.players.get(bul.owner) : null;
+          let consumed = false;
+          if (shooter && shooter.crystals) {
+            const { removeCrystalFromInventory } = require('../player');
+            consumed = removeCrystalFromInventory(shooter, bldColor, 1);
+          }
+          if (consumed) {
+            const newMax = (BigInt(bld.hpMax) + 1n).toString();
+            bld.hpMax = newMax;
+            bld.hp = newMax;
+          } else {
+            // No crystal — still restore to hpMax for free.
+            bld.hp = bld.hpMax;
+          }
+        }
+        // v0.3.0-pre25: emit a damage event with repaired=true so
+        // the client can show a hit-spark + log "wall repaired".
+        if (typeof game.emitEvent === 'function') {
+          game.emitEvent({
+            t: EV.BUILDING_DAMAGE,
+            id: bld.id,
+            kind: bld.kind,
+            owner: bld.owner,
+            x: bul.x, y: bul.y,
+            dmg: 0,
+            hp: bld.hp,
+            hpMax: bld.hpMax,
+            repaired: true,
+          });
+        }
+        // Mirror ghost.hp for walls.
+        if (bld.kind === 'wall' && Array.isArray(game.ghostWalls)) {
+          const g = game.ghostWalls.find(x => x.tx === bld.gridX && x.ty === bld.gridY);
+          if (g) g.hp = bld.hp;
+        }
+        // Bullet dies (no pierce through walls, even own color).
+        bul.hp = (bul.hp || 0) - 1;
+        if (bul.hp <= 0) {
+          game.bullets.splice(i, 1);
+        }
+        break;
+      }
       // Hit. Damage the building and degrade the bullet.
       const dmg = bul.dmg || 0;
       const result = damageBuilding(game, bld, dmg, bul.x, bul.y);

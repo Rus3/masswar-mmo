@@ -68,6 +68,12 @@ const {
   TELEPORT_COOLDOWN_MS, TELEPORT_COMBAT_LOCK_MS,
   GUN_RANGE_CELLS, GUN_FIRE_INTERVAL_MS, GUN_BULLET_DMG,
   MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT,
+  // v0.3.0-pre25: chromodynamics — mine now uses
+  // MINE_DROP_INTERVAL_MS (per-minute crystal drop) and
+  // MINE_ESCALATION_THRESHOLDS for the escalating ingot/diamond/
+  // sphere/glowing_cube drops. The legacy MINE_INCOME_* constants
+  // are kept for backward compat.
+  MINE_DROP_INTERVAL_MS,
   BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
 } = require('../src/constants');
 const {
@@ -456,7 +462,14 @@ function main() {
   gg.init();
   const snap = gg.buildSnapshot();
   check(Array.isArray(snap.buildings), 'snap-has-buildings', `got ${typeof snap.buildings}`);
-  check(snap.buildings.length === 0, 'snap-empty-buildings', `got ${snap.buildings.length}`);
+  // v0.3.0-pre25: chromodynamics — init() now spawns the 4 corner
+  // wall rings + 3 yellow + 3 purple central outposts (60+ system
+  // walls total). Check the count is non-zero (i.e. the spawn
+  // ran) and that they're all system walls.
+  check(snap.buildings.length > 0, 'snap-has-system-walls', `got ${snap.buildings.length}`);
+  const systemCount = snap.buildings.filter(b => b.systemWall).length;
+  check(systemCount > 0, 'snap-system-walls-flagged',
+    `got systemCount=${systemCount}`);
 
   // ════════════════════════════════════════════════════════════════════
   // Phase 4b: 5 tick-driven building kinds (TZ v0.6 §6.1).
@@ -724,21 +737,30 @@ function main() {
   check(fired51 === 0, 'gun-no-fire-cd', `got ${fired51}`);
 
   // ── Case 52: mine tick — adds 1 res to owner after interval
-  console.log('[buildings] case 52: mine tick — adds res after interval');
+  // v0.3.0-pre25: chromodynamics — mine now drops a CRYSTAL
+  // (mass=100, angle=mine color) instead of incrementing the
+  // owner's U/P/T inventory. The drop lands in an adjacent cell
+  // (N/E/S/W) and the spawned item is on game.items. The
+  // emitted event carries amount=100.
+  console.log('[buildings] case 52: mine tick — drops crystal after interval');
   const p52 = makeScout('P52', 'pid-52', { uranium: 2000, plutonium: 0, thorium: 0 });
   const g52 = makeFakeGame(p52);
   p52._game = g52;
   placeBuilding(g52, p52, 'mine', 50, 50);
-  // Backdate lastIncomeAt so the interval has elapsed.
-  g52.buildings[0].lastIncomeAt = Date.now() - MINE_INCOME_INTERVAL_MS - 10;
+  // Backdate lastSpawnAt so the interval has elapsed.
+  g52.buildings[0].lastSpawnAt = Date.now() - MINE_DROP_INTERVAL_MS - 10;
   const generated52 = tickMines4b(g52);
   check(generated52 === 1, 'mine-generated-1', `got ${generated52}`);
-  check(p52.inventory.uranium === MINE_INCOME_AMOUNT, 'mine-inv-u',
-    `got ${p52.inventory.uranium} expected ${MINE_INCOME_AMOUNT}`);
+  // v0.3.0-pre25: a crystal item was pushed onto game.items.
+  const crystals = (g52.items || []).filter(it => it.type === 'crystal');
+  check(crystals.length >= 1, 'mine-crystal-dropped',
+    `crystals=${crystals.length}`);
+  check(crystals[0] && crystals[0].mass === 100, 'mine-crystal-mass-100',
+    `got mass=${crystals[0] && crystals[0].mass}`);
   // Event should be emitted
   const ev52 = (g52._events || []).find(e => e.t === EV.RESOURCE_GENERATED);
   check(!!ev52, 'mine-event-emitted', `events: ${JSON.stringify((g52._events || []).map(e => e.t))}`);
-  check(ev52 && ev52.amount === MINE_INCOME_AMOUNT, 'mine-event-amount',
+  check(ev52 && ev52.amount === 100, 'mine-event-amount',
     `got ${ev52 && ev52.amount}`);
 
   // ── Case 53: mine tick — no income before interval
@@ -747,10 +769,10 @@ function main() {
   const g53 = makeFakeGame(p53);
   p53._game = g53;
   placeBuilding(g53, p53, 'mine', 50, 50);
-  // Set lastIncomeAt to "now + half interval" so the next tick is
-  // still within the wait window. (lastIncomeAt=0 would trigger
+  // Set lastSpawnAt to "now + half interval" so the next tick is
+  // still within the wait window. (lastSpawnAt=0 would trigger
   // immediately because Date.now() is huge — see makeBuilding init.)
-  g53.buildings[0].lastIncomeAt = Date.now() + (MINE_INCOME_INTERVAL_MS / 2);
+  g53.buildings[0].lastSpawnAt = Date.now() + (MINE_DROP_INTERVAL_MS / 2);
   const generated53 = tickMines4b(g53);
   check(generated53 === 0, 'mine-no-income-yet', `got ${generated53}`);
   check(p53.inventory.uranium === 0, 'mine-inv-unchanged', `got ${p53.inventory.uranium}`);

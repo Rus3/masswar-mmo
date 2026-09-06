@@ -2,7 +2,7 @@
 // Heavy lifting lives in src/systems/*; this class wires them up.
 const {
   TICK_HZ, TICK_MS, MAX_PLAYERS,
-  WORLD_W, WORLD_H, TILE, GRID, TILES_X,
+  WORLD_W, WORLD_H, TILE, GRID, TILES_X, TILES_Y,
   FIRE_RATE_HZ, FIRE_COST_MASS,
   WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL, BUILD_COST_MINE,
   KILL_MASS_FRACTION,
@@ -22,11 +22,19 @@ const {
   GHOST_WALL_MAX, TESTER_BOT_DEFAULT_COUNT,
   BOT_MAX_TIER,
   BRANCH_TYPES,
+  // v0.3.0-pre25: chromodynamics v0.7 — corner spawn, system walls,
+  // central outposts, death drop, bot color inheritance.
+  COLOR_CORNER_ANGLES, PLAYER_STARTING_CRYSTALS, PLAYER_RESPAWN_PENALTY,
+  BOT_STARTING_CRYSTALS, DEATH_DROP_COUNT_MIN, DEATH_DROP_COUNT_MAX,
+  SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
+  M_TANK_BY_SIZE,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
   damageForTier, rangeForTierPx, tryAutoUpgrade,
   totalResources,
+  // v0.3.0-pre25: chromodynamics helpers.
+  initChromodynamics, addCrystalToInventory, findDominantAngle,
 } = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
@@ -36,7 +44,7 @@ const { WormManager } = require('./worm');
 const { tickWorms, spawnWorms, snapshotWorms } = require('./systems/worm_ai');
 const { WORM_COUNT_DEFAULT } = require('./constants');
 const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
-const { isValidKind, buildingCost } = require('./building');
+const { isValidKind, buildingCost, makeBuilding } = require('./building');
 
 // Map a BUILD enum mode (4..13) to a building kind name. Returns null
 // for unknown / legacy modes. Used by placeBuildingAt.
@@ -233,6 +241,58 @@ class Game {
     if (testerCount > 0) {
       this.spawnTesterBots(testerCount);
     }
+    // v0.3.0-pre25: chromodynamics v0.7 — convert the static map's
+    // `systemWalls` and `centralOutposts` arrays (created by
+    // `buildInitialMap`) into real volumetric building records.
+    // The map writes the brick tile=1 + per-cell metadata; here
+    // we create matching L3 buildings with the right hp / angle /
+    // systemWall flag. Players cannot build over these cells
+    // (the static-map tile=1 blocks the build check in
+    // `canBuildOnCell`).
+    this._spawnSystemWalls();
+  }
+
+  // v0.3.0-pre25: convert `staticMap.systemWalls[]` and
+  // `staticMap.centralOutposts[]` into real volumetric building
+  // records. Idempotent — re-calling is a no-op (checks for
+  // existing buildings at the same cell first). Called from
+  // `init()` after the static map is built.
+  _spawnSystemWalls() {
+    if (!this.staticMap) return;
+    if (!this.volumetricBuildings) this.volumetricBuildings = [];
+    if (!this.flatBuildings) this.flatBuildings = [];
+    if (!this.buildings) this.buildings = [];
+    const seen = new Set();
+    const spawnOne = (w) => {
+      const key = w.gridX + ',' + w.gridY;
+      if (seen.has(key)) return;
+      seen.add(key);
+      // Skip if there's already a live wall here (idempotency).
+      const existing = this.volumetricBuildings.find(b =>
+        b.kind === 'wall' && b.gridX === w.gridX && b.gridY === w.gridY
+        && !b.destroyedAt
+      );
+      if (existing) return;
+      // Build a fake "owner" record for the makeBuilding call.
+      // systemWall:true means the wall has owner=null semantically
+      // (no player owns it; it's a map feature). We use owner=-1
+      // so the `if (b.owner !== player.id)` check in repairBuilding
+      // rejects player repairs.
+      const b = makeBuilding('wall', w.gridX, w.gridY, /* ownerId */ -1, 'scout', {
+        hp: String(w.hp),
+        hpMax: String(w.hpMax),
+        angle: (w.angleDeg || 0) * Math.PI / 180,
+        systemWall: true,
+      });
+      this.volumetricBuildings.push(b);
+      this.buildings.push(b);
+    };
+    if (Array.isArray(this.staticMap.systemWalls)) {
+      for (const w of this.staticMap.systemWalls) spawnOne(w);
+    }
+    if (Array.isArray(this.staticMap.centralOutposts)) {
+      for (const w of this.staticMap.centralOutposts) spawnOne(w);
+    }
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -403,7 +463,12 @@ class Game {
   }
 
   // ─── Player lifecycle (with reconnect slot) ─────────────────────────
-  addPlayer(ws, name, pid) {
+  // v0.3.0-pre25: addPlayer accepts an optional `opts.corner` (0..3)
+  // — the corner the player chose on first join. If absent, we
+  // pick a random corner (preserving pre25 behavior for tests
+  // that don't pass a corner). The corner determines the player's
+  // initial colorAngle + crystal bag seed.
+  addPlayer(ws, name, pid, opts) {
     // Re-attach path: matching pid inside grace window.
     if (pid && typeof pid === 'string') {
       for (const p of this.players.values()) {
@@ -420,7 +485,18 @@ class Game {
     // v0.3.0-pre12: pick the home base AND remember its index. The index
     // is what player_motion / isWalkable use to determine passability
     // of the base's perimeter walls (so the player can drive out).
-    const homeBaseIdx = Math.floor(Math.random() * this.staticMap.bases.length);
+    // v0.3.0-pre25: chromodynamics — `homeBaseIdx` is the corner
+    // spawn point (0=Red/NW, 1=Green/NE, 2=Blue/SW, 3=Cyan/SE).
+    // The corner is chosen by the client (via modal) or randomly
+    // if opts.corner is missing.
+    let cornerId = (opts && Number.isInteger(opts.corner) && opts.corner >= 0 && opts.corner <= 3)
+      ? opts.corner
+      : Math.floor(Math.random() * 4);
+    // Map corner 0..3 → the existing `bases[]` indices. The
+    // bases array is [NW, NE, SW, SE] in buildInitialMap; that
+    // order matches cornerId 0..3 (Red=NW, Green=NE, Blue=SW,
+    // Cyan=SE). Reuse base 0..3.
+    const homeBaseIdx = cornerId;
     const base = this.staticMap.bases[homeBaseIdx];
     const p = makePlayer(name, pid);
     // Phase 1: snap the new player to a valid grid cell inside the base
@@ -429,6 +505,19 @@ class Game {
     p.base = base;
     p.base.owner = p.id;
     p.homeBaseIdx = homeBaseIdx;   // v0.3.0-pre12: stable for the player's lifetime
+    // v0.3.0-pre25: chromodynamics — initialize the player's
+    // θ_tank, crystal bag, and mTank from the chosen corner.
+    // PLAYER_STARTING_CRYSTALS (100 000) of the corner's color
+    // are seeded into crystals[].
+    initChromodynamics(p, cornerId, PLAYER_STARTING_CRYSTALS);
+    if (typeof this.emitEvent === 'function') {
+      this.emitEvent({
+        t: EV.CORNER_CHOSEN,
+        by: p.id,
+        corner: cornerId,
+        angle: p.colorAngle,
+      });
+    }
     this.snapPlayerToGrid(p, { gridX: base.x / GRID + 1, gridY: base.y / GRID + 1 });
     this.players.set(p.id, p);
     this.bySocket.set(ws, p.id);
@@ -870,30 +959,59 @@ class Game {
     }
     this.stats.kills++;
 
-    // Phase 2: 70% of inventory → coins on the death tile (3×3 cell
-    // scatter), 30% → vault. Each `breakIntoDenoms()` call returns a
-    // {100,10,1} breakdown; we then spawn one coin per count, each at
-    // a random walkable cell near the death tile. See TZ v0.6 §5.5 +
-    // §6.3. Vault is just a counter this phase; respawn-on-vault is a
-    // Phase 6 feature.
-    const dropped = takeInventoryFraction(p, COIN_DEATH_DROP_FRACTION);
-    for (const type of RESOURCE_TYPES) {
-      const amt = dropped[type];
-      if (amt <= 0) continue;
-      const denomBreakdown = breakIntoDenoms(amt);
-      for (const denomKey of Object.keys(denomBreakdown)) {
-        const count = denomBreakdown[denomKey];
-        if (count <= 0) continue;
-        const denom = Number(denomKey);
-        for (let k = 0; k < count; k++) {
-          const scatter = randomCellNear(this.staticMap, p.gridX, p.gridY, COIN_DEATH_DROP_AREA_CELLS);
-          this.items.push(makeCoin(type, denom, scatter.x, scatter.y));
+    // v0.3.0-pre25: chromodynamics death drop (TZ §5.4). Replaces
+    // the legacy 70/30 U/P/T drop. The new spec:
+    //   - 3 "own" coins: 1 of player's θ_tank (10k-50k mass), 2 of
+    //     random base colors (5k-20k each).
+    //   - 7-17 random coins: random angle, mass 100-5000.
+    //   - Spawn in 5-8 cell radius from death point.
+    // The legacy U/P/T vault logic is removed (vault is for mines
+    // in v0.7, not death loot).
+    if (p.colorAngle != null) {
+      const ownAngle = p.colorAngle;
+      const ownBaseAngles = [0, 2 * Math.PI / 3, 4 * Math.PI / 3];
+      // 1 own-color coin (10k-50k).
+      const ownMass = 10000 + Math.floor(Math.random() * 40001);
+      this._dropCrystalNear(p.gridX, p.gridY, ownAngle, ownMass);
+      // 2 random base colors (5k-20k each, no repeats).
+      const shuffled = ownBaseAngles.slice();
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = shuffled[i]; shuffled[i] = shuffled[j]; shuffled[j] = tmp;
+      }
+      for (let i = 0; i < 2; i++) {
+        const m = 5000 + Math.floor(Math.random() * 15001);
+        this._dropCrystalNear(p.gridX, p.gridY, shuffled[i], m);
+      }
+      // 7-17 random coins.
+      const randCount = DEATH_DROP_COUNT_MIN - 3 + Math.floor(Math.random() * (DEATH_DROP_COUNT_MAX - DEATH_DROP_COUNT_MIN + 4));
+      for (let i = 0; i < randCount; i++) {
+        const ra = Math.random() * 2 * Math.PI;
+        const rm = 100 + Math.floor(Math.random() * 4901);
+        this._dropCrystalNear(p.gridX, p.gridY, ra, rm);
+      }
+    } else {
+      // No colorAngle (e.g. a legacy U/P/T player that hasn't picked
+      // up a crystal yet) — fall back to old 70/30 split.
+      const dropped = takeInventoryFraction(p, COIN_DEATH_DROP_FRACTION);
+      for (const type of RESOURCE_TYPES) {
+        const amt = dropped[type];
+        if (amt <= 0) continue;
+        const denomBreakdown = breakIntoDenoms(amt);
+        for (const denomKey of Object.keys(denomBreakdown)) {
+          const count = denomBreakdown[denomKey];
+          if (count <= 0) continue;
+          const denom = Number(denomKey);
+          for (let k = 0; k < count; k++) {
+            const scatter = randomCellNear(this.staticMap, p.gridX, p.gridY, COIN_DEATH_DROP_AREA_CELLS);
+            this.items.push(makeCoin(type, denom, scatter.x, scatter.y));
+          }
         }
       }
-    }
-    const vaulted = takeInventoryFraction(p, 1.0);  // remaining 30%
-    for (const type of RESOURCE_TYPES) {
-      if (vaulted[type] > 0) addToVault(p, type, vaulted[type]);
+      const vaulted = takeInventoryFraction(p, 1.0);
+      for (const type of RESOURCE_TYPES) {
+        if (vaulted[type] > 0) addToVault(p, type, vaulted[type]);
+      }
     }
     // v0.3.0-pre22: clear all of the dead player's buildings. The
     // legacy `game.buildings` mirror and the layer-split arrays
@@ -907,6 +1025,37 @@ class Game {
         removeBuildingFn(this, b);
       }
     }
+  }
+
+  // v0.3.0-pre25: drop a crystal coin near (gx, gy) at the given
+  // angle and mass. Used by the new death drop. Picks a random
+  // cell in a 5-8 cell radius (5 + rand*3) and pushes a
+  // chromodynamics crystal item onto game.items.
+  _dropCrystalNear(gx, gy, angleRad, mass) {
+    if (!this.items) return;
+    const radius = 5 + Math.floor(Math.random() * 4);
+    // Pick a random angle in [0, 2π) and a random distance in
+    // [3, radius] cells. Using a polar offset (rather than the
+    // legacy randomCellNear square) so the loot flies out in a
+    // ring, matching the spec's "5-8 cell radius" visual.
+    const dir = Math.random() * 2 * Math.PI;
+    const dist = 3 + Math.random() * (radius - 3);
+    const dx = Math.cos(dir) * dist;
+    const dy = Math.sin(dir) * dist;
+    const tx = Math.floor(gx + dx);
+    const ty = Math.floor(gy + dy);
+    if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) return;
+    const px = tx * GRID + GRID / 2;
+    const py = ty * GRID + GRID / 2;
+    if (!this._itemIdCounter) this._itemIdCounter = 1000000;
+    this.items.push({
+      id: ++this._itemIdCounter,
+      type: 'crystal',
+      mass: Math.max(1, Math.floor(mass || 0)),
+      angle: angleRad,
+      x: px, y: py,
+      pickedUpAt: 0,
+    });
   }
 
   // v0.3.0-pre24: place a wall from a ghost record. The ghost
@@ -1026,6 +1175,12 @@ class Game {
         spectateId: p.spectateId || null,
         effects: { ...p.effects },
         invul: p.invulUntil - Date.now(),
+        // v0.3.0-patchX: client-side respawn countdown. The tick loop
+        // stamps p.respawnAt on death; the client renders "Респаун
+        // через N с" from this delta. The previous build only exposed
+        // `invul` (post-spawn invulnerability) and the client mixed
+        // that up with the respawn timer, so the overlay always read 0.
+        respawnIn: p.alive ? 0 : Math.max(0, (p.respawnAt || 0) - Date.now()),
         buildMode: p.buildMode, buildSlots: p.buildSlots, maxWalls: p.maxWalls,
         autoFire: !!p.autoFire,    // NEW — diep.io-style continuous fire toggle
         // Phase 2 (additive): per-resource inventory + vault. Both are
@@ -1059,6 +1214,21 @@ class Game {
         // badge). Human players get `null`; old clients ignore
         // the extra field.
         botType: p.bot ? (p.botType || 'scout') : null,
+        // v0.3.0-pre25: chromodynamics v0.7 — wire-format fields
+        // for the continuous color circle. All additive — pre25
+        // clients ignore the extra fields. PROTOCOL_VERSION
+        // stays 1.
+        //   colorAngle     — current θ_tank, radians, [0, 2π); null
+        //                    if colorTotalMass is 0.
+        //   chosenCorner   — 0..3, set on first join.
+        //   mTank          — current M_tank (inertia threshold).
+        //   crystals       — {angleDeg → mass} sparse map.
+        //   colorTotalMass — Σ m_i (for the HUD ring).
+        colorAngle: p.colorAngle,
+        chosenCorner: p.chosenCorner,
+        mTank: p.mTank,
+        crystals: p.crystals ? { ...p.crystals } : null,
+        colorTotalMass: p.colorTotalMass || 0,
       });
     }
     const items = this.items.map(it => {

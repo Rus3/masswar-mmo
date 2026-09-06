@@ -534,6 +534,12 @@ const EV = {
   // on the wire — pre24 clients see the new event type and ignore it.
   // PROTOCOL_VERSION stays 1.
   BUILDING_RESTORE: 'building_restore',
+  // v0.3.0-pre25: chromodynamics events. RESPAWN is re-emitted with
+  // the corner id + the reset θ_tank / inventory info; CORNER_CHOSEN
+  // fires once on first addPlayer with the chosen corner id. Both
+  // are additive on the wire. PROTOCOL_VERSION stays 1.
+  RESPAWN: 'respawn',
+  CORNER_CHOSEN: 'corner_chosen',
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -602,6 +608,77 @@ const GHOST_WALL_MAX = 128;
 // method is the explicit entry point (not invoked at init unless
 // the env says so).
 const TESTER_BOT_DEFAULT_COUNT = 0;
+
+// ─── v0.3.0-pre25: Tank Chromodynamics v0.7 (TZ §3.5, §4, §5, §6) ─
+//
+// 4 fixed corner spawns. Each corner has a base angle (0/120/180/240
+// degrees) and a position in the map. The constant array is the
+// canonical source of truth — the `Game.addPlayer` and `actualRespawn`
+// paths read from this table to compute `p.chosenCorner` and
+// `p.colorAngle`. TILE_SAND_LOCAL is a copy of TILE_SAND for module-
+// local use (avoids a circular naming collision with the
+// applySandLayer helper in world.js).
+const TILE_SAND_LOCAL = TILE_SAND;
+const COLOR_CORNERS = [
+  { id: 0, name: 'red',   angleDeg:   0, pos: { x: 0,           y: 0           } },
+  { id: 1, name: 'green', angleDeg: 120, pos: { x: TILES_X - 1, y: 0           } },
+  { id: 2, name: 'blue',  angleDeg: 240, pos: { x: 0,           y: TILES_Y - 1 } },
+  { id: 3, name: 'cyan',  angleDeg: 180, pos: { x: TILES_X - 1, y: TILES_Y - 1 } },
+];
+const COLOR_CORNER_ANGLES = [0, 120, 240, 180];   // by cornerId
+// M_tank: mass threshold for tank color inertia (TZ §4.3). The
+// vector θ_tank only shifts when a new color has at least M_tank
+// mass in inventory. scout=0 (instant), light=10k, medium=100k,
+// heavy=1M. Pre-filled wall/building costs and pickup values use
+// these as the canonical reference (TANK_TIERS.<tier>.cost is the
+// UPGRADE cost, NOT the same as M_tank).
+const M_TANK_BY_SIZE = { scout: 0, light: 10000, medium: 100000, heavy: 1000000 };
+// Per-tier evolution cost (TZ §4.4). Mirrors TANK_TIERS.<tier>.cost
+// for clarity in the chromodynamics path. scout (the starting
+// size) is excluded — no evolution cost.
+const TIER_EVOLUTION_COST = { light: 10000, medium: 1000000, heavy: 10000000 };
+// Corner-spawn wall params (TZ §3.5.2). Walls form a "ring" around
+// the corner spawn point. 1M HP each — destructible by a long raid
+// but not by a single scout. systemWall:true flag is the
+// indestructibility marker.
+const SPAWN_WALL_HP = 1_000_000;
+const SPAWN_WALL_COUNT_PER_CORNER_BASE = 12;
+const SPAWN_WALL_COUNT_PER_PLAYER = 4;
+// Central outposts (TZ §3.5.4). 3 yellow (60°) + 3 purple (300°)
+// 1M-HP walls, randomly placed in the central 30-50 cell ring.
+const CENTRAL_OUTPOST_HP = 1_000_000;
+const CENTRAL_OUTPOST_COUNT = 3;
+// Crystal pickup threshold (TZ §4.2). |Δθ| ≤ 120° → safe split
+// into 3 components. |Δθ| > 120° → toxic damage.
+const COLOR_THRESHOLD_DEG = 120;
+// Starting crystals (TZ §3.5.3 + §3.5.7). First spawn: 100 000.
+// Respawn in field (50% penalty): 50 000.
+const PLAYER_STARTING_CRYSTALS = 100_000;
+const PLAYER_RESPAWN_PENALTY = 50_000;
+// Bot starting crystals (TZ §4.9). 10 000 of owner color.
+const BOT_STARTING_CRYSTALS = 10_000;
+// Death drop (TZ §5.4). 10-20 piles.
+const DEATH_DROP_COUNT_MIN = 10;
+const DEATH_DROP_COUNT_MAX = 20;
+// Mine escalating drops (TZ §5.2.1). Thresholds: 10k/100k/1M/10M.
+const MINE_DROP_INTERVAL_MS = 60_000;
+const MINE_ESCALATION_THRESHOLDS = [
+  { mass: 10_000_000, kind: 'glowing_cube' },
+  { mass: 1_000_000,  kind: 'sphere'      },
+  { mass:   100_000,  kind: 'diamond'     },
+  { mass:    10_000,  kind: 'ingot'       },
+];
+// Color pickup damage (TZ §4.2 — Variant B). 1 unit crystal = 1 unit
+// damage (the full crystal mass is toxic).
+const COLOR_PICKUP_DAMAGE_MULT = 1;
+// Angular epsilon (radians) for split-by-color protection against
+// division by zero (~0.1°). Used in `splitCrystalByColor` below.
+const CRYSTAL_ANGULAR_EPSILON = 0.0017;
+// Wall repair (TZ §6.2). 1 resource per +1 hp_max.
+const WALL_REPAIR_HPMAX_COST_PER_UNIT = 1;
+// Wall damage multiplier when color doesn't match (TZ §7.1).
+// 1.0 = full damage; could be raised for stronger feedback.
+const NO_COLOR_MATCH_DAMAGE_PCT = 1.0;
 
 // Input flags (bitmask)
 const INPUT = {
@@ -698,5 +775,17 @@ module.exports = {
   // v0.3.0-pre24 (additive — 7th bot type 'tester' + ghost-wall memory)
   BOT_TYPE_TESTER, GHOST_WALL_MAX, TESTER_BOT_DEFAULT_COUNT,
   BOT_MAX_TIER,
+  // v0.3.0-pre25 (additive — chromodynamics v0.7: 4 corner spawns +
+  // continuous color circle + mine escalating + death drop 10-20)
+  TILE_SAND_LOCAL, COLOR_CORNERS, COLOR_CORNER_ANGLES,
+  M_TANK_BY_SIZE, TIER_EVOLUTION_COST,
+  SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
+  CENTRAL_OUTPOST_HP, CENTRAL_OUTPOST_COUNT,
+  COLOR_THRESHOLD_DEG,
+  PLAYER_STARTING_CRYSTALS, PLAYER_RESPAWN_PENALTY, BOT_STARTING_CRYSTALS,
+  DEATH_DROP_COUNT_MIN, DEATH_DROP_COUNT_MAX,
+  MINE_DROP_INTERVAL_MS, MINE_ESCALATION_THRESHOLDS,
+  COLOR_PICKUP_DAMAGE_MULT, CRYSTAL_ANGULAR_EPSILON,
+  WALL_REPAIR_HPMAX_COST_PER_UNIT, NO_COLOR_MATCH_DAMAGE_PCT,
   OP, EV, INPUT, BUILD,
 };

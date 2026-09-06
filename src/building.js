@@ -117,6 +117,18 @@ function buildingDef(kind) {
 // damaged by bullets and repaired via OP.REPAIR. The "indestructible
 // hp=1" branch only applies to the true flat kinds (spawn/key_flag/
 // conveyor/teleport).
+//
+// v0.3.0-pre25: chromodynamics v0.7. The `extras` bag now accepts:
+//   - `angle`  (radians) — wall/gun/door color. Drives the wall
+//             permeability check (TZ §4.5: passable when player
+//             θ_tank == wall.angle). Defaults to 0.
+//   - `hp` / `hpMax` — override the per-tier default. Used for
+//             system walls (corner spawn walls, central outposts)
+//             which always start at SPAWN_WALL_HP / CENTRAL_OUTPOST_HP.
+//   - `systemWall` (boolean) — mark this wall as a "system" wall
+//             (corner-spawn or central outpost). Currently
+//             informational; future phases will use it for
+//             auto-repair / indestructibility rules.
 function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   if (!isValidKind(kind)) throw new Error(`invalid building kind: ${kind}`);
   const size = BUILDING_SIZE[kind];
@@ -124,8 +136,8 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   let hp, hpMax;
   if (kind === 'wall' || kind === 'door') {
     const hpMaxStr = TANK_TIER_WALL_HPMAX[builderTier] || TANK_TIER_WALL_HPMAX.scout;
-    hp = hpMaxStr;
-    hpMax = hpMaxStr;
+    hp = (extras && extras.hp) || hpMaxStr;
+    hpMax = (extras && extras.hpMax) || hpMaxStr;
   } else if (kind === 'gun') {
     hp = GUN_HP;
     hpMax = GUN_HP;
@@ -147,6 +159,11 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
     hp = '1';
     hpMax = '1';
   }
+  // v0.3.0-pre25: chromodynamics — wall/gun/door take an `angle`
+  // (radians). For walls, this drives permeability. For guns,
+  // it drives bullet color. For doors, also passability. Default
+  // 0 (red) for backward compat.
+  const angle = (extras && typeof extras.angle === 'number') ? extras.angle : 0;
   const b = {
     id: nextId(),
     kind,
@@ -162,7 +179,14 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
     hpMax,
     color: BUILDING_COLORS[kind],
     buildAt: Date.now(),
+    // v0.3.0-pre25: chromodynamics — wall/door/gun angle (radians).
+    angle,
   };
+  // v0.3.0-pre25: systemWall flag (corner spawn + central outpost
+  // walls). Informational; clients use it to render in saturated
+  // color without team overlay. Server can read it to gate
+  // damage / repair rules.
+  if (extras && extras.systemWall) b.systemWall = true;
   // Phase 4b: per-kind tick fields. `extras` overrides any defaults.
   if (kind === 'conveyor') {
     const dir = (extras && extras.conveyorDirection) || 'N';
@@ -178,6 +202,14 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   } else if (kind === 'bot_factory') {
     // Per-building bot spawn accumulator.
     b.lastBotAt = (extras && extras.lastBotAt) || 0;
+  } else if (kind === 'mine') {
+    // v0.3.0-pre25: mine escalating — accumulator + last spawn time.
+    // `accumMass` is the running total of dropped masses. The
+    // escalation thresholds (10k/100k/1M/10M) are checked each
+    // tick in `tickMines`. `lastSpawnAt` throttles the per-minute
+    // spawn to MINE_DROP_INTERVAL_MS.
+    b.accumMass = (extras && typeof extras.accumMass === 'number') ? extras.accumMass : 0;
+    b.lastSpawnAt = (extras && typeof extras.lastSpawnAt === 'number') ? extras.lastSpawnAt : 0;
   }
   return b;
 }
@@ -205,8 +237,15 @@ function serializeBuilding(b) {
     color: b.color,
     buildAt: b.buildAt,
     destroyedAt: b.destroyedAt || null,
+    // v0.3.0-pre25: chromodynamics — wall/door/gun color angle
+    // (radians). Walls with a player's θ_tank are passable; guns
+    // fire bullets in this color. Always present on the wire so
+    // the client can read it without a kind check.
+    angle: b.angle || 0,
   };
   if (b.conveyorDirection) out.conveyorDirection = b.conveyorDirection;
+  // v0.3.0-pre25: systemWall flag (corner spawn + central outpost).
+  if (b.systemWall) out.systemWall = true;
   return out;
 }
 
@@ -217,6 +256,32 @@ function serializeBuilding(b) {
 function isBuildingBlocking(b) {
   if (!b) return false;
   return BUILDING_LAYER[b.kind] === 1;
+}
+
+// v0.3.0-pre25: chromodynamics wall permeability (TZ §4.5).
+// A wall is passable for a player iff:
+//   1. the player's θ_tank STRICTLY EQUALS the wall's angle
+//      (modulo 2π), OR
+//   2. the wall is a system wall (corner spawn / central outpost)
+//      AND the player's θ_tank matches its angle (same rule).
+// Doors use the same predicate (a door of matching color is
+// automatically passable, no key_flag needed). All other
+// volumetric buildings (gun, mine, bot_factory, factory) use the
+// regular `isBuildingBlocking` check — they don't have the
+// color-resonance property.
+// Returns true if the wall/door is passable for the player. The
+// angular equality test uses a small epsilon (1e-6 rad) so
+// floating-point round-trip from the snapshot doesn't break
+// equality.
+const ANGLE_EPSILON = 1e-6;
+function isWallPassableForPlayer(p, b) {
+  if (!p || !b) return false;
+  if (b.kind !== 'wall' && b.kind !== 'door') return false;
+  if (typeof b.angle !== 'number' || typeof p.colorAngle !== 'number') return false;
+  // Strict angular equality modulo 2π.
+  let d = Math.abs(p.colorAngle - b.angle) % (2 * Math.PI);
+  if (d > Math.PI) d = 2 * Math.PI - d;
+  return d < ANGLE_EPSILON;
 }
 
 // Sanity-check the grid footprint of `b` against the static map. A
@@ -248,5 +313,7 @@ module.exports = {
   makeBuilding,
   serializeBuilding,
   isBuildingBlocking,
+  // v0.3.0-pre25: chromodynamics wall permeability.
+  isWallPassableForPlayer,
   isFootprintBuildable,
 };

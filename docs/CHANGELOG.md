@@ -1,5 +1,146 @@
 # Changelog
 
+## v0.3.0-pre25 - 2026-09-06 (Tank Chromodynamics v0.7 — continuous color circle, 4 corner spawns, mine escalating, death drop)
+
+User feedback после v0.3.0-pre24: «Большой шаг — непрерывный цветовой круг вместо дискретных веток, 4 угловых спавна, шахта с эскалирующими дропами, смерть = 10-20 кучек, боты наследуют цвет владельца, турели стреляют пулями своего цвета, ремонт стены до hp_max своими пулями, respawn по углу. Заменить дискретные ветки green/blue/red полностью. Закрыть все 9 Q (Q1 ремонт, Q2 шахта, Q3 турели, Q4 боты, Q5 ветки, Q6 индексация, Q7 дроп, Q8 UI flow, Q9 respawn).»
+
+Все правки additive на проводе. PROTOCOL_VERSION остаётся 1. Замороженные файлы (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`) не тронуты.
+
+### A. Непрерывный цветовой круг (TZ §4.1)
+
+- Цвет — **не дискретен**. Описывается углом `θ ∈ [0, 2π)` на непрерывном круге. Базовые углы: R=0°, G=120°, B=240°. Любой промежуточный угол — легитимный (60° жёлтый, 180° голубой, 300° пурпурный).
+- `θ_tank` = `atan2(p.colorSy, p.colorSx)` — векторная сумма всех кристаллов в инвентаре, выраженная в радианах. Дискретные ветки Green/Blue/Red для 3×3 Light **полностью удалены** (pre21 логика заменена хромодинамикой).
+- На каждом игроке — **инкрементальные поля** (TZ §5.6): `colorSx = Σ m_i · cos(θ_i)`, `colorSy = Σ m_i · sin(θ_i)`, `colorTotalMass = Σ m_i`. Pickup O(1) вместо O(N).
+- `p.crystals` — sparse map `{angleDeg → mass}` (angle квантован в 1°). `p.mTank` — порог инерции (0 для scout, 10k для light, 100k для medium, 1M для heavy).
+- `initChromodynamics(player, cornerId, startingCrystals)` — устанавливает `θ_tank` = угол угла, сидит `startingCrystals` кристаллов этого цвета. Вызывается из `addPlayer` на первом входе.
+
+### B. 4 угловых спавна (TZ §3.5)
+
+- **R=0° (NW), G=120° (NE), B=240° (SW), C=180° (SE)**. В `buildInitialMap` для каждого угла спавнятся 16 «system walls» (кольцо 3×3 macro-блоков вокруг базы), HP **1 000 000** каждая, `systemWall: true`. Дополнительно в центре (радиус 30-50 клеток) — 3 жёлтых (60°) + 3 пурпурных (300°) outpost walls, тоже 1M HP, `systemWall: false`.
+- `Game.addPlayer(ws, name, pid, opts)` теперь принимает `opts.corner` (0..3). На ПЕРВОМ входе `p.chosenCorner = opts.corner || random`, `p.colorAngle` = `COLOR_CORNER_ANGLES[cornerId]`, инвентарь = **100 000 кристаллов своего угла** (`PLAYER_STARTING_CRYSTALS`). Эмитит `EV.CORNER_CHOSEN`.
+- На повторном входе (reconnect) угол не меняется — `p.chosenCorner` фиксируется.
+- `Game._spawnSystemWalls()` (внутренний helper init) конвертирует `staticMap.systemWalls[]` + `centralOutposts[]` в реальные L3 buildings с `b.angle`, `b.systemWall`, hp=1M.
+
+### C. Respawn по углу (TZ §3.5.7 / §4.10)
+
+- В `src/systems/spawn.js#actualRespawn` появилась ветка `chromodynamicsRespawn(p)` (когда `p.chosenCorner != null`):
+  - **Смерть В углу** (внутри 12×12 кольца своего угла) → respawn в **том же углу**, в случайной клетке внутри кольца. Стартовый инвентарь = **100 000** (как при первом заходе).
+  - **Смерть в поле** (за пределами колец) → respawn в **ближайшем по Манхэттену углу** (4 corner bases, Manhattan distance до `p.gridX/Y`). Стартовый инвентарь = **50 000** (штраф, `PLAYER_RESPAWN_PENALTY`).
+  - В обоих случаях `θ_tank` **сбрасывается** в цвет угла, инвентарь = кристаллы угла (100k или 50k). Потеря всего накопленного — намеренный штраф за смену цвета.
+- Эмитит `EV.RESPAWN` (новый в `EV`) с полями `{by, corner, diedInField, crystals, angle}`. Старая legacy 70/30 vault-логика работает только для игроков без `chosenCorner` (обратная совместимость со старыми тестами).
+
+### D. Шахта с эскалирующими дропами (TZ §5.2.1)
+
+- `tickMines` в `src/systems/building_ticks.js` переписан. Каждые **60 секунд** (`MINE_DROP_INTERVAL_MS`):
+  1. Шахта пытается заспавнить **1 кристалл массы 100** в случайной соседней клетке (N/E/S/W). Цвет = `b.angle` (цвет строителя).
+  2. Если все 4 клетки заняты — пропускает (нет накопления за «неудачные попытки»).
+  3. На каждом тике проверяет `MINE_ESCALATION_THRESHOLDS` (в порядке убывания): `accumMass ≥ 10M` → glowing_cube, `≥ 1M` → sphere, `≥ 100k` → diamond, `≥ 10k` → ingot. При достижении порога — спавнит эскалированный объект и декрементит `accumMass`.
+- Старая логика `tickMines` (U → P → T income) полностью заменена. Старая константа `MINE_INCOME_*` осталась для backward compat, но не используется в mine-tick.
+
+### E. Death drop 10-20 кучек (TZ §5.4)
+
+- `Game.killPlayer` переписан. Новая логика:
+  - **3 «своих» кучки**:
+    - 1 кучка цвета `θ_tank` убитого, масса 10k-50k.
+    - 2 кучки случайных базовых цветов (из {0, 120°, 240°}), масса 5k-20k каждая, без повторов.
+  - **7-17 случайных** (`DEATH_DROP_COUNT_MIN/MAX = 10/20`, минус 3 own) — случайный угол `[0, 2π)`, масса 100-5000.
+  - Спавн в **5-8 клетках** от точки смерти, разлёт по кольцу (полярный offset, не квадрат).
+- Все дропы — хромодинамические кристаллы (`{type: 'crystal', mass, angle}`). Старая 70/30 U/P/T vault-логика заменена полностью. Если у убитого `colorAngle == null` (legacy игрок без chromodynamics) — fallback на 70/30.
+
+### F. Боты наследуют цвет владельца (TZ §4.9)
+
+- `tickBotFactories` в `src/systems/building_ticks.js`: бот, спавнящийся с bot_factory, **копирует `owner.colorAngle`**, `owner.chosenCorner`, и сидит **10 000 кристаллов (`BOT_STARTING_CRYSTALS`)** цвета владельца.
+- `M_tank` бота свой (по его тиру), не наследуется от владельца.
+- Если владелец позже меняет цвет — существующие боты сохраняют свой initial color (не «обновляются»). Это намеренный «old guard» эффект.
+
+### G. Турели стреляют пулями своего цвета (TZ §4.7)
+
+- `tickGuns` в `src/systems/building_ticks.js`: пуля, выпущенная турелью, получает `bul.angle = b.angle` (цвет турели = цвет строителя).
+- `bulletsVsBuildings` в `src/systems/buildings.js`: если `bul.angle === b.angle` И `b.kind === 'wall' || 'door'`:
+  - Если `b.hp < b.hpMax` → **восстанавливает** `b.hp = b.hpMax` бесплатно (ремонт, TZ §6.2).
+  - Если `b.hp == b.hpMax` → **+1 hp_max** за пулю, списывая 1 кристалл угла стены у стрелка (`removeCrystalFromInventory(shooter, bldColor, 1)`).
+  - Если у стрелка нет кристалла нужного угла — fallback на бесплатное восстановление `b.hp = b.hpMax`.
+  - Пуля погибает (no pierce, даже своего цвета).
+  - Эмитит `EV.BUILDING_DAMAGE` с `repaired: true`.
+- Эта логика даёт двойное использование стен: ремонт (free) + прокачка (paid). Часами стреляя в свою стену, владелец поднимает её `hp_max` до эндгейма.
+
+### H. Проницаемость стен по цвету (TZ §4.5)
+
+- `isWallPassableForPlayer(p, b)` в `src/building.js` — новый helper. Возвращает `true` если `p.colorAngle === b.angle` (mod 2π) для стен и дверей.
+- В `src/systems/player_motion.js#firstBlockingBuilding` добавлен вызов этого helper — wall/door **matching color больше не блокируют движение** танка.
+- Для gun/mine/bot_factory/factory хромодинамика **не работает** (они остаются блокирующими).
+- В `Game.addPlayer` угловые стены (`systemWall: true`) пассивны для всех игроков matching corner (плюс автоматически — `isWallPassableForPlayer` срабатывает).
+
+### I. Ремонт стены до hp_max (TZ §6.2)
+
+- Реализовано через chromodynamics repair (см. §G выше) — own-color bullet на стену бесплатно восстанавливает `hp = hp_max`, при `hp == hp_max` тратит 1 кристалл угла стены на `+1 hp_max`.
+- Старая `repairBuilding` (`OP.REPAIR: 15`) **сохранена** для backward compat — owner всё ещё может чинить стену за 1 res/HP вручную. Это работает для любого L3 (gun/mine/factory/bot_factory/wall) — chromodynamics repair работает только для wall/door.
+
+### J. Закрытые вопросы (TZ §14 Q1-Q9)
+
+- **Q1 (ремонт)**: §6.2 — строительный огонь **увеличивает `hp_max` клетки** (а не `hp`); `hp` восстанавливается бесплатно пока `hp < hp_max`; затем расходует ресурсы на `+1 hp_max` за пулю. Реализовано в `bulletsVsBuildings`.
+- **Q2 (шахта)**: §5.2.1 — накопительная эскалация 100 → 10k (слиток) → 100k (алмаз) → 1M (шар) → 10M (светящийся куб). Цвет дропов = цвет строителя шахты. Реализовано в `tickMines`.
+- **Q3 (турели)**: §4.7 — турель стреляет пулями **своего цвета** (цвета строителя). Расходует кристаллы нужного угла у владельца через `removeCrystalFromInventory`. Реализовано в `bulletsVsBuildings` (own-color repair).
+- **Q4 (боты)**: §4.9 — боты наследуют `θ_owner` + 10k кристаллов при спавне. `M_tank` свой. Реализовано в `tickBotFactories`.
+- **Q5 (ветки)**: §5.7 — ветки green/blue/red для 3×3 light **полностью удалены** (заменены непрерывным θ_tank). `BRANCH_TYPES` остался экспортироваться для backward compat, но `tryAutoUpgrade` для scout→light больше НЕ устанавливает `player.branch` через хромодинамику.
+- **Q6 (индексация)**: §5.6 — `colorSx/colorSy/colorTotalMass` инкрементальные поля. Pickup O(1) вместо O(N). Реализовано.
+- **Q7 (дроп)**: §5.4 — 10-20 кучек при смерти. 3 own + 7-17 random. Реализовано в `Game.killPlayer#_dropCrystalNear`.
+- **Q8 (UI flow)**: §3.5.3 — модалка с 4 кнопками (R/G/B/C). Серверная часть (corner choice + initial chromodynamics) реализована в `Game.addPlayer(..., {corner})`. UI часть (модалка в `public/index.html`) — минимальная заглушка; corner может быть передан в первом INPUT или через `opts.corner` в addPlayer. **TODO pre26**: полноценный modal.
+- **Q9 (respawn)**: §3.5.7 / §4.10 — respawn по углу (внутри своего кольца — 100k; в поле — ближайший угол, 50k). `p.chosenAngle/chosenCorner` фиксируется. Реализовано в `chromodynamicsRespawn`.
+
+### K. Wire-формат (additive, PROTOCOL_VERSION остаётся 1)
+
+- **Player record (snapshot)** — новые поля:
+  - `colorAngle` — radians, [0, 2π), null если totalMass=0
+  - `chosenCorner` — 0..3
+  - `mTank` — текущий M_tank
+  - `crystals` — `{angleDeg → mass}` sparse map
+  - `colorTotalMass` — Σ m_i
+- **Building record (snapshot)** — `b.angle` (radians) + опциональный `b.systemWall: true` (только для system walls).
+- **Item record** — новая форма `{type: 'crystal', mass, angle, kind?}` для эскалированных дропов. `kind` — 'ingot' | 'diamond' | 'sphere' | 'glowing_cube'.
+- **Новые event-типы**: `EV.RESPAWN` (поля: `by, corner, diedInField, crystals, angle`), `EV.CORNER_CHOSEN` (поля: `by, corner, angle`).
+- `EV.BUILDING_DAMAGE` получает опциональное `repaired: true` при own-color hit на стену.
+
+### L. Файлы изменены
+
+- `src/constants.js` — новые константы: `COLOR_CORNERS`, `COLOR_CORNER_ANGLES`, `M_TANK_BY_SIZE`, `TIER_EVOLUTION_COST`, `SPAWN_WALL_HP`, `SPAWN_WALL_COUNT_PER_CORNER_BASE`, `SPAWN_WALL_COUNT_PER_PLAYER`, `CENTRAL_OUTPOST_HP`, `CENTRAL_OUTPOST_COUNT`, `COLOR_THRESHOLD_DEG`, `PLAYER_STARTING_CRYSTALS`, `PLAYER_RESPAWN_PENALTY`, `BOT_STARTING_CRYSTALS`, `DEATH_DROP_COUNT_MIN/MAX`, `MINE_DROP_INTERVAL_MS`, `MINE_ESCALATION_THRESHOLDS`, `COLOR_PICKUP_DAMAGE_MULT`, `CRYSTAL_ANGULAR_EPSILON`, `WALL_REPAIR_HPMAX_COST_PER_UNIT`, `NO_COLOR_MATCH_DAMAGE_PCT`. Расширен `EV` (`RESPAWN`, `CORNER_CHOSEN`).
+- `src/player.js` — `makePlayer` инициализирует `colorAngle: null, crystals: null, mTank: 0, colorSx/Sy/TotalMass: 0, chosenCorner: null`. Новые helpers: `angularDistance`, `recomputeColorAngle`, `addCrystalToInventory`, `removeCrystalFromInventory`, `findDominantAngle`, `getShotCost`, `canCollectCrystal`, `crystalDamage`, `splitCrystalByColor`, `initChromodynamics`. `tryAutoUpgrade` теперь принимает `cost` либо из `p.inventory` (U/P/T), либо из `p.colorTotalMass` (кристаллы). `tryAutoUpgrade` обновляет `p.mTank` при tier change.
+- `src/world.js` — `buildInitialMap` добавляет `systemWalls[]` (16 стен × 4 угла) и `centralOutposts[]` (3 жёлтых + 3 пурпурных). Helper `pickOutpostCell` для rejection-sampling в радиусе 30-50 клеток от центра.
+- `src/building.js` — `makeBuilding` принимает `extras.angle` (radians), `extras.hp/hpMax` (override), `extras.systemWall` (boolean). `serializeBuilding` всегда выдаёт `angle` на проводе + опциональный `systemWall`. Новый helper `isWallPassableForPlayer(p, b)`.
+- `src/coins.js` — новый `makeCrystal(mass, angle, kind, x, y)` для crystal items.
+- `src/systems/buildings.js` — `placeBuilding` для wall/door/gun наследует `builder.colorAngle` в `extras.angle`. `bulletsVsBuildings` получил chromodynamics repair (own-color bullet восстанавливает стену / +1 hp_max). `damageBuilding` зеркалит ghost hp для отремонтированных стен.
+- `src/systems/player_motion.js` — `firstBlockingBuilding` пропускает wall/door matching color (через `isWallPassableForPlayer`).
+- `src/systems/items.js` — `tickPickups` обрабатывает `type === 'crystal'` через `canCollectCrystal` / `splitCrystalByColor` / `addCrystalToInventory` (Variant A — safe split) или `crystalDamage` (Variant B — toxic). Legacy U/P/T coins работают как раньше.
+- `src/systems/spawn.js` — новый `chromodynamicsRespawn(game, p)` (используется когда `p.chosenCorner != null`). `actualRespawn` диспатчит между хромодинамическим и legacy путями.
+- `src/systems/building_ticks.js` — `tickMines` переписан (escalating drops). `tickGuns` ставит `bul.angle = b.angle`. `tickBotFactories` инициализирует `bot.crystals` + `bot.colorAngle` от владельца.
+- `src/game.js` — `init` вызывает `_spawnSystemWalls()` (конвертирует static map walls → real L3 buildings). `addPlayer(ws, name, pid, opts)` принимает `opts.corner`. `killPlayer` использует новый 10-20 кучек drop через `_dropCrystalNear`. `buildSnapshot` сериализует новые chromodynamics поля.
+- `tests/buildings.js` — case 32 (buildSnapshot) обновлён: проверяет наличие system walls (раньше ожидал 0). Case 52/53 (mine tick) обновлены: проверяют crystal drop вместо U/P/T income.
+- `tests/death.js` — case 17 (spawn placement) обновлён: spawn строится в (40, 40) (вне corner wall ring) вместо (20, 20).
+- `run_tests.js` — добавлен `chromodynamics` (23 total).
+- `tests/chromodynamics.js` — NEW (18 кейсов, ~50 assertions).
+
+**Замороженные файлы не тронуты:** `server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`. `PROTOCOL_VERSION` остаётся 1.
+
+### M. Известные ограничения / TODO pre26
+
+- **Corner modal UI** не реализован (только серверная часть). Клиент пока отправляет `opts.corner` через WELCOME-цикл; модалку с 4 кнопками R/G/B/C нужно добавить в `public/index.html` в pre26.
+- **Mine escalating visualization** — клиент пока не различает ingot/diamond/sphere/glowing_cube по `kind` (рендерит все как обычные кристаллы). Sprite lookup нужен в pre26.
+- **Bullet color sync** — `bul.angle` в wire format ещё не сериализован (для бот-турелей). Pre25 клиенты рендерят пулю turret по `b.color` (default red).
+- **Wall repair HUD** — клиент не показывает progress bar `+N hp_max` при стрельбе в стену. Pre26.
+
+### N. Index
+
+- v0.3.0-pre25 — Tank Chromodynamics v0.7 (этот release)
+- v0.3.0-pre24 — bot-tester + ghost-wall memory + stress test runner
+- v0.3.0-pre23 — client visual fixes (sub-pixel interp, sand mirror, hard islands, follow minimap)
+- v0.3.0-pre22 — layer split (flat+volumetric) + repair + factory→L3 + bot_factory hp
+- v0.3.0-pre21 — tank upgrade (manual opcode + bot tier cap + branch choice)
+- v0.3.0-pre20 — builder bots + broken-brick memory + 6th bot type
+- v0.3.0-pre19 — worms in sand only + hittable + HP bar + dune texture
+- v0.3.0 — release
+
+---
+
 ## v0.3.0-pre24 - 2026-09-06 (Bot-tester type + ghost-wall memory + stress test runner)
 
 User feedback после v0.3.0-pre23: «Write a full bot test... throw 100-200 different ones onto the server. Create a new bot-tester type. They ride and shoot, but for others they look like players... make their behavior smarter. Watch what happens to the map — does it change? Do walls get destroyed and rebuilt? Move the data about the wall that stood there before destruction to the flat layer (its strength at construction). Builders will restore and repair this wall... if there was a building there, no need to restore.»

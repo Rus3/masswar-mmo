@@ -88,9 +88,14 @@ function firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCe
 // (Phase 5 allowance) or it's the player's own door. Returns the
 // building record, or null. The return shape includes the cell coord
 // the boundary calculation needs (x or y depending on the sweep axis).
+//
+// v0.3.0-pre25: chromodynamics — walls/doors of matching color
+// (player.θ_tank == wall.angle) are passable (TZ §4.5). The check
+// is delegated to `isWallPassableForPlayer` in src/building.js.
 function firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell) {
   if (!game || !game.buildings) return null;
   const { isDoorPassable } = require('./doors');
+  const { isWallPassableForPlayer } = require('../building');
   for (const b of game.buildings) {
     if (b.destroyedAt) continue;
     if (BUILDING_LAYER[b.kind] !== 1) continue;
@@ -100,6 +105,10 @@ function firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell
     if (b.gridY >= bottomCell + 1) continue;
     // Doors: passable when allowed (Phase 5) — not a blocker.
     if (b.kind === 'door' && isDoorPassable(p, b)) continue;
+    // v0.3.0-pre25: chromodynamics — matching-color wall/door is
+    // passable. Both wall and door use the same predicate (a door
+    // of matching color is automatically passable).
+    if ((b.kind === 'wall' || b.kind === 'door') && isWallPassableForPlayer(p, b)) continue;
     return b;
   }
   return null;

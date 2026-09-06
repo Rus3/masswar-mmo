@@ -1,6 +1,9 @@
 // MassWar — map / world state
 const {
   WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP, TILE_SAND,
+  // v0.3.0-pre25: chromodynamics — corner wall + outpost params.
+  SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
+  CENTRAL_OUTPOST_HP, CENTRAL_OUTPOST_COUNT, COLOR_CORNER_ANGLES,
 } = require('./constants');
 
 // Pre-baked map: brick border + scattered brick/steel/water/tree.
@@ -106,7 +109,111 @@ function buildInitialMap(seed = 42) {
     });
   }
 
-  return { tiles, bhp, bases, baseWalls };
+  // ─── v0.3.0-pre25: chromodynamics corner spawn walls ────────────
+  // For each of the 4 corners, place a "ring" of system walls
+  // around the corner's spawn point. The walls are 1×1 in the
+  // grid (we use the existing tile=1 brick encoding — the per-cell
+  // hp is huge so the wall is effectively indestructible by
+  // a single scout but destructible by a long raid). The
+  // `systemWalls[]` array carries the metadata (corner id,
+  // angle in degrees, cell coords) so Game.init can convert each
+  // into a real volumetric building with b.angle and
+  // b.systemWall=true. We don't place them in the grid here
+  // because the pre-existing `bases` ring already covers the
+  // 12×12 corner; the chromodynamics system adds the OUTER
+  // ring at a wider radius to give the corner a real "ring".
+  const systemWalls = [];
+  for (let bi = 0; bi < 4; bi++) {
+    const cornerAngle = COLOR_CORNER_ANGLES[bi] || 0;
+    // Outer ring of 16 walls at radius 14-18 from the corner.
+    // The 12×12 base is at (2..13, 2..13) for corner 0, etc.
+    // We place 16 walls in a wider ring at distance ~16 cells.
+    const cornerGx = (bi === 1 || bi === 3) ? (TILES_X - 16) : 15;
+    const cornerGy = (bi === 2 || bi === 3) ? (TILES_Y - 16) : 15;
+    // 16 walls on a 4×4 ring of "outer" cells.
+    const ringCells = [
+      [cornerGx - 1, cornerGy - 1], [cornerGx, cornerGy - 1], [cornerGx + 1, cornerGy - 1], [cornerGx + 2, cornerGy - 1],
+      [cornerGx - 1, cornerGy + 14], [cornerGx, cornerGy + 14], [cornerGx + 1, cornerGy + 14], [cornerGx + 2, cornerGy + 14],
+      [cornerGx - 1, cornerGy], [cornerGx - 1, cornerGy + 1], [cornerGx - 1, cornerGy + 2], [cornerGx - 1, cornerGy + 3],
+      [cornerGx + 14, cornerGy], [cornerGx + 14, cornerGy + 1], [cornerGx + 14, cornerGy + 2], [cornerGx + 14, cornerGy + 3],
+    ];
+    for (let i = 0; i < ringCells.length; i++) {
+      const [gx, gy] = ringCells[i];
+      if (gx < 0 || gy < 0 || gx >= TILES_X || gy >= TILES_Y) continue;
+      // Skip cells that already have the inner base ring.
+      if (tiles[gy * TILES_X + gx] === 1) continue;
+      set(gx, gy, 1);
+      systemWalls.push({
+        gridX: gx, gridY: gy,
+        cornerId: bi,
+        angleDeg: cornerAngle,
+        hp: SPAWN_WALL_HP,
+        hpMax: SPAWN_WALL_HP,
+        kind: 'wall',
+        systemWall: true,
+      });
+    }
+  }
+  // Central outposts: 3 yellow (60°) + 3 purple (300°) walls in
+  // the central 30-50 cell ring. Each wall is 1 cell, 1M HP,
+  // systemWall:false (player-buildable replacement? No, but
+  // they're not "system" either — they're "natural" map feature).
+  // Mark with kind='wall', angle = 60 or 300, systemWall: false
+  // (player can theoretically destroy them with a long raid).
+  const centralOutposts = [];
+  const cxCenter = Math.floor(TILES_X / 2);
+  const cyCenter = Math.floor(TILES_Y / 2);
+  for (let i = 0; i < CENTRAL_OUTPOST_COUNT; i++) {
+    // Yellow outposts at angle 60°.
+    const yellowAngle = 60;
+    const yellowCell = pickOutpostCell(tiles, cxCenter, cyCenter, 30, 50, i);
+    if (yellowCell) {
+      tiles[yellowCell.ty * TILES_X + yellowCell.tx] = 1;
+      centralOutposts.push({
+        gridX: yellowCell.tx, gridY: yellowCell.ty,
+        angleDeg: yellowAngle,
+        hp: CENTRAL_OUTPOST_HP,
+        hpMax: CENTRAL_OUTPOST_HP,
+        kind: 'wall',
+        systemWall: false,
+      });
+    }
+    // Purple outposts at angle 300°.
+    const purpleAngle = 300;
+    const purpleCell = pickOutpostCell(tiles, cxCenter, cyCenter, 30, 50, CENTRAL_OUTPOST_COUNT + i);
+    if (purpleCell) {
+      tiles[purpleCell.ty * TILES_X + purpleCell.tx] = 1;
+      centralOutposts.push({
+        gridX: purpleCell.tx, gridY: purpleCell.ty,
+        angleDeg: purpleAngle,
+        hp: CENTRAL_OUTPOST_HP,
+        hpMax: CENTRAL_OUTPOST_HP,
+        kind: 'wall',
+        systemWall: false,
+      });
+    }
+  }
+
+  return { tiles, bhp, bases, baseWalls, systemWalls, centralOutposts };
+}
+
+// Pick a cell in the central ring that is currently empty.
+// `tiles` is the in-progress map; cells with value != 0 are taken.
+// `seedOffset` shifts the random walk so each call tends to find a
+// distinct cell. Used by `buildInitialMap` to scatter the 3 yellow
+// + 3 purple central outposts. Rejection-samples up to 200 times.
+function pickOutpostCell(tiles, cx, cy, minR, maxR, seedOffset) {
+  const r1 = rng((42 * 65537 + seedOffset * 131071) | 0);
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const angle = r1() * 2 * Math.PI;
+    const dist = minR + r1() * (maxR - minR);
+    const tx = Math.floor(cx + Math.cos(angle) * dist);
+    const ty = Math.floor(cy + Math.sin(angle) * dist);
+    if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) continue;
+    if (tiles[ty * TILES_X + tx] !== 0) continue;
+    return { tx, ty };
+  }
+  return null;
 }
 
 // Phase 8 (TZ v0.6 §9): worms spawn in sand. The v0.3.0 procedural
