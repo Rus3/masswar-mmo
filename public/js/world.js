@@ -213,6 +213,29 @@ export function drawWorld(ctx, camera, state) {
     ctx.fillStyle = '#5d4037';
     ctx.fillRect(sx + b.w/2 - 1, sy + b.h/2 - 12, 2, 24);
   }
+  // v0.3.0-pre20: broken-brick X markers. Each entry in
+  // `state.brokenBricks` is `{tx, ty, x, y, brokenAt}` — a static-
+  // map cell that was destroyed. We draw a small red X at the cell
+  // center so the player can see where the builder bots are
+  // headed. Cheap: 1 ctx.fillRect per cell + 1 stroke per cell,
+  // culled to the visible viewport. The marker is intentionally
+  // subtle (4 px arms) so a full map of broken cells doesn't
+  // visually overwhelm the brick layout.
+  if (state.brokenBricks && state.brokenBricks.length > 0) {
+    ctx.strokeStyle = 'rgba(255, 82, 82, 0.85)';
+    ctx.lineWidth = 2;
+    for (const b of state.brokenBricks) {
+      const sx = b.tx * TILE - camera.x;
+      const sy = b.ty * TILE - camera.y;
+      if (sx + TILE < 0 || sy + TILE < 0 || sx > camera.viewW || sy > camera.viewH) continue;
+      const cx = sx + TILE / 2;
+      const cy = sy + TILE / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6, cy - 6); ctx.lineTo(cx + 6, cy + 6);
+      ctx.moveTo(cx + 6, cy - 6); ctx.lineTo(cx - 6, cy + 6);
+      ctx.stroke();
+    }
+  }
 }
 
 // Overlay server-authoritative brick HP/visual states on top of the local map.

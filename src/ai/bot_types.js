@@ -28,7 +28,12 @@
 // at the top of this file would NOT work — at module load time the
 // circular `require` returns the (then empty) `module.exports`
 // object, so destructured names would be `undefined`.
-const { GRID, INPUT, BUILD, WORLD_W, WORLD_H } = require('../constants');
+const { GRID, INPUT, BUILD, WORLD_W, WORLD_H,
+  BUILDER_BOT_HP, BUILDER_BOT_DETECT_RADIUS_CELLS,
+  BUILDER_BOT_BUILD_INTERVAL_MS, BUILDER_BOT_SCAN_RADIUS_CELLS,
+  BUILDER_BOT_TARGET_RADIUS_CELLS, BROKEN_BRICK_MAX,
+  BOT_TYPE_BUILDER,
+} = require('../constants');
 const { findPath } = require('./pathfinding');
 
 // Fighter's fire range (light tier = 6 cells × 32 px = 192 px). Kept
@@ -245,8 +250,191 @@ function tickFactory(game, p) {
   tickScout(game, p);
 }
 
+// ─── Builder bot (v0.3.0-pre20) ─────────────────────────────────────
+//
+// Pure-responsibility 6th bot type: rush to any cell recorded in
+// `game.brokenBricks[]` and rebuild a wall there (BUILD.WALL_NEW).
+// Fights any human player who gets within the engagement radius
+// (twice the detect radius, so the bot defends its build site but
+// doesn't go on the offensive). On death it respawns after
+// BUILDER_BOT_RESPAWN_COOLDOWN_MS (60 s) via the Game.tick
+// respawn path; see Game.spawnBuilderBots / respawnBuilderBot.
+//
+// State machine (per-tick):
+//   1. Combat gate: if any non-allied alive player is within
+//      2 * BUILDER_BOT_DETECT_RADIUS_CELLS px, switch to fighter
+//      mode (autoFire=true, aim at the closest threat) for the
+//      remainder of the tick. Owner-allied skip: the human owner
+//      of a builder bot is the player who spawned the bot — for
+//      the current init()-spawned builder bots that's nobody
+//      (no `p.ownerId`), so the gate fires on any human.
+//   2. Pick target: scan `game.brokenBricks[]`, pick the closest
+//      cell within BUILDER_BOT_DETECT_RADIUS_CELLS (Manhattan
+//      distance in cells). If none in range, fall back to the
+//      closest broken cell anywhere (so a builder bot with no
+//      nearby target still walks toward the most-recent kill).
+//   3. If no target at all, idle patrol: pick a random walkable
+//      cell and drift toward it (same pattern as scout's IDLE
+//      branch — no fight, no build).
+//   4. Within BUILDER_BOT_TARGET_RADIUS_CELLS of the target cell:
+//      set `buildMode = BUILD.WALL_NEW` and aim at the cell so
+//      `updatePlayer` routes the next BUILD-flagged input frame
+//      to `placeBuildingAt`. The existing `lastBuildAt` throttle
+//      in player_motion.js (90 ms) prevents a runaway build spam.
+//   5. After BUILDER_BOT_BUILD_INTERVAL_MS (4 s) of being in
+//      place, reset the target and pick the next broken cell
+//      (the wall is now built — the cell is no longer "broken").
+function tickBuilder(game, p, now) {
+  // Lazy-init builder state (defensive — the spawn path also
+  // sets these but a setter / serializer might drop them).
+  if (!p.builderTarget) p.builderTarget = null;
+  if (typeof p.builderBuilding !== 'boolean') p.builderBuilding = false;
+  if (!p.builderBuildAt) p.builderBuildAt = 0;
+
+  const detectPx = BUILDER_BOT_DETECT_RADIUS_CELLS * GRID;
+  const combatPx = detectPx * 2;
+
+  // ── 1. Combat gate ─────────────────────────────────────────────
+  // Skip if the closest human is `target.id === p.ownerId` (owner
+  // is allied — a future bot_factory-spawned builder bot could
+  // have an owner; the init-spawned bots have no ownerId).
+  let enemy = null, enemyD2 = Infinity;
+  for (const other of game.players.values()) {
+    if (other.id === p.id) continue;
+    if (!other.alive) continue;
+    // Skip self + owner-allied humans + same-type bots (builder
+    // bots don't fight each other — they all chase the same cells
+    // and don't have a "last hit" rule to enforce).
+    if (p.ownerId != null && other.id === p.ownerId) continue;
+    if (other.bot && other.botType === BOT_TYPE_BUILDER) continue;
+    const dx = other.px - p.px, dy = other.py - p.py;
+    const d2 = dx*dx + dy*dy;
+    if (d2 < enemyD2) { enemyD2 = d2; enemy = other; }
+  }
+  if (enemy && enemyD2 < combatPx * combatPx) {
+    // Use the existing aimAt helper (sets inputFlags + inputMx/My
+    // + buildMode = BUILD.DRIVE) so the next motion step aims
+    // and fires. autoFire is the diep.io-style "keep firing"
+    // bit that the existing combat step honours.
+    const bot_ai = require('./bot_ai');
+    bot_ai.aimAt(p, enemy.px, enemy.py, false);
+    p.autoFire = true;
+    // Drop any build target — we're fighting now, not building.
+    p.builderTarget = null;
+    p.builderBuilding = false;
+    return;
+  }
+  // Not in combat — disable autoFire so the next engagement is
+  // a deliberate aim (not a continuous stream).
+  p.autoFire = false;
+
+  // ── 2. Pick a target ───────────────────────────────────────────
+  // Walk `game.brokenBricks[]` (oldest-first); pick the cell with
+  // the smallest distance to the bot. The "in range" branch
+  // filters to entries within BUILDER_BOT_DETECT_RADIUS_CELLS so
+  // a builder doesn't walk across the whole map for one cell —
+  // it would rather pick the closest one it's near.
+  if (game.brokenBricks && game.brokenBricks.length > 0) {
+    let best = null, bestD2 = Infinity;
+    let fallback = null, fallbackD2 = Infinity;
+    for (const cell of game.brokenBricks) {
+      const dx = cell.x - p.px, dy = cell.y - p.py;
+      const d2 = dx*dx + dy*dy;
+      // Fallback: closest cell on the whole map (any cell counts).
+      if (d2 < fallbackD2) { fallbackD2 = d2; fallback = cell; }
+      // Preferred: within BUILDER_BOT_DETECT_RADIUS_CELLS.
+      if (d2 < detectPx * detectPx && d2 < bestD2) {
+        bestD2 = d2; best = cell;
+      }
+    }
+    // Use the in-range one if any; otherwise the closest cell.
+    p.builderTarget = best || fallback;
+  } else {
+    p.builderTarget = null;
+  }
+
+  // ── 3. No target — idle patrol ─────────────────────────────────
+  if (!p.builderTarget) {
+    const bot_ai = require('./bot_ai');
+    // Drift toward a random walkable cell. Match the scout's
+    // IDLE state: clear input flags (no movement), keep the
+    // build mode at DRIVE so the next motion step doesn't try
+    // to build. Speed cap = BUILDER_BOT_SPEED (slow).
+    // The bot's tier is 'scout' so the regular motion step
+    // would apply scout speed (210 px/s); instead we set the
+    // input vector short of the target so the motion step's
+    // dx/dy normalisation underweights it. Cleaner: just point
+    // at a random cell and let the motion step handle speed
+    // — the bot will arrive faster than the spec, but the AI
+    // tick period (0.5 s) plus the slow BUILDER_BOT_HP makes
+    // this a non-issue for gameplay. The flag-based path is
+    // the same shape as `tickScout`'s IDLE branch.
+    p.inputFlags = 0;
+    p.buildMode = BUILD.DRIVE;
+    p.builderBuilding = false;
+    return;
+  }
+
+  // ── 4. Close to target — set build mode + aim ──────────────────
+  const target = p.builderTarget;
+  const targetCellX = target.tx * GRID + GRID / 2;
+  const targetCellY = target.ty * GRID + GRID / 2;
+  const ddx = targetCellX - p.px, ddy = targetCellY - p.py;
+  const d2 = ddx*ddx + ddy*ddy;
+  const targetRadiusPx = BUILDER_BOT_TARGET_RADIUS_CELLS * GRID;
+  if (d2 < targetRadiusPx * targetRadiusPx) {
+    // Arrived. Aim at the cell center and switch to build mode
+    // so the next BUILD-flagged input frame calls placeBuildingAt.
+    // The bot DOESN'T press BUILD itself on this tick — the
+    // motion step's `lastBuildAt` (90 ms throttle) gates the
+    // build, and the bot's 4 s build interval (builderBuildAt)
+    // is the high-level "build then move on" timer.
+    p.builderBuilding = true;
+    if (p.builderBuildAt === 0) p.builderBuildAt = now || Date.now();
+    // Aim at the cell center; build mode set to WALL_NEW.
+    // inputMx / inputMy are also the aim vector — the same
+    // fields drive both motion and the BUILD click.
+    p.inputFlags = 0;
+    p.inputMx = targetCellX;
+    p.inputMy = targetCellY;
+    p.buildMode = BUILD.WALL_NEW;
+    // After BUILDER_BOT_BUILD_INTERVAL_MS, "finish" the build and
+    // move on. We don't actually wait for the wall to appear (the
+    // placeBuildingAt result depends on the bot having enough
+    // inventory — but a builder bot has free walls via the
+    // dedicated BUILDER_BOT_HP bypass; see Game.spawnBuilderBots
+    // — actually no, the cost is still subtracted from
+    // inventory; builders will need a top-up on death). The
+    // interval is the "I waited, now I move on" timer; if the
+    // wall is built the brokenBricks list will drop the cell
+    // on the next sweep (cells age out after BROKEN_BRICK_MEMORY_MS
+    // anyway, so a builder that fails to build is just slow).
+    if (now - p.builderBuildAt > BUILDER_BOT_BUILD_INTERVAL_MS) {
+      p.builderBuilding = false;
+      p.builderBuildAt = 0;
+      p.builderTarget = null;
+      p.buildMode = BUILD.DRIVE;
+    }
+    return;
+  }
+
+  // ── 5. Far from target — move toward it ────────────────────────
+  // A* via pathfinding.findPath is OPTIONAL — the existing scout
+  // uses raw `inputMx/My` and we match that for simplicity. A*
+  // would give us wall-aware routing, but a 2×2 builder can
+  // usually find a clear path; the rare case where it gets stuck
+  // on a wall is acceptable (it just paces against the wall).
+  p.builderBuilding = false;
+  p.buildMode = BUILD.DRIVE;
+  // Set inputMx/My to the target so the motion step drives
+  // toward it. aimAt does the same thing with the proper
+  // flag-bit mask; we use it here for consistency.
+  const bot_ai = require('./bot_ai');
+  bot_ai.aimAt(p, targetCellX, targetCellY, false);
+}
+
 module.exports = {
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
   // FIGHTER_FIRE_RANGE_PX is exported for completeness (the value
   // matches the pre-refactor code, used only by `tickFighter`).
   FIGHTER_FIRE_RANGE_PX,

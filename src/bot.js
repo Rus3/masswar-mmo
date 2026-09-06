@@ -15,8 +15,9 @@
 // `src/ai/*`. This file MUST stay import-side-effect free.
 const {
   tickBotFSM,
+  tickBuilder,
   pickTarget,
   findEmptySpawn,
 } = require('./ai/bot_ai');
 
-module.exports = { tickBotFSM, pickTarget, findEmptySpawn };
+module.exports = { tickBotFSM, tickBuilder, pickTarget, findEmptySpawn };

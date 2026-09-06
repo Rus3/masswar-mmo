@@ -36,6 +36,13 @@ const state = {
   // Each entry: { id, kind, layer, size, gridX, gridY, px, py, owner,
   // builderTier, hp, hpMax, color, buildAt } with hp/hpMax as strings.
   buildings: [],
+  // v0.3.0-pre20: broken-brick memory. Filled by the snapshot handler
+  // (additive on the wire). Each entry is `{tx, ty, x, y, brokenAt}` —
+  // the cells whose static-map brick was destroyed in the last
+  // BROKEN_BRICK_MEMORY_MS (30 min). Used by the optional broken-
+  // brick X-marker overlay in world.js to show the player where
+  // the builder bots are headed.
+  brokenBricks: [],
   stats: null,
   me() { return this.players.get(this.myId); },
   alive() { const m = this.me(); return m && m.alive; },
@@ -123,6 +130,8 @@ net.on('snapshot', (msg) => {
   // Phase 4a: new building system (BigInt-hp walls/doors + flat
   // spawn/key-flag/factory). Falls back to [] on older snapshots.
   state.buildings = msg.buildings || [];
+  // v0.3.0-pre20: broken-brick memory (additive — falls back to []).
+  state.brokenBricks = msg.brokenBricks || [];
   // v0.3.0-pre15: sync the client's input.ammoType to the server's
   // authoritative ammoType. Without this, the client keeps sending
   // its stale selection (e.g. 'uranium' after it ran out) and the

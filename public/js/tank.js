@@ -9,7 +9,14 @@
 // body color is overridden by the branch's signature color
 // (green=#66bb6a / blue=#29b6f6 / red=#ff5252). All other tiers
 // (scout/medium/heavy) keep their random `p.color` hex.
-import { TILE, radiusForMass, BRANCH_COLORS } from './constants.js';
+//
+// v0.3.0-pre20: 6th bot type ('builder') is forced to orange
+// (#FFA726) regardless of the server's random `p.color`. A small
+// "B" badge on the turret base gives the player a clear
+// "this is a builder" cue at 0.5× zoom. The botType discriminator
+// is added to the SNAPSHOT (Game.buildSnapshot in src/game.js)
+// and falls through to the existing render path when null.
+import { TILE, radiusForMass, BRANCH_COLORS, BOT_TYPE_BUILDER, BUILDER_BOT_COLOR } from './constants.js';
 
 export function drawTanks(ctx, camera, state, dt) {
   // sort by y for fake depth
@@ -33,9 +40,15 @@ export function drawTanks(ctx, camera, state, dt) {
     // Phase 3: 3×3 light tank with a branch gets the branch's signature
     // body color. All other tiers / null-branch fall back to the
     // random `p.color` hex chosen by the server at spawn.
-    const bodyColor = (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
-      ? BRANCH_COLORS[p.branch]
-      : (p.color || '#888');
+    // v0.3.0-pre20: builder bots always get the dedicated orange
+    // (#FFA726), regardless of the server's random `p.color`. The
+    // override is applied BEFORE the branch check so the player can
+    // spot a builder in a crowd of green/blue/red light tanks.
+    const bodyColor = (p.botType === BOT_TYPE_BUILDER)
+      ? BUILDER_BOT_COLOR
+      : (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
+        ? BRANCH_COLORS[p.branch]
+        : (p.color || '#888');
 
     // body
     ctx.save();
@@ -69,6 +82,28 @@ export function drawTanks(ctx, camera, state, dt) {
     ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5);
     ctx.strokeRect(r * 0.5, -2.5, r * 1.05, 5);
     ctx.restore();
+
+    // v0.3.0-pre20: builder-bot badge — a small "B" on the turret
+    // base so the player can distinguish builders from scouts at
+    // 0.5× zoom (the body color override is the primary cue; the
+    // badge is the secondary one). Drawn AFTER the barrel so the
+    // letter sits on top, and INSIDE the existing ctx.translate
+    // block (the renderer has already shifted to world coords
+    // centered on the tank). Sized off `r` so it scales with the
+    // tank tier — 2×2 scouts get a 6 px badge, 5×5 heavies a
+    // 15 px badge.
+    if (p.botType === BOT_TYPE_BUILDER) {
+      const badgeR = Math.max(5, r * 0.28);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath();
+      ctx.arc(0, 0, badgeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFA726';
+      ctx.font = `bold ${Math.round(badgeR * 1.3)}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('B', 0, 1);   // +1 px to optically center
+    }
 
     // name + bar
     ctx.fillStyle = p === me ? '#ffeb3b' : '#fff';

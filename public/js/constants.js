@@ -29,6 +29,12 @@ export const EV = {
   WORM_KILL: 'worm_kill',
   WORM_DAMAGE: 'worm_damage',
   WORM_DEATH: 'worm_death',
+  // v0.3.0-pre20: brick-killed event. Emitted by the server when a
+  // static-map brick is destroyed; client uses the SNAPSHOT's
+  // `brokenBricks[]` array (a more reliable source) to draw the
+  // X markers. The event type is kept for future server-internal
+  // analytics / score events. Additive — pre20 clients ignore it.
+  BROKEN_BRICK: 'broken_brick',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
 // Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
@@ -154,3 +160,14 @@ export const AMMO_DEFAULT_TYPE = 'uranium';
 export const WORM_HP = 500;
 export const WORM_SIZE_CELLS = 4;
 export const WORM_RADIUS_PX = (WORM_SIZE_CELLS * TILE) / 2;
+
+// v0.3.0-pre20: builder-bot rendering constants. Mirror of server
+// src/constants.js. Used by public/js/tank.js to distinguish
+// builder bots in the snapshot (so the renderer can paint them
+// orange + draw a "B" badge on the turret base) and by
+// public/js/world.js to read BROKEN_BRICK_MEMORY_MS for the
+// optional X-marker fade-out.
+export const BOT_TYPE_BUILDER = 'builder';
+export const BUILDER_BOT_HP = 300;
+export const BUILDER_BOT_COLOR = '#FFA726';
+export const BROKEN_BRICK_MEMORY_MS = 30 * 60 * 1000;

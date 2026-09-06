@@ -12,9 +12,13 @@ const {
   RESOURCE_TYPES,
   BUILDING_PLACE_RANGE_PX, BUILD,
   RESPAWN_DELAY_MS,
+  RESPAWN_INVUL_MS,
   TANK_TIERS,
   INPUT, EV, OP,
   AMMO_TYPES, AMMO_STATS, AMMO_DEFAULT_TYPE,
+  BUILDER_BOT_HP, BUILDER_BOT_INITIAL_COUNT, BROKEN_BRICK_MAX,
+  BROKEN_BRICK_MEMORY_MS, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
+  BOT_TYPE_BUILDER,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
@@ -124,6 +128,19 @@ class Game {
     // game.tick / game.buildSnapshot can drop into the existing
     // per-collection iteration patterns.
     this.worms = new WormManager();
+    // v0.3.0-pre20: broken-brick memory + builder-bot bookkeeping.
+    //   brokenBricks[]  — last BROKEN_BRICK_MAX cells destroyed
+    //                      (sorted oldest-first). `tx`, `ty`, `x`, `y`,
+    //                      `brokenAt`. Trimmed by onBrokenBrick and
+    //                      aged out by `_ageBrokenBricks()`.
+    //   builderBots     — Map<id, botPlayer> for the respawn path.
+    //                      All builder bots ride `players[]` like any
+    //                      other bot; this map is a quick lookup.
+    //   _lastBrokenCleanupMs — ms timestamp of the last
+    //                      BROKEN_BRICK_MEMORY_MS sweep.
+    this.brokenBricks = [];
+    this.builderBots = new Map();
+    this._lastBrokenCleanupMs = 0;
   }
 
   // ─── Setup ──────────────────────────────────────────────────────────
@@ -146,6 +163,20 @@ class Game {
     // checks both buildings and players, not coins).
     if (this.worms) this.worms = new WormManager();
     spawnWorms(this, WORM_COUNT_DEFAULT);
+    // v0.3.0-pre20: reset broken-brick memory + builder-bot roster.
+    // Per-`init()` (e.g. on shard re-init) the memory is wiped — the
+    // list is server-internal state, not part of the snapshot, so
+    // there's nothing to migrate between shards.
+    this.brokenBricks = [];
+    this.builderBots = new Map();
+    this._lastBrokenCleanupMs = 0;
+    // v0.3.0-pre20: spawn BUILDER_BOT_INITIAL_COUNT builder bots.
+    // Mirrors the `spawnBots(N)` call for scout bots — builder bots
+    // are just regular player records with `bot=true`,
+    // `botType='builder'`, and a distinct color. They participate
+    // in the same AI tick loop via `tickBotFSM` (which dispatches
+    // on botType). The first AI pass runs immediately (aiLastTickAt=0).
+    this.spawnBuilderBots(BUILDER_BOT_INITIAL_COUNT);
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -173,6 +204,100 @@ class Game {
       this.players.set(p.id, p);
     }
     this.rebuildGrid();
+  }
+
+  // v0.3.0-pre20: spawn the 6th bot type — 'builder'. Mirrors
+  // `spawnBots` but uses botType='builder', a distinct color
+  // (#FFA726 orange so the player can tell them apart at a glance),
+  // and BUILDER_BOT_HP for HP. The bot's `tier` stays 'scout' (2×2
+  // footprint) — the BUILDER_BOT_SPEED / HP constants are applied
+  // by `tickBuilder` rather than via TANK_TIERS so the existing
+  // combat / motion code paths can stay tier-locked.
+  //
+  // The bot is registered in `this.builderBots` so the respawn
+  // path (see `respawnBuilderBot` below) can find it after death.
+  spawnBuilderBots(count) {
+    for (let i = 0; i < count; i++) {
+      const p = makePlayer(`Builder${i + 1}`, null);
+      p.bot = true;
+      p.botType = BOT_TYPE_BUILDER;
+      p.color = '#FFA726';   // orange — distinct from random COLORS[]
+      // Builder-specific HP override (makePlayer uses TANK_TIERS.scout.hp=100).
+      p.maxHp = BUILDER_BOT_HP;
+      p.hp = BUILDER_BOT_HP;
+      // AI tick accumulators — first pass runs immediately.
+      p.aiLastTickAt = 0;
+      p.botWaypoints = [];
+      // Builder-only state. The tick handler reads/writes these;
+      // the fields are also serialised via the player record but
+      // the snapshot (buildSnapshot) doesn't expose them (the bot
+      // identity comes from `botType`).
+      p.builderTarget = null;          // {tx, ty, x, y} of the current broken cell
+      p.builderBuilding = false;       // true while within TARGET_RADIUS of the target
+      p.builderBuildAt = 0;            // ms timestamp of the last build attempt
+      p.builderRespawnAt = 0;          // ms timestamp when the bot is eligible to respawn
+      this.snapPlayerToGrid(p, this.findEmptyBaseSpawn());
+      this.players.set(p.id, p);
+      this.builderBots.set(p.id, p);
+      if (typeof this.emitEvent === 'function') {
+        this.emitEvent({
+          t: EV.BOT_SPAWN,
+          // No buildingId — builder bots are spawned by Game.init,
+          // not by a bot_factory tick. The `kind` discriminator lets
+          // future log readers tell the two paths apart.
+          kind: 'builder',
+          botId: p.id,
+        });
+      }
+    }
+    this.rebuildGrid();
+  }
+
+  // v0.3.0-pre20: append a newly-broken cell to `this.brokenBricks[]`
+  // and emit `EV.BROKEN_BRICK`. Called by `bulletsVsWalls` after a
+  // successful static-map brick kill. The list is trimmed to
+  // BROKEN_BRICK_MAX (drop oldest) so a long-running match doesn't
+  // grow unbounded; the periodic `_ageBrokenBricks` sweep then
+  // retires entries older than BROKEN_BRICK_MEMORY_MS.
+  //
+  // The event is additive on the wire — pre20 clients see the new
+  // event type and ignore it. New builder bots read
+  // `game.brokenBricks` directly from the snapshot's
+  // `brokenBricks[]` field.
+  onBrokenBrick(tx, ty, x, y) {
+    if (!this.brokenBricks) this.brokenBricks = [];
+    this.brokenBricks.push({ tx, ty, x, y, brokenAt: Date.now() });
+    if (this.brokenBricks.length > BROKEN_BRICK_MAX) {
+      // Drop the oldest entries. The list is naturally append-ordered
+      // (oldest at index 0), so a single splice keeps the cap.
+      this.brokenBricks.splice(0, this.brokenBricks.length - BROKEN_BRICK_MAX);
+    }
+    if (typeof this.emitEvent === 'function') {
+      this.emitEvent({
+        t: EV.BROKEN_BRICK,
+        tx, ty, x, y,
+      });
+    }
+  }
+
+  // v0.3.0-pre20: age out broken-brick entries older than
+  // BROKEN_BRICK_MEMORY_MS. Throttled to once every 60 s by
+  // `_lastBrokenCleanupMs` so the per-tick cost is essentially
+  // zero (just one Date.now() comparison per tick). On the sweep
+  // tick we filter in place — a single pass, no temporary array.
+  _ageBrokenBricks() {
+    if (!this.brokenBricks || this.brokenBricks.length === 0) return;
+    const now = Date.now();
+    if (now - this._lastBrokenCleanupMs < 60 * 1000) return;
+    this._lastBrokenCleanupMs = now;
+    const cutoff = now - BROKEN_BRICK_MEMORY_MS;
+    // Filter from the END (newer entries) so the splice indexes
+    // stay valid. The list is small (≤ 64), so an O(n) scan is fine.
+    for (let i = this.brokenBricks.length - 1; i >= 0; i--) {
+      if (this.brokenBricks[i].brokenAt < cutoff) {
+        this.brokenBricks.splice(i, 1);
+      }
+    }
   }
 
   // ─── Player lifecycle (with reconnect slot) ─────────────────────────
@@ -466,6 +591,23 @@ class Game {
     for (const p of this.players.values()) {
       if (!p.alive && p.respawnAt && Date.now() >= p.respawnAt) actualRespawn(this, p);
     }
+    // 6a. v0.3.0-pre20: respawn dead builder bots on a 60 s
+    // cooldown (BUILDER_BOT_RESPAWN_COOLDOWN_MS). The kill path in
+    // `Game.killPlayer` stamps `p.builderRespawnAt`; this loop
+    // checks for expired cooldowns and calls the respawn helper.
+    // The helper resets HP, picks a new random walkable cell,
+    // and emits `EV.BOT_SPAWN` so the client HUD can log it.
+    for (const p of this.players.values()) {
+      if (!p.bot || p.botType !== BOT_TYPE_BUILDER) continue;
+      if (p.alive) continue;
+      if (!p.builderRespawnAt) continue;
+      if (Date.now() < p.builderRespawnAt) continue;
+      this.respawnBuilderBot(p);
+    }
+    // 6b. v0.3.0-pre20: age-out sweep on game.brokenBricks[].
+    // Throttled to once per 60 s; the per-tick cost is just a
+    // Date.now() compare. See `_ageBrokenBricks` docblock.
+    this._ageBrokenBricks();
     // 6b. v0.3.0-pre15: keep each player's ammoType in sync with
     // available ammo. Runs every server tick (30 Hz) so the HUD
     // highlights the right button promptly when:
@@ -494,6 +636,15 @@ class Game {
     if (!p.alive) return;
     p.alive = false;
     p.deaths++;
+    // v0.3.0-pre20: builder bots get a 60 s respawn cooldown.
+    // The main tick loop (step 6a) watches for `Date.now() >=
+    // p.builderRespawnAt` and calls `respawnBuilderBot(p)`. The
+    // field is meaningless for non-builder bots — it stays 0
+    // and the respawn loop's `p.botType !== BOT_TYPE_BUILDER`
+    // guard short-circuits the check.
+    if (p.bot && p.botType === BOT_TYPE_BUILDER) {
+      p.builderRespawnAt = Date.now() + BUILDER_BOT_RESPAWN_COOLDOWN_MS;
+    }
     // Phase 6 (TZ v0.6 §10.1): fixed 30 s respawn timer. The tick loop
     // in Game.tick watches for Date.now() >= p.respawnAt and calls
     // actualRespawn() which picks the Spawn → Factory → Random tier.
@@ -533,6 +684,35 @@ class Game {
     const vaulted = takeInventoryFraction(p, 1.0);  // remaining 30%
     for (const type of RESOURCE_TYPES) {
       if (vaulted[type] > 0) addToVault(p, type, vaulted[type]);
+    }
+  }
+
+  // v0.3.0-pre20: respawn a dead builder bot. Resets HP, picks a
+  // new walkable cell, and emits `EV.BOT_SPAWN` so the client HUD
+  // can log the event. The bot keeps the same `id` so any UI
+  // elements that referenced it (e.g. nameplate) stay valid.
+  // The `builderRespawnAt` field is cleared on success; the kill
+  // path will set it again if the bot dies a second time.
+  respawnBuilderBot(p) {
+    if (!p || p.botType !== BOT_TYPE_BUILDER) return;
+    const spot = this.findEmptyBaseSpawn();
+    this.snapPlayerToGrid(p, spot);
+    p.alive = true;
+    p.hp = BUILDER_BOT_HP;
+    p.maxHp = BUILDER_BOT_HP;
+    p.vx = 0; p.vy = 0;
+    p.invulUntil = Date.now() + RESPAWN_INVUL_MS;
+    p.spawnAt = Date.now();
+    p.builderTarget = null;
+    p.builderBuilding = false;
+    p.builderBuildAt = 0;
+    p.builderRespawnAt = 0;
+    if (typeof this.emitEvent === 'function') {
+      this.emitEvent({
+        t: EV.BOT_SPAWN,
+        kind: 'builder_respawn',
+        botId: p.id,
+      });
     }
   }
 
@@ -582,6 +762,16 @@ class Game {
         // is already serialised above as `inventory` — no separate
         // `ammo` field on the wire.
         ammoType: p.ammoType || AMMO_DEFAULT_TYPE,
+        // v0.3.0-pre20: bot type discriminator (null for human
+        // players). Phase 7 already set this for 'scout' /
+        // 'fighter' / 'turret' / 'hauler' / 'factory' bots but
+        // didn't serialise it — the client only saw `bot: true`
+        // and the random `color` hex. Now that 6 distinct
+        // bot types exist, the client needs the discriminator to
+        // render builder bots in orange (and to render the "B"
+        // badge). Human players get `null`; old clients ignore
+        // the extra field.
+        botType: p.bot ? (p.botType || 'scout') : null,
       });
     }
     const items = this.items.map(it => {
@@ -657,6 +847,14 @@ class Game {
       // additive — old clients ignore the array. PROTOCOL_VERSION stays
       // 1.
       worms: snapshotWorms(this),
+      // v0.3.0-pre20: recent broken-brick cells. Each entry is
+      // `{tx, ty, x, y, brokenAt}` (oldest first, trimmed to
+      // BROKEN_BRICK_MAX by `onBrokenBrick`). Builder bots read
+      // this to pick their next target; the client uses it to
+      // draw X markers on broken cells. Additive on the wire;
+      // pre20 clients ignore the new field. PROTOCOL_VERSION
+      // stays 1.
+      brokenBricks: (this.brokenBricks || []).slice(),
       stats: { ...this.stats },
     };
   }

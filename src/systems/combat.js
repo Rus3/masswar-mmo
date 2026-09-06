@@ -1,7 +1,7 @@
 // MassWar — server: combat step (bullets step, bullet vs walls/players, mines).
 // Pure module. Mutates game.bullets, game.walls, and players.
 const {
-  WORLD_W, WORLD_H, TILE, BRICK_HP,
+  WORLD_W, WORLD_H, TILE, GRID, BRICK_HP,
   MINE_RADIUS_DMG, MINE_DMG, BULLET_SPEED,
   WORM_HIT_RADIUS_PX,
   EV,
@@ -48,6 +48,11 @@ function stepBullets(game, dt) {
 }
 
 // 2. Bullet vs walls (stamina-based pierce: bullet survives if hp > 0).
+//    v0.3.0-pre20: also records the cell in `game.brokenBricks[]` and
+//    emits `EV.BROKEN_BRICK` whenever a static-map brick is fully
+//    destroyed. The new fields on `EV.DAMAGE` (`tx`, `ty`) are purely
+//    additive — pre20 clients see them as extra JSON keys on the
+//    existing event and ignore them.
 function bulletsVsWalls(game) {
   for (let i = game.bullets.length - 1; i >= 0; i--) {
     const b = game.bullets[i];
@@ -62,7 +67,24 @@ function bulletsVsWalls(game) {
           const shooter = game.players.get(b.owner);
           if (shooter) addMass(shooter, 1);
         }
-        game.emitEvent({ t: EV.DAMAGE, x: b.x, y: b.y, kind: 'tile' });
+        // Compute cell coords for the BROKEN_BRICK event and the
+        // tx/ty extension to EV.DAMAGE. damageTile returns the impact
+        // pixel (`x`, `y`); we floor to cell.
+        const tx = Math.floor(result.x / GRID);
+        const ty = Math.floor(result.y / GRID);
+        game.emitEvent({
+          t: EV.DAMAGE, x: b.x, y: b.y, kind: 'tile',
+          // v0.3.0-pre20: additive tx/ty. Pre20 clients see these as
+          // extra JSON keys and ignore them; new builder bots use
+          // them to navigate to the broken cell.
+          tx, ty,
+        });
+        // Record the broken cell + emit BROKEN_BRICK on the killing
+        // hit. The Game-side `onBrokenBrick` helper trims the list
+        // to BROKEN_BRICK_MAX and stamps `brokenAt = Date.now()`.
+        if (result.broken && typeof game.onBrokenBrick === 'function') {
+          game.onBrokenBrick(tx, ty, result.x, result.y);
+        }
       }
       continue;
     }

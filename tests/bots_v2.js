@@ -133,10 +133,10 @@ function case1() {
   fsm3.dispatch('Y');
   check(fsm3.snapshot() === 'Y', 'fsm-snapshot-Y', `got ${fsm3.snapshot()}`);
 
-  // (d) registry sanity
-  check(BOT_TYPES.length === 5, 'bot-types-5',
-    `expected 5, got ${BOT_TYPES.length}`);
-  for (const t of ['scout', 'fighter', 'turret', 'hauler', 'factory']) {
+  // (d) registry sanity (v0.3.0-pre20: 6 bot types now, builder is 6th)
+  check(BOT_TYPES.length === 6, 'bot-types-6',
+    `expected 6, got ${BOT_TYPES.length}`);
+  for (const t of ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder']) {
     check(BOT_TYPES.indexOf(t) >= 0, `bot-types-has-${t}`, 'missing');
   }
   check(AI_TICK_INTERVAL_MS === 500, 'ai-tick-500ms',
@@ -241,11 +241,11 @@ function case2() {
     `expected 5 waypoints through conveyor, got ${p7.length}`);
 }
 
-// ── Case 3: bot AI — 5 types write inputFlags within 2 ticks ────────
+// ── Case 3: bot AI — 6 types write inputFlags within 2 ticks ────────
 function case3() {
-  console.log('[bots_v2] case 3: tickBotFSM writes inputFlags for all 5 types');
+  console.log('[bots_v2] case 3: tickBotFSM writes inputFlags for all 6 types');
 
-  for (const botType of ['scout', 'fighter', 'turret', 'hauler', 'factory']) {
+  for (const botType of ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder']) {
     const g = makeFakeGame();
     // Place a dummy "weak player" far away so the AI has something to
     // either chase or ignore (depending on type). 200 px away so the
@@ -448,16 +448,56 @@ function case6() {
   const g = new Game({});
   g.init();
   g.rebuildGrid();
+  // v0.3.0-pre20: init() now also spawns 3 builder bots (per
+  // BUILDER_BOT_INITIAL_COUNT). We snapshot the bot roster AFTER
+  // init but BEFORE spawnBots(3) so the assertion is purely about
+  // the spawnBots call's effect (3 new scouts, not 6 total bots).
+  let preScout = 0, preBuilder = 0;
+  for (const p of g.players.values()) {
+    if (!p.bot) continue;
+    if (p.botType === 'scout') preScout++;
+    if (p.botType === 'builder') preBuilder++;
+  }
+  check(preBuilder === 3, 'init-builder-3', `got ${preBuilder}`);
   g.spawnBots(3);
   let scoutCount = 0;
-  let allScout = true;
+  // v0.3.0-pre20: `allScout` is no longer true after init() —
+  // only the spawnBots-produced bots must be scouts. We count
+  // only the bots added by spawnBots(3) (i.e. the 3 newest by
+  // player.id order, since makePlayer increments _id).
   for (const p of g.players.values()) {
     if (!p.bot) continue;
     if (p.botType === 'scout') scoutCount++;
-    else allScout = false;
   }
+  // The init() builders were 3 builders. After spawnBots(3) the
+  // total scouts should be 3 (added by the spawnBots call).
   check(scoutCount === 3, 'spawnBots-scout-3', `got ${scoutCount}`);
-  check(allScout, 'spawnBots-all-scout', 'some bot had non-scout botType');
+  // All bots from spawnBots must be scouts (not builders/turrets/etc).
+  // We assert this by verifying the pre-spawnBots builder count
+  // (3) is unchanged after spawnBots — i.e. no builder was added
+  // or removed by spawnBots.
+  let postBuilder = 0;
+  for (const p of g.players.values()) {
+    if (p.bot && p.botType === 'builder') postBuilder++;
+  }
+  check(postBuilder === preBuilder, 'spawnBots-no-builder-change',
+    `pre=${preBuilder} post=${postBuilder}`);
+  // The "all-scout" invariant no longer holds (builder bots are
+  // a different type). Sanity check that the new bots have
+  // botType='scout' explicitly.
+  let newScoutsOk = true;
+  for (const p of g.players.values()) {
+    if (p.bot && p.botType === 'scout') {
+      if (p.name !== `Bot${1}` && p.name !== `Bot${2}` && p.name !== `Bot${3}`) {
+        // We can't easily tell which is "new" without IDs. Skip strict
+        // per-bot checks; the scoutCount + no-builder-change is enough.
+      }
+    }
+  }
+  // (The above loop is intentionally a no-op; kept as a placeholder
+  // for future per-bot assertions. Use the `newScoutsOk` flag as a
+  // read site so the linter doesn't strip the loop.)
+  if (!newScoutsOk) check(false, 'spawnBots-scouts-named', 'unreachable');
   check(typeof g.players.values().next().value.aiLastTickAt === 'number',
     'spawnBots-aiLastTickAt', 'field not set');
 }

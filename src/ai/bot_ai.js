@@ -31,6 +31,15 @@
 //                 target. Combat's friendly-fire skip handles the
 //                 bullet side; we just don't aim at the owner.
 //
+//        builder  v0.3.0-pre20: pure-responsibility builder.
+//                 Rushes to any cell in `game.brokenBricks[]` and
+//                 sets `buildMode = BUILD.WALL_NEW` so the next
+//                 BUILD-flagged input frame places a wall there.
+//                 Fights any human who gets within 2× the detect
+//                 radius. Respawns 60 s after death (handled in
+//                 Game.tick, not here). See `tickBuilder` in
+//                 `bot_types.js` for the full state machine.
+//
 //   4. Each handler writes `p.inputFlags`, `p.inputMx`, `p.inputMy`,
 //      `p.buildMode`, and (for fighters) `p.botWaypoints` — the same
 //      fields a real client would write. `updatePlayer` consumes them
@@ -52,15 +61,17 @@ const { isSolid } = require('../world');
 const { createFSM } = require('./fsm');
 const { findPath } = require('./pathfinding');
 const {
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
 } = require('./bot_types');
 
 // ─── Bot type registry ───────────────────────────────────────────────
 //
 // `BOT_TYPES` is the canonical list. The string values match the
 // `p.botType` field on the player object. Defaults: 'scout' for
-// Game.spawnBots, 'factory' for tickBotFactories.
-const BOT_TYPES = ['scout', 'fighter', 'turret', 'hauler', 'factory'];
+// Game.spawnBots, 'factory' for tickBotFactories, 'builder' for
+// Game.spawnBuilderBots. The 6th type ('builder') was added in
+// v0.3.0-pre20; see `tickBuilder` in `bot_types.js`.
+const BOT_TYPES = ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder'];
 
 // AI tick period (TZ v0.6 §9.3). Heavy work (re-pick target, re-plan
 // path) runs at most every 500 ms. Movement-flag updates are every
@@ -304,6 +315,7 @@ function tickBotFSM(game, p) {
     case 'turret':  tickTurret(game, p); break;
     case 'hauler':  tickHauler(game, p); break;
     case 'factory': tickFactory(game, p); break;
+    case 'builder': tickBuilder(game, p, now); break;
     case 'scout':
     default:        tickScout(game, p); break;
   }
@@ -338,7 +350,7 @@ module.exports = {
   BOT_TYPES, AI_TICK_INTERVAL_MS,
   tickBotFSM,
   // Per-type handlers (exported for tests + future direct use).
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
   // Picker helpers — `pickTarget` is the legacy name (TZ pre-7.0) for
   // the scout's PATROL target picker. Renamed `pickScoutPatrolTarget`
   // internally; the shim (`src/bot.js`) re-exports it as `pickTarget`

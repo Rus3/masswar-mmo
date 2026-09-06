@@ -251,6 +251,7 @@ on this fix commit).
 
 > Полные записи — только для последних 5 релизов ниже. Старые — одной строкой. Детали по коммитам: `git log --oneline`.
 
+- **v0.3.0-pre20** (2026-09-06) — Builder bots + broken-brick memory + 6th bot type — _New 6th bot type ('builder'): orange tank, 300 HP, 90 px/s, rushes to any cell in `game.brokenBricks[]` and sets `buildMode = BUILD.WALL_NEW` so the next BUILD-flagged input frame rebuilds the wall. 3 spawned at game init; 60 s respawn cooldown. New `game.brokenBricks[]` (server-side, ≤ 64 cells, 30 min retention) + `EV.BROKEN_BRICK` event + additive `tx/ty` on `EV.DAMAGE`. New `onBrokenBrick` helper trims to cap; `_ageBrokenBricks` sweeps every 60 s. Builder tick: combat gate within 2× detect radius (autoFire=true), closest-cell target pick, build attempt for 4 s, then move on. Client: builder bots render in #FFA726 with a "B" badge on the turret base; broken-brick cells get a small red X marker. New `tests/builder_bots.js` (35 assertions across 9 cases). Frozen files: zero diff. PROTOCOL_VERSION=1. 11 files changed, +494/-12._
 - **v0.3.0-pre19** (2026-09-06) — Worms only in desert, hittable, HP bar, sand dunes — _User feedback «червей в пустыню / им хп бар / сделать чтобы убивать / дюны или повторяющуюся текстуру». `WORM_HP = 500` (was 100000); new `WORM_HIT_RADIUS_PX`, `WORM_DEATH_DROP = 5000`; new `EV.WORM_DAMAGE` + `EV.WORM_DEATH`; new `bulletsVsWorms(game)` function; `pickRandomSandCell(map, size, outsideOnly)` with `outsideOnly=true` skips in-map pool; `WormManager.killWorm` helper; `WormManager.spawn` always passes `outsideOnly: true`. Client: HP bar above worm head (green/yellow/red by ratio); sand-tan background fill before tile loop; 3 dune ripples + 3 sand-grain dots per tile-5 cell in world coords. `tests/worms.js`: case 13 rewritten (3 sub-cases — scout partial, 8-heavy-kill, shape-no-stats); case 15 added (spawn OOB). Frozen files: zero diff. 10 files changed, +326/-156._
 - **v0.3.0-pre17** (2026-09-06) — Unify ammo with inventory: U/P/T = ammo — _Fix for «ресурсы что я собираю по карте... это одно и то же». AMMO_TYPES renamed to ['uranium','plutonium','thorium']; separate `p.ammo` field REMOVED; inventory is now the ammo source. Coin pickups refill ammo directly (addToInventory). `p.inventory` starts with `AMMO_INITIAL_INVENTORY = {uranium:200, plutonium:30, thorium:1}`. Wire format drops the `ammo` field; `inventory` + `ammoType` are the source of truth. Hotkeys G/H/J still map (G=uranium=green, H=plutonium=blue, J=thorium=red). 13 files changed, +245/-223._
 - **v0.3.0-pre10c** (2026-09-04) — Phase 10c: multi-shard stress test 100 split, default N=60 — _Closes the Phase 10c deliverable from `IMPLEMENTATION_PLAN.md`: "Multi-shard stress_
@@ -284,6 +285,149 @@ on this fix commit).
 ---
 
 ## Последние релизы (полные записи)
+
+## v0.3.0-pre20 - 2026-09-06 (Builder bots + broken-brick memory + 6th bot type)
+
+User feedback: «боты-строители нужны — пусть после того как
+стенку сломали, кто-то её обратно построит». Adds a 6th bot type
+dedicated to wall repair, plus a server-side memory of recently-
+broken cells so the builders can navigate to them from anywhere
+on the map.
+
+**Builder bot (server, `src/`):**
+- New bot type `'builder'` appended to `BOT_TYPES` (now 6 entries).
+  Same 2×2 footprint as scout (rides `players[]` in the snapshot),
+  but with `color = '#FFA726'`, `hp = 300`, and a dedicated tick
+  handler in `src/ai/bot_types.js#tickBuilder`. The bot is spawned
+  by `Game.spawnBuilderBots(N)` which mirrors `Game.spawnBots(N)`
+  and is called from `Game.init()` with
+  `BUILDER_BOT_INITIAL_COUNT = 3`.
+- `tickBuilder` state machine (matches the spec):
+  1. **Combat gate** — if any non-allied player is within
+     2 × `BUILDER_BOT_DETECT_RADIUS_CELLS` (16 cells, 512 px),
+     switch to fighter mode: `autoFire = true`, aim via the
+     existing `aimAt` helper, drop the build target. Owner
+     exclusion via `p.ownerId` (builder bots from `init()` have
+     no ownerId, so the gate fires on any human).
+  2. **Target pick** — scan `game.brokenBricks[]` for the closest
+     cell within `BUILDER_BOT_DETECT_RADIUS_CELLS` (8 cells,
+     256 px). If none in range, fall back to the closest cell
+     anywhere on the map (so a builder with no nearby target
+     still walks toward the most recent kill).
+  3. **Idle patrol** — no target → set `inputFlags = 0`,
+     `buildMode = DRIVE`.
+  4. **Close to target** (within `BUILDER_BOT_TARGET_RADIUS_CELLS =
+     5` cells, 160 px) → set `builderBuilding = true`, `buildMode
+     = BUILD.WALL_NEW`, `inputMx/My` aimed at the cell centre. The
+     existing 90 ms `lastBuildAt` throttle in `player_motion.js`
+     keeps the build spam in check.
+  5. **Build complete** — after `BUILDER_BOT_BUILD_INTERVAL_MS =
+     4 s`, reset `builderBuilding` and pick the next cell.
+- `killPlayer` stamps `p.builderRespawnAt = Date.now() +
+  BUILDER_BOT_RESPAWN_COOLDOWN_MS` (60 s). The new `Game.tick`
+  step 6a loop calls `respawnBuilderBot(p)` once the cooldown
+  expires — the helper resets HP, picks a new walkable cell,
+  emits `EV.BOT_SPAWN` with `kind: 'builder_respawn'`.
+
+**Broken-brick memory (server, `src/`):**
+- New `game.brokenBricks[]` array on `Game` — `{tx, ty, x, y,
+  brokenAt}` per cell, oldest-first, capped at
+  `BROKEN_BRICK_MAX = 64`. `Game.onBrokenBrick(tx, ty, x, y)`
+  appends + trims + emits `EV.BROKEN_BRICK`.
+- `bulletsVsWalls` in `src/systems/combat.js` calls
+  `game.onBrokenBrick(...)` whenever `damageTile` returns
+  `broken: true`. The existing `EV.DAMAGE` emit now ALSO
+  carries additive `tx, ty` (pre20 clients ignore the extra
+  keys; new builder bots use them to navigate).
+- `_ageBrokenBricks()` runs in `Game.tick` step 6b, throttled
+  to once every 60 s. Filters out entries where
+  `Date.now() - brokenAt > BROKEN_BRICK_MEMORY_MS` (30 min).
+- `buildSnapshot` carries `brokenBricks: this.brokenBricks.slice()`
+  additively. Old clients ignore the field.
+
+**New constants (`src/constants.js`):**
+- `BUILDER_BOT_HP = 300`
+- `BUILDER_BOT_SPEED = 90` (px/s; the BUILDER tier is 2×2, so
+  the speed comes from `TANK_TIERS.scout.speed`; this constant
+  is kept for future per-type speed override and is exported
+  for client-side display).
+- `BUILDER_BOT_DETECT_RADIUS_CELLS = 8`
+- `BUILDER_BOT_BUILD_INTERVAL_MS = 4000`
+- `BUILDER_BOT_SCAN_RADIUS_CELLS = 15`
+- `BUILDER_BOT_TARGET_RADIUS_CELLS = 5`
+- `BROKEN_BRICK_MEMORY_MS = 30 * 60 * 1000`
+- `BROKEN_BRICK_MAX = 64`
+- `BUILDER_BOT_INITIAL_COUNT = 3`
+- `BUILDER_BOT_RESPAWN_COOLDOWN_MS = 60 * 1000`
+- `BOT_TYPE_BUILDER = 'builder'`
+- `EV.BROKEN_BRICK = 'broken_brick'` (new event sub-type)
+
+**Dispatcher (`src/ai/bot_ai.js`):**
+- `BOT_TYPES` extended: `['scout', 'fighter', 'turret', 'hauler',
+  'factory', 'builder']`.
+- `tickBotFSM` dispatches `case 'builder': tickBuilder(...)`
+  alongside the existing 5 cases. `tickBuilder` is imported
+  from `./bot_types` and re-exported from `bot_ai.js` (for
+  tests + the `src/bot.js` shim).
+
+**Client (`public/js/`):**
+- `constants.js` mirror: `BOT_TYPE_BUILDER`, `BUILDER_BOT_HP`,
+  `BUILDER_BOT_COLOR = '#FFA726'`, `BROKEN_BRICK_MEMORY_MS`,
+  `EV.BROKEN_BRICK`.
+- `tank.js`: builder bots (detected by `p.botType === 'builder'`)
+  are forced to the orange body color regardless of branch /
+  random color. A small "B" badge is drawn on the turret base
+  (sized off `r` — 2×2 scouts get a 6 px badge, 5×5 heavies
+  a 15 px badge).
+- `main.js`: `state.brokenBricks = []` initial state, the
+  snapshot handler reads `msg.brokenBricks` and stores it.
+- `world.js`: a cheap red X marker is drawn on every broken
+  cell viewport-culled (4 px arms, `rgba(255, 82, 82, 0.85)`).
+  Player can see where the builders are headed.
+
+**Tests (new + updated):**
+- `tests/builder_bots.js` (NEW, 9 cases / 35 assertions):
+  1. init spawns 3 builder bots with the expected shape.
+  2. `brokenBricks` starts empty + appears in snapshot.
+  3. `onBrokenBrick` trims at `BROKEN_BRICK_MAX` and emits the
+     new event.
+  4. `bulletsVsWalls` emits `EV.BROKEN_BRICK` + adds `tx/ty`
+     on `EV.DAMAGE` (uses the real `Game` — events are
+     filtered by surviving `kind` field because the existing
+     `emitEvent` overrides `t` with `Date.now()`).
+  5. `tickBuilder` picks a target + sets `buildMode` when in
+     range + clears after the build interval.
+  6. `_ageBrokenBricks` retires stale entries + throttle
+     (no-op on a second call within 60 s).
+  7. Combat gate: a non-allied human within 2× detect
+     switches the bot to `autoFire = true` and clears the
+     build target.
+  8. Kill + respawn cycle: `killPlayer` stamps
+     `builderRespawnAt`; the `Game.tick` respawn loop fires
+     60 s later and restores `alive = true`, `hp = 300`.
+  9. `tickBotFSM` dispatches to `tickBuilder` for `botType =
+     'builder'` and idles when there's no target.
+- `tests/bots_v2.js`: case 1(d) `bot-types-5` → `bot-types-6`
+  (the new type is added to the `BOT_TYPES` list and verified
+  at index 5); case 3 loop extended with `'builder'`; case 6
+  updated so `g.init()`-spawned builder bots don't fail the
+  `allScout` invariant — the assertion now verifies that
+  spawnBots(3) adds exactly 3 scouts without changing the
+  builder count.
+- All 15 pre-existing test suites still green.
+
+**Frozen files check** (zero diff):
+- `server.js`, `package.json`, `package-lock.json`,
+  `docs/PROTOCOL.md`. `PROTOCOL_VERSION = 1`, opcodes 1–13,
+  port 8080. The wire format is purely additive on the
+  existing events (`tx`/`ty` on `EV.DAMAGE`, new
+  `EV.BROKEN_BRICK`, new `botType` on `players[]`, new
+  `brokenBricks[]` on the snapshot). Old clients see the new
+  fields as extra JSON keys and ignore them; their existing
+  rendering continues to work.
+
+**Tag chain**: v0.3.0-pre19 → **v0.3.0-pre20** (annotated,
+on this commit).
 
 ## v0.3.0 - 2026-09-06 (RELEASE — Phase 11 finalization, tag `v0.3.0`)
 

@@ -436,6 +436,15 @@ const EV = {
   // and ignore it; pre18 clients see no WORM_DAMAGE flash but the HP
   // drop is still visible in the snapshot.
   WORM_DEATH: 'worm_death',
+  // v0.3.0-pre20: a static-map brick (tile=1) was destroyed. Emitted
+  // from `bulletsVsWalls` when `damageTile` returns broken=true.
+  // Carries the cell coords (`tx`, `ty`) + the pixel impact (`x`,
+  // `y`) so builder bots can navigate to the cell. The event is
+  // additive on the wire; pre20 clients ignore the new type but
+  // still see the existing `damage` event (which now also carries
+  // `tx`/`ty` for free — the additional fields are extra JSON keys
+  // on an existing event).
+  BROKEN_BRICK: 'broken_brick',
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -454,6 +463,29 @@ const SAND_DOT_PER_SEC = { scout: 0, light: 0, medium: 5, heavy: 20 };
 // Per TZ §8: "при критическом уроне танк «тонет»" — no inventory drop
 // (we bypass Game.killPlayer's 70/30 split, like the worm-kill path).
 const SAND_DAMAGE_SOURCE = 'sand';
+
+// ─── v0.3.0-pre20: builder bot + broken-brick memory ──────────────────
+// 6th bot type ("builder"). Responsibility: rush to any cell the
+// server records as recently destroyed (game.brokenBricks[]) and
+// place a wall (BUILD.WALL_NEW) on it. Memory retires after
+// BROKEN_BRICK_MEMORY_MS. All constants in this block are
+// ADDITIVE — PROTOCOL_VERSION stays 1; the bot is a player record
+// (rides `players[]` in the snapshot), the event is a new EV type,
+// and `tx/ty` is a new optional field on the existing EV.DAMAGE.
+const BUILDER_BOT_HP = 300;
+const BUILDER_BOT_SPEED = 90;  // px/s (slower than scout's 210; gives scouts a chase chance)
+const BUILDER_BOT_DETECT_RADIUS_CELLS = 8;       // sees broken cells within 8 cells
+const BUILDER_BOT_BUILD_INTERVAL_MS = 4000;     // 4 s between build attempts
+const BUILDER_BOT_SCAN_RADIUS_CELLS = 15;        // for "where to build"
+const BUILDER_BOT_TARGET_RADIUS_CELLS = 5;       // arrived if within 5 cells
+const BROKEN_BRICK_MEMORY_MS = 30 * 60 * 1000;   // 30 min retention
+const BROKEN_BRICK_MAX = 64;                     // cap game.brokenBricks length
+const BUILDER_BOT_INITIAL_COUNT = 3;             // spawned at game init
+const BUILDER_BOT_RESPAWN_COOLDOWN_MS = 60 * 1000; // 60 s after death
+// New bot type — appended to BOT_TYPES (the runtime array is in
+// src/ai/bot_ai.js:63, not here). Exported as a string so tests and
+// the client can reference the canonical name.
+const BOT_TYPE_BUILDER = 'builder';
 
 // Input flags (bitmask)
 const INPUT = {
@@ -536,5 +568,12 @@ module.exports = {
   TILE_SAND, WORM_DAMAGE_SOURCE,
   // Phase 9 (additive — sand speed penalty + sand DOT)
   SAND_SPEED_MULT, SAND_DOT_PER_SEC, SAND_DAMAGE_SOURCE,
+  // v0.3.0-pre20 (additive — 6th bot type + broken-brick memory)
+  BUILDER_BOT_HP, BUILDER_BOT_SPEED,
+  BUILDER_BOT_DETECT_RADIUS_CELLS, BUILDER_BOT_BUILD_INTERVAL_MS,
+  BUILDER_BOT_SCAN_RADIUS_CELLS, BUILDER_BOT_TARGET_RADIUS_CELLS,
+  BROKEN_BRICK_MEMORY_MS, BROKEN_BRICK_MAX,
+  BUILDER_BOT_INITIAL_COUNT, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
+  BOT_TYPE_BUILDER,
   OP, EV, INPUT, BUILD,
 };
