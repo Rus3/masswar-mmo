@@ -1,5 +1,164 @@
 # Changelog
 
+## v0.3.0-pre19 - 2026-09-06 (Worms only in desert, hittable, HP bar, sand dunes)
+
+User feedback after v0.3.0-pre18: four issues with the worm
+zone and the desert decoration.
+
+1. **«черви в пустыне должны быть, не на твёрдой земле»** —
+   worms spawn only in the OOB desert (the sand plane outside
+   the 125×93 hard-ground zone). The in-map sand pool is
+   reserved for tank play.
+2. **«им хп бар нужен»** — worms now render a thin colour-coded
+   HP bar above the head (green ≥ 0.5, yellow ≥ 0.25, red < 0.25).
+3. **«сделай чтобы их можно было убивать»** — drops the pre8
+   "IMMORTAL" autonomous decision. Worms are now regular killable
+   mobs (500 HP, regular Number). Bullet damage → kill at hp <= 0
+   → 5 000-coin pile + `EV.WORM_DEATH` event + stats.kills bump
+   (only if the killing bullet's owner is a real player id in
+   `game.players`; shape bullets `b.owner === -1` don't count).
+4. **«укрась пустыню, дюны или что-то, повторяющуюся текстуру
+   чтобы было видно движение танка»** — sand tile 5 now renders
+   diagonal dune ripples + sand-grain dots tied to WORLD
+   coordinates (deterministic per-tile seed), so the pattern
+   stays glued to the world and the tank's motion reads as the
+   tank travelling over the dunes. Sand-tan background fill
+   covers the entire viewport (OOB + in-map sand) before the
+   tile loop.
+
+**Worm changes (server):**
+- `src/constants.js`:
+  - `WORM_HP = 500` (was `100000` — regular Number, not BigInt;
+    a single mobile entity, the design budget stays small).
+  - New `WORM_HIT_RADIUS_PX = WORM_SIZE_CELLS * TILE * 0.55`
+    (≈ 70.4 px) — bullet-vs-worm collision radius, mirrors the
+    client's head visual radius.
+  - New `WORM_DEATH_DROP = 5000` — coin pile dropped on worm
+    death (half the 30 000 active-worm 5-min cycle).
+  - New `EV.WORM_DAMAGE = 'worm_damage'` — bullet hit a worm
+    (per-hit event, drives the client's HP-bar flash).
+  - New `EV.WORM_DEATH = 'worm_death'` — worm was killed
+    (separate from the existing `EV.WORM_KILL` which is
+    "worm killed a tank"). Both events are wire-compatible
+    add-ons; pre19 clients ignore the new types.
+- `src/world.js#pickRandomSandCell`: new `outsideOnly = false`
+  parameter. When `true`, skip the in-map sand pool step
+  entirely and go straight to the OOB angle/distance fallback.
+  The 2-arg signature (map, size) is preserved for backward
+  compatibility.
+- `src/worm.js`:
+  - Docblock rewritten: pre8 "IMMORTAL" header replaced with
+    pre19 "HITTABLE" header explaining the new behaviour,
+    drop-on-death rule, and the Number-vs-BigInt rationale.
+  - `WormManager.spawn` now passes `outsideOnly: true` to
+    `pickRandomSandCell` — worms spawn only in the OOB desert.
+  - New `WormManager.killWorm(game, w, killerId)`: removes
+    the worm from `this.worms` (idempotent), drops a
+    `WORM_DEATH_DROP` coin pile at the worm's position, emits
+    `EV.WORM_DEATH` with `wormId + killerId`, and bumps
+    `game.stats.kills` only if `killerId` is a real player id
+    in `game.players`.
+- `src/systems/combat.js`:
+  - New `bulletsVsWorms(game)` function, mirrors the
+    `bulletsVsPlayers` structure (one bullet hits one worm
+    per tick, `break` on first hit). Iterates bullets
+    backwards, intersect with each worm via the head's
+    visual radius, hit on `dx*dx + dy*dy < r*r`. Pierce
+    still applies: `b.hp--` and splice on `b.hp <= 0`
+    (BULLET_HP_DEFAULT=1 → scout bullets stop on first
+    worm contact). For damage: `worm.hp -= b.dmg` (ammo
+    multiplier is already on `b.dmg` — thorium 10× one-shots
+    any worm). Emits `EV.WORM_DAMAGE` per hit. If
+    `worm.hp <= 0` after damage, delegates to
+    `WormManager.killWorm`. Exported alongside the existing
+    combat helpers.
+- `src/game.js#tick`: imports `bulletsVsWorms` and calls it
+  right after `bulletsVsPlayers` in the combat step. Order
+  matters: a bullet that hits a player on the same tick
+  doesn't double-hit a worm behind them. The worm AI tick
+  comment was updated to note that bullets are now
+  bullet-vs-worms-active and no longer bullet-immune.
+
+**Client changes:**
+- `public/js/constants.js`:
+  - New `EV.WORM_DAMAGE` and `EV.WORM_DEATH` (mirror of
+    server, used by future event-fx code).
+  - New `WORM_HP = 500`, `WORM_SIZE_CELLS = 4`,
+    `WORM_RADIUS_PX = (WORM_SIZE_CELLS * TILE) / 2`
+    (server-authoritative; client uses these only for the
+    HP-bar ratio + head size).
+- `public/js/worm.js#drawOneWorm`:
+  - Imports `WORM_HP` from `./constants.js`.
+  - New HP bar: `width = headR * 2.4`, `height = 4 px` in
+    world space, positioned centered horizontally on the
+    head, vertically `sy - headR * 1.6` (above the head).
+    Background: `rgba(0,0,0,0.5)`. Fill: `green (#66bb6a)
+    ratio >= 0.5`, `yellow (#fdd835) ratio >= 0.25`,
+    `red (#ef5350) ratio < 0.25`. At full HP (ratio === 1)
+    only the dark frame is drawn — the green fill would
+    just hide the brown head. Bar goes LAST (on top of
+    head/body/eye/shadow/cooldown-ring).
+- `public/js/world.js#drawWorld`:
+  - Background fill BEFORE the main tile loop:
+    `ctx.fillStyle = '#d2b48c'; ctx.fillRect(0, 0, camera.viewW, camera.viewH);`
+    — covers the OOB region with sand tan. The main
+    renderer also pre-fills the screen with the same hex
+    (in public/js/render.js#draw, outside the worldScale
+    block) so the entire viewport is sand at 0.5× zoom.
+    The fill here is a defense-in-depth that keeps
+    drawWorld consistent when called standalone.
+  - Tile-5 branch: 3 diagonal ripple lines + 3 sand-grain
+    dots, tied to WORLD coordinates (`tx * TILE` /
+    `ty * TILE` — not the camera-shifted `sx`/`sy` — so
+    the lines stay glued to the world and the tank's
+    motion reads as the tank travelling over the dunes).
+    Deterministic per-tile seed `(tx * 31 + ty * 17) & 0xff`
+    so the pattern is stable across redraws. Ripple stroke
+    `rgba(150, 100, 50, 0.18) 1px`; grain dots
+    `rgba(120, 80, 40, 0.30) 1x1`.
+
+**Tests (rewritten):**
+- `tests/worms.js`: 15 cases / 19 assertions (was 14 / 17).
+  - Case 13 rewritten: was "bullet immunity" (pre8
+    autonomous decision), now "bullet damage (pre19
+    hittable)". Three sub-cases:
+    - 13a: one scout bullet (~40 dmg) on a 500-HP worm
+      reduces `w.hp` below `WORM_HP` but doesn't kill.
+      Worm stays in the map.
+    - 13b: 8 heavy bullets (~70 dmg each = 560 total) on
+      a 500-HP worm kill it. Verifies `g.worms.worms.size === 0`,
+      the WORM_DEATH event is emitted with the killing
+      player id, `game.stats.kills` is bumped by 1, and a
+      5000-coin pile is dropped.
+    - 13c: shape bullet (`b.owner === -1`) kills the worm
+      but does NOT increment `game.stats.kills`.
+  - Case 14 unchanged structurally; the test name
+    `snap-worm-hp-100k` was renamed to `snap-worm-hp-max`
+    (the new WORM_HP value is 500, the assertion is just
+    `w0.hp === WORM_HP` which still passes).
+  - Case 15 NEW: "spawn outsideOnly (OOB desert)".
+    Verifies ALL spawned worms are outside the
+    `[0, TILES_X) × [0, TILES_Y)` hard-ground zone, both
+    for 3-worm and 10-worm spawns.
+- All other 10 unit suites (`grid`, `branches`, `tiers`,
+  `combat`, `world_bounds`, `buildings`, `doors`, `walls`,
+  `motion_smoke`, plus the rewritten `worms`) still green.
+
+**Frozen files check** (zero diff):
+- `server.js`, `package.json`, `package-lock.json`,
+  `docs/PROTOCOL.md`. `PROTOCOL_VERSION=1`, opcodes
+  1–13, port 8080. The two new event types
+  (`EV.WORM_DAMAGE`, `EV.WORM_DEATH`) are additive — old
+  clients see the new event types and ignore them; the
+  snapshot's existing `worms[].hp` field already carried
+  enough info to render the HP bar without server-side
+  changes (the new `WORM_HP = 500` is the only HP-related
+  wire change, and that's a constant the client mirrors).
+
+**Tag chain**: v0.3.0-pre17 → **v0.3.0-pre19** (annotated,
+on this fix commit). pre18 was a single-file muzzle-flash
+fix with no tag.
+
 ## v0.3.0-pre17 - 2026-09-06 (Unify ammo with inventory: U/P/T = ammo)
 
 User feedback after v0.3.0-pre16: the resources (U/P/T) the
@@ -92,6 +251,7 @@ on this fix commit).
 
 > Полные записи — только для последних 5 релизов ниже. Старые — одной строкой. Детали по коммитам: `git log --oneline`.
 
+- **v0.3.0-pre19** (2026-09-06) — Worms only in desert, hittable, HP bar, sand dunes — _User feedback «червей в пустыню / им хп бар / сделать чтобы убивать / дюны или повторяющуюся текстуру». `WORM_HP = 500` (was 100000); new `WORM_HIT_RADIUS_PX`, `WORM_DEATH_DROP = 5000`; new `EV.WORM_DAMAGE` + `EV.WORM_DEATH`; new `bulletsVsWorms(game)` function; `pickRandomSandCell(map, size, outsideOnly)` with `outsideOnly=true` skips in-map pool; `WormManager.killWorm` helper; `WormManager.spawn` always passes `outsideOnly: true`. Client: HP bar above worm head (green/yellow/red by ratio); sand-tan background fill before tile loop; 3 dune ripples + 3 sand-grain dots per tile-5 cell in world coords. `tests/worms.js`: case 13 rewritten (3 sub-cases — scout partial, 8-heavy-kill, shape-no-stats); case 15 added (spawn OOB). Frozen files: zero diff. 10 files changed, +326/-156._
 - **v0.3.0-pre17** (2026-09-06) — Unify ammo with inventory: U/P/T = ammo — _Fix for «ресурсы что я собираю по карте... это одно и то же». AMMO_TYPES renamed to ['uranium','plutonium','thorium']; separate `p.ammo` field REMOVED; inventory is now the ammo source. Coin pickups refill ammo directly (addToInventory). `p.inventory` starts with `AMMO_INITIAL_INVENTORY = {uranium:200, plutonium:30, thorium:1}`. Wire format drops the `ammo` field; `inventory` + `ammoType` are the source of truth. Hotkeys G/H/J still map (G=uranium=green, H=plutonium=blue, J=thorium=red). 13 files changed, +245/-223._
 - **v0.3.0-pre10c** (2026-09-04) — Phase 10c: multi-shard stress test 100 split, default N=60 — _Closes the Phase 10c deliverable from `IMPLEMENTATION_PLAN.md`: "Multi-shard stress_
 - **v0.3.0-pre12** (2026-09-05) — Base walls passable: «выехать с базы» — _User-feedback after v0.3.0-pre11: «базовая локация есть флаг стены аокруг этой локации должны быть дверями котрые открыты для игрока который наедете на флаг». T…_

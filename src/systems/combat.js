@@ -3,6 +3,7 @@
 const {
   WORLD_W, WORLD_H, TILE, BRICK_HP,
   MINE_RADIUS_DMG, MINE_DMG, BULLET_SPEED,
+  WORM_HIT_RADIUS_PX,
   EV,
 } = require('../constants');
 const { stepBullet } = require('../bullet');
@@ -165,4 +166,62 @@ function tickMines(game) {
   }
 }
 
-module.exports = { stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines };
+// 5. v0.3.0-pre19: Bullet vs worms (hittable, was "bullet-immune" pre8).
+// Mirrors the structure of bulletsVsPlayers: iterate bullets backwards,
+// intersect with each worm via the head's visual radius, hit on
+// (dx*dx + dy*dy < r*r). One bullet hits at most one worm per tick —
+// the inner worm loop `break`s on first hit (matching bulletsVsPlayers'
+// `hit = p; break`).
+//
+//   - Damage: `worm.hp -= b.dmg` (the bullet's tier+ammo damage; for
+//     thorium that's 10× the tier base — enough to one-shot a 500-HP
+//     worm with a single hit from any tier).
+//   - Pierce: `b.hp--` and splice on `b.hp <= 0`. BULLET_HP_DEFAULT=1
+//     in pre13 means player-fired bullets stop on the first worm —
+//     they don't fly through and hit a player behind the worm.
+//   - Event: EV.WORM_DAMAGE per hit (for the client flash).
+//   - Death: if worm.hp <= 0, delegate to `WormManager.killWorm`
+//     which removes the entity, drops WORM_DEATH_DROP coins at
+//     the worm's position, emits EV.WORM_DEATH, and bumps
+//     game.stats.kills if the killer is a real player id.
+//
+// Called from Game.tick AFTER bulletsVsPlayers — order matters so a
+// bullet that hits a player on the same tick doesn't double-hit a
+// worm behind them.
+function bulletsVsWorms(game) {
+  if (!game || !game.worms || !game.worms.worms || game.worms.worms.size === 0) return;
+  if (!game.bullets || game.bullets.length === 0) return;
+  const r2 = WORM_HIT_RADIUS_PX * WORM_HIT_RADIUS_PX;
+  for (let i = game.bullets.length - 1; i >= 0; i--) {
+    const b = game.bullets[i];
+    let hit = null;
+    for (const w of game.worms.worms.values()) {
+      const dx = w.x - b.x, dy = w.y - b.y;
+      if (dx * dx + dy * dy < r2) { hit = w; break; }
+    }
+    if (!hit) continue;
+    // Apply damage. The bullet's `dmg` already includes the ammo
+    // multiplier (e.g. thorium 10×), so a single thorium shot
+    // drops a 500-HP worm in one hit.
+    hit.hp -= b.dmg;
+    b.hp--;
+    if (b.hp <= 0) game.bullets.splice(i, 1);
+    if (game.emitEvent) {
+      game.emitEvent({
+        t: EV.WORM_DAMAGE,
+        wormId: hit.id,
+        by: b.owner,
+        dmg: b.dmg,
+        x: Math.round(b.x), y: Math.round(b.y),
+      });
+    }
+    if (hit.hp <= 0) {
+      // Hand off the death work to WormManager — it owns the map
+      // and the coin-drop / event / stats semantics. killerId is
+      // the bullet's owner (a player id, a bot id, or -1).
+      game.worms.killWorm(game, hit, b.owner);
+    }
+  }
+}
+
+module.exports = { stepBullets, bulletsVsWalls, bulletsVsPlayers, bulletsVsWorms, tickMines };

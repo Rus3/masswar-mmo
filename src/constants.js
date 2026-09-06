@@ -324,23 +324,36 @@ const RESPAWN_MASS = 50;        // respawn mass
 // path stamps p.respawnAt = Date.now() + RESPAWN_DELAY_MS; the next
 // tick that finds Date.now() >= p.respawnAt calls actualRespawn().
 // ─── Phase 8: Worms (TZ v0.6 §9) ──────────────────────────────────────
-// Dune-style sand worms. 2-5 per island, spawn only on sand cells, immune
-// to player bullets, contact = instant tank death, and a periodic 30k
-// resource drop while they've actually been killing. Worms are IMMORTAL
-// in v0.3.0 (autonomous decision — see src/worm.js docblock); the
-// "5 min respawn" semantics of the TZ is reinterpreted as a per-worm
-// drop cooldown. HP is a regular Number (100 000 fits well under 2^53).
+// Dune-style sand worms. 2-5 per island, spawn only in the OOB desert
+// (the sand plane outside the hard-ground zone — see pre14/19 history),
+// bullet-hittable (500 HP, see pre19), contact = instant tank death, and
+// a periodic 30k resource drop while they've actually been killing
+// (5-minute cooldown per worm). HP is a regular Number (500 fits well
+// under 2^53 — we keep it as Number rather than BigInt because the worm
+// is a single mobile entity and the design budget for it stays small).
+// v0.3.0-pre19: dropped the pre8 "IMMORTAL" autonomous decision — worms
+// now take bullet damage, drop a 5k coin pile on death, and a player
+// kill increments game.stats.kills (bot / shape-bullet kills are also
+// counted as long as b.owner is a player id in game.players).
 const WORM_COUNT_MIN = 2;
 const WORM_COUNT_MAX = 5;
 const WORM_COUNT_DEFAULT = 3;
-const WORM_HP = 100000;
+const WORM_HP = 500;
 const WORM_SIZE_CELLS = 4;            // 4×4 cell footprint, scout-sized
 const WORM_RADIUS_PX = (WORM_SIZE_CELLS * TILE) / 2;  // 64 px
+// v0.3.0-pre19: bullet-vs-worm collision radius. Mirrors the head
+// visual radius in the client renderer (headR = WORM_SIZE_CELLS * TILE
+// * 0.55). Used by bulletsVsWorms in src/systems/combat.js.
+const WORM_HIT_RADIUS_PX = WORM_SIZE_CELLS * TILE * 0.55;
 const WORM_SPEED_CELLS_PER_SEC = 4;
 const WORM_DETECTION_RADIUS_CELLS = 15;
 const WORM_TARGET_SWITCH_INTERVAL_MS = 500;
-const WORM_DROP_AMOUNT = 30000;
+const WORM_DROP_AMOUNT = 30000;       // 5-min active-worm drop
 const WORM_DROP_COOLDOWN_MS = 5 * 60 * 1000;  // 5 minutes
+// v0.3.0-pre19: smaller loot pile dropped on worm death. Half of
+// WORM_DROP_AMOUNT — a killable worm is more frequent than a
+// 5-min active cycle, so each payout is smaller.
+const WORM_DEATH_DROP = 5000;
 // Sand tile id (Phase 8). NOTE: the TZ v0.6 §3.4 table says sand=tile 2,
 // but the v0.3.0 procedural map predates sand and uses 1=brick/2=steel/
 // 3=water/4=tree. The 99%-sand / 1%-ground map regen is a Phase 11 task
@@ -411,6 +424,18 @@ const EV = {
   // arrive in the regular items[] snapshot — this event is purely a
   // notification so the client doesn't have to diff the items array.
   WORM_KILL: 'worm_kill',
+  // v0.3.0-pre19: bullet hit a worm (no kill yet). Carries wormId +
+  // by (the bullet's owner) + dmg. Emitted on every hit so the client
+  // can flash the worm's HP bar / play a hit SFX. The HP drop itself
+  // is observable on the next snapshot via the worms[] array.
+  WORM_DAMAGE: 'worm_damage',
+  // v0.3.0-pre19: worm was killed (HP <= 0). Separate from WORM_KILL
+  // which is "worm killed a tank" — the kind/fields are different
+  // (WORM_DEATH carries killerId, WORM_KILL carries victimId). Both
+  // are wire-compatible add-ons: pre19 clients see the new event type
+  // and ignore it; pre18 clients see no WORM_DAMAGE flash but the HP
+  // drop is still visible in the snapshot.
+  WORM_DEATH: 'worm_death',
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -504,9 +529,10 @@ module.exports = {
   COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
   // Phase 8 (additive — worms)
   WORM_COUNT_MIN, WORM_COUNT_MAX, WORM_COUNT_DEFAULT, WORM_HP,
-  WORM_SIZE_CELLS, WORM_RADIUS_PX,
+  WORM_SIZE_CELLS, WORM_RADIUS_PX, WORM_HIT_RADIUS_PX,
   WORM_SPEED_CELLS_PER_SEC, WORM_DETECTION_RADIUS_CELLS,
   WORM_TARGET_SWITCH_INTERVAL_MS, WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
+  WORM_DEATH_DROP,
   TILE_SAND, WORM_DAMAGE_SOURCE,
   // Phase 9 (additive — sand speed penalty + sand DOT)
   SAND_SPEED_MULT, SAND_DOT_PER_SEC, SAND_DAMAGE_SOURCE,

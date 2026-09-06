@@ -82,6 +82,17 @@ export function drawWorld(ctx, camera, state) {
   const maxTx = Math.min(m.tilesX - 1, Math.ceil((camera.x + camera.viewW) / TILE) + 1);
   const minTy = Math.max(0, Math.floor(camera.y / TILE) - 1);
   const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
+  // v0.3.0-pre19: sand-tan background fill BEFORE the main tile loop.
+  // Covers the OOB region (anywhere outside the hard-ground zone) with
+  // the same sand tan as the in-map tile-5 cells, so the entire viewport
+  // is a single seamless sand colour underneath the overdraw of bricks /
+  // steel / water / trees / hard ground. The main renderer ALSO pre-
+  // fills the screen with this same hex in public/js/render.js#draw
+  // (outside the worldScale block, so it covers the full screen even
+  // at 0.5× zoom); the fill here is a defense-in-depth that keeps
+  // drawWorld consistent when called standalone (no pre-fill).
+  ctx.fillStyle = '#d2b48c';
+  ctx.fillRect(0, 0, camera.viewW, camera.viewH);
   // v0.3.0-pre13 user-feedback: «взаимодействие стен и пуль поправь.
   // стены должны повреждаться и разрушаться визуально. пули сквозь
   // стены пролетать не должны». The local map is built from seed and
@@ -152,9 +163,34 @@ export function drawWorld(ctx, camera, state) {
         ctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
         ctx.fill();
       } else if (t === 5) {
-        // v0.3.0-pre14: sand (in-map cells) — no detail, just the
-        // tan background colour. Distinct from hard-ground (saddle
-        // brown hatch) and from the dynamic entities that draw on top.
+        // v0.3.0-pre19: sand dunes. Diagonal ripple lines + sand-grain
+        // dots, tied to WORLD coordinates (tx, ty) — not the camera-
+        // shifted (sx, sy) — so when the camera lerps, the lines stay
+        // glued to the world and the tank's motion reads as the tank
+        // travelling over the dunes (instead of the pattern sliding
+        // under a static tank). The deterministic per-tile seed
+        // (tx * 31 + ty * 17) keeps the pattern stable across redraws.
+        const seed = (tx * 31 + ty * 17) & 0xff;
+        // 3 diagonal ripple lines.
+        ctx.strokeStyle = 'rgba(150, 100, 50, 0.18)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 3; i++) {
+          const yOff = ((i * 10 + (seed & 0x7)) % TILE) | 0;
+          const xOff = (((seed >> i) & 0x3)) | 0;
+          const x0 = tx * TILE + xOff - camera.x;
+          const y0 = ty * TILE + yOff - camera.y;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0 + 12, y0 - 4);
+          ctx.stroke();
+        }
+        // 3 sand-grain dots at deterministic offsets.
+        ctx.fillStyle = 'rgba(120, 80, 40, 0.30)';
+        for (let i = 0; i < 3; i++) {
+          const px = tx * TILE + ((seed >> (i * 3)) & 0x1f) - camera.x;
+          const py = ty * TILE + ((seed >> (i * 3 + 5)) & 0x1f) - camera.y;
+          ctx.fillRect(px, py, 1, 1);
+        }
       }
     }
   }

@@ -4,8 +4,10 @@
 // and tests/death.js — pass/fail assertions, exit 0 on PASS, plain
 // Node, no test framework.
 //
-// Coverage (14 cases / 17 assertions):
-//   1. spawn(3, world) creates 3 worms, all on sand
+// Coverage (15 cases / 19 assertions):
+//   1. spawn(3, world) creates 3 worms, all on sand (in-map OR OOB —
+//      pre19 made spawn always OOB, so case 1-3 still passes via
+//      isSandCell returning true for OOB cells)
 //   2. no worm is on a building / tank / water / ground (tile=0)
 //   3. spawn count respects available sand cells
 //   4. tick with no tanks → lastTarget === null
@@ -17,14 +19,18 @@
 //  10. tick no-drop: now < nextDropAt → no coins, timer unchanged
 //  11. tick no-drop no-kills: killsThisCycle === 0 → no coins (lazy worm)
 //  12. sand boundary: worm does NOT step onto land tile (tile=0)
-//  13. bullet immunity: bulletsVsPlayers with 1 bullet through worm →
-//      worm.hp === 100000, tank untouched
+//  13. v0.3.0-pre19: bullets HIT worms. One scout bullet (~40 dmg) on
+//      a 500-HP worm reduces w.hp below WORM_HP but doesn't kill.
+//      Eight heavy bullets (~70 dmg each = 560 total) kill a 500-HP
+//      worm and remove it from the map.
 //  14. snapshot: game.buildSnapshot() contains worms array with fields
+//  15. v0.3.0-pre19: spawn places ALL worms OOB (outside the 125×93
+//      hard-ground zone). The in-map sand pool is reserved for tank play.
 
 const {
   TILE, GRID, TILES_X, TILES_Y,
-  WORM_HP, WORM_SIZE_CELLS, WORM_RADIUS_PX,
-  WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
+  WORM_HP, WORM_SIZE_CELLS, WORM_RADIUS_PX, WORM_HIT_RADIUS_PX,
+  WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS, WORM_DEATH_DROP,
   WORM_DAMAGE_SOURCE, TILE_SAND,
   WORM_DETECTION_RADIUS_CELLS,
   WORM_TARGET_SWITCH_INTERVAL_MS,
@@ -34,7 +40,7 @@ const { buildInitialMap, applySandLayer, isSandCell, findCellsByType } = require
 const { Game } = require('../src/game');
 const { makePlayer } = require('../src/player');
 const { WormManager, makeWorm } = require('../src/worm');
-const { bulletsVsPlayers, stepBullets } = require('../src/systems/combat');
+const { bulletsVsPlayers, bulletsVsWorms, stepBullets } = require('../src/systems/combat');
 const { makeBullet } = require('../src/bullet');
 
 let exitCode = 0;
@@ -320,43 +326,149 @@ function caseSandBoundary() {
     `worm tx=${tx} > 10 (sand patch ends at x=10)`);
 }
 
-// ── Case 13: bullet immunity ────────────────────────────────────────
-function caseBulletImmunity() {
-  console.log('[worms] case 13: bullet immunity');
-  // Build a game with a worm at (50, 50) and a bullet at (10, 10)
-  // travelling east toward the worm. After stepBullets + bulletsVsPlayers,
-  // the worm's HP must still be 100 000 and the bullet must continue
-  // past the worm without dealing damage to a (hypothetical) tank.
-  const world = makeSandPatchMap();
-  // Widen the sand patch for this case so the worm has room to stand.
-  for (let y = 45; y <= 55; y++) {
-    for (let x = 45; x <= 55; x++) {
-      world.tiles[y * TILES_X + x] = TILE_SAND;
+// ── Case 13: v0.3.0-pre19 — bullets HIT worms (was "bullet immunity" pre8) ─
+function caseBulletDamage() {
+  console.log('[worms] case 13: bullet damage (pre19 hittable)');
+  // (13a) One scout bullet (~40 dmg) on a 500-HP worm reduces w.hp
+  //       below WORM_HP but doesn't kill. The worm stays in the map.
+  {
+    const world = makeSandPatchMap();
+    // Widen the sand patch.
+    for (let y = 45; y <= 55; y++) {
+      for (let x = 45; x <= 55; x++) {
+        world.tiles[y * TILES_X + x] = TILE_SAND;
+      }
     }
+    const g = makeFakeGame(world);
+    const w = makeWorm(50 * TILE + TILE/2, 50 * TILE + TILE/2);
+    // Register under the worm's own id — killWorm looks the worm up
+    // by w.id, not by a caller-supplied key. (Cases 7-8 use arbitrary
+    // keys because they never call killWorm; we don't have that
+    // luxury here.)
+    g.worms.worms.set(w.id, w);
+    // Bullet 10 cells west of the worm, moving east. dmg=40 (scout
+    // base). hp=100 (test artifact — the bullet pierces walls), so
+    // the worm takes the hit but the bullet doesn't die on it. We
+    // only assert the worm took damage, not the bullet's fate.
+    const b = makeBullet(
+      { id: -1, color: '#fff' },
+      40 * TILE + TILE/2, 50 * TILE + TILE/2, 0, 40, 100, 1000
+    );
+    b.owner = -1;  // shape-bullet owner; doesn't count toward stats.kills
+    g.bullets.push(b);
+    // Run enough ticks to let the bullet cover ~320 px.
+    // BULLET_SPEED=520 px/s × 0.1 s = 52 px/tick; 320 / 52 ≈ 6.2 ticks.
+    for (let i = 0; i < 20; i++) {
+      stepBullets(g, 0.1);
+      bulletsVsPlayers(g);
+      bulletsVsWorms(g);
+    }
+    // The worm must have taken damage.
+    check(w.hp < WORM_HP, 'bullet-damage-worm-took-damage',
+      `worm.hp=${w.hp}, expected < ${WORM_HP}`);
+    // One scout bullet (~40 dmg) on 500 HP must NOT kill the worm.
+    check(w.hp > 0, 'bullet-damage-worm-survives-scout',
+      `worm.hp=${w.hp}, expected > 0 (one scout bullet ~= 40 dmg vs 500 HP)`);
+    // The worm is still in the manager's map.
+    check(g.worms.worms.has(13), 'bullet-damage-worm-still-alive',
+      `worm 13 was removed from the map (hp=${w.hp})`);
   }
-  const g = makeFakeGame(world);
-  const w = makeWorm(50 * TILE + TILE/2, 50 * TILE + TILE/2);
-  g.worms.worms.set(13, w);
-  // Add a player who's standing on the OTHER side of the worm (so
-  // the bullet, if it passed through the worm, would hit the player).
-  const p = makePlayer('P13', null);
-  snapPlayer(p, 60, 50);  // 10 cells east of the worm
-  g.players.set(p.id, p);
-  // Add a bullet 10 cells west of the worm, moving east at default speed.
-  const b = makeBullet(p, 40 * TILE + TILE/2, 50 * TILE + TILE/2, 0, 40, 100, 1000);
-  b.owner = p.id;
-  g.bullets.push(b);
-  // Run a few combat ticks.
-  for (let i = 0; i < 20; i++) {
-    stepBullets(g, 0.1);
-    bulletsVsPlayers(g);
+  // (13b) Eight heavy bullets (~70 dmg each = 560 total) on a 500-HP
+  //       worm kill it. Verify the worm is removed from the map and
+  //       a WORM_DEATH event was emitted with the killing player id.
+  {
+    const world = makeSandPatchMap();
+    for (let y = 45; y <= 55; y++) {
+      for (let x = 45; x <= 55; x++) {
+        world.tiles[y * TILES_X + x] = TILE_SAND;
+      }
+    }
+    const g = makeFakeGame(world);
+    const w = makeWorm(50 * TILE + TILE/2, 50 * TILE + TILE/2);
+    g.worms.worms.set(w.id, w);
+    // Place 8 heavy bullets (dmg=70) in a ring around the worm. Each
+    // bullet points TOWARD the worm so it converges in a few ticks.
+    // hp=1 (one pierce) so each bullet dies on its single contact —
+    // we don't want a single bullet to deliver multiple damage
+    // events. Make each one a separate hit. Use owner = a real
+    // player id (so game.stats.kills increments on death).
+    const fakePlayerId = 999;
+    g.players.set(fakePlayerId, {
+      id: fakePlayerId, alive: true, name: 'Killer13', bot: false,
+    });
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      // Start 100 px from the worm (just outside WORM_HIT_RADIUS_PX
+      // ≈ 70 px), aim inward.
+      const bx = w.x + Math.cos(angle) * 100;
+      const by = w.y + Math.sin(angle) * 100;
+      const b = makeBullet(
+        { id: fakePlayerId, color: '#fff' },
+        bx, by, angle + Math.PI, 70, 1, 1000
+      );
+      b.owner = fakePlayerId;
+      g.bullets.push(b);
+    }
+    // Step until the bullets converge. 100 px → 30 px (WORM_HIT_RADIUS)
+    // is 70 px at 52 px/tick = ~2 ticks. Run plenty to be safe.
+    for (let i = 0; i < 10; i++) {
+      stepBullets(g, 0.1);
+      bulletsVsPlayers(g);
+      bulletsVsWorms(g);
+      // If the worm was killed, the map is now empty — early exit.
+      if (g.worms.worms.size === 0) break;
+    }
+    // The worm should be dead.
+    check(g.worms.worms.size === 0, 'heavy-bullets-kill-worm',
+      `expected worms map size 0, got ${g.worms.worms.size}`);
+    // A WORM_DEATH event was emitted with the killer's id.
+    const events = g.drainEvents ? g.drainEvents() : (g._events || []);
+    const deathEv = events.find(e => e.t === 'worm_death');
+    check(!!deathEv, 'heavy-bullets-emit-worm-death-event',
+      `no WORM_DEATH event in ${events.length} events`);
+    if (deathEv) {
+      check(deathEv.killerId === fakePlayerId, 'heavy-bullets-death-carries-killer',
+        `WORM_DEATH.killerId=${deathEv.killerId}, expected ${fakePlayerId}`);
+    }
+    // Stats.kills incremented by 1 (single worm killed by a real player).
+    check(g.stats.kills === 1, 'heavy-bullets-stats-kills-bumped',
+      `game.stats.kills=${g.stats.kills}, expected 1`);
+    // A coin pile was dropped.
+    const totalCoins = g.items.reduce((s, c) => s + (c.denom || 0), 0);
+    check(totalCoins >= WORM_DEATH_DROP, 'heavy-bullets-coins-dropped',
+      `dropped ${totalCoins} coins, expected >= ${WORM_DEATH_DROP}`);
   }
-  // The worm's HP must be untouched.
-  check(w.hp === WORM_HP, 'bullet-immunity-worm-hp',
-    `worm.hp=${w.hp}, expected ${WORM_HP}`);
-  // The player should still be alive (the bullet never reached it
-  // because it passed through the worm and went OOB or kept going).
-  // The key invariant: the worm was never damaged.
+  // (13c) Shape bullets (b.owner === -1) kill the worm but DON'T
+  //       increment stats.kills. The death event still fires (so
+  //       the client sees the death), but the shape-bullet is not
+  //       a "player kill" by the spec.
+  {
+    const world = makeSandPatchMap();
+    for (let y = 45; y <= 55; y++) {
+      for (let x = 45; x <= 55; x++) {
+        world.tiles[y * TILES_X + x] = TILE_SAND;
+      }
+    }
+    const g = makeFakeGame(world);
+    const w = makeWorm(50 * TILE + TILE/2, 50 * TILE + TILE/2);
+    g.worms.worms.set(w.id, w);
+    // One thorium-tier bullet (dmg=700) to one-shot the worm. owner=-1
+    // → shape bullet. game.players is empty (no real shooter).
+    const b = makeBullet(
+      { id: -1, color: '#fff' },
+      w.x - 100, w.y, 0, 700, 1, 1000
+    );
+    b.owner = -1;
+    g.bullets.push(b);
+    for (let i = 0; i < 10; i++) {
+      stepBullets(g, 0.1);
+      bulletsVsWorms(g);
+    }
+    check(g.worms.worms.size === 0, 'shape-bullet-kills-worm',
+      `expected worms map size 0, got ${g.worms.worms.size}`);
+    check(g.stats.kills === 0, 'shape-bullet-no-stats-kills',
+      `game.stats.kills=${g.stats.kills}, expected 0 (owner === -1)`);
+  }
 }
 
 // ── Case 14: snapshot ───────────────────────────────────────────────
@@ -383,10 +495,66 @@ function caseSnapshot() {
     if (w0[f] === undefined) { allFields = false; break; }
   }
   check(allFields, 'snap-worm-fields', `missing fields on ${JSON.stringify(w0)}`);
-  check(w0.hp === WORM_HP, 'snap-worm-hp-100k',
+  check(w0.hp === WORM_HP, 'snap-worm-hp-max',
     `snap worm hp=${w0.hp}, expected ${WORM_HP}`);
   check(w0.size === WORM_SIZE_CELLS, 'snap-worm-size',
     `snap worm size=${w0.size}, expected ${WORM_SIZE_CELLS}`);
+}
+
+// ── Case 15: v0.3.0-pre19 — spawn places worms only in the OOB desert ─
+function caseSpawnOutsideOnly() {
+  console.log('[worms] case 15: spawn outsideOnly (OOB desert)');
+  const world = buildInitialMap(42);
+  applySandLayer(world, 42);
+  const g = makeFakeGame(world);
+  // spawn(3) should now place 3 worms, all OUTSIDE [0, TILES_X) x
+  // [0, TILES_Y). The in-map sand pool is reserved for tank play.
+  const placed = g.worms.spawn(3, world, [], g.players);
+  check(placed === 3, 'spawn-outsideonly-3',
+    `expected 3 worms placed, got ${placed}`);
+  check(g.worms.worms.size === 3, 'spawn-outsideonly-map-3',
+    `expected worms map size 3, got ${g.worms.worms.size}`);
+  // Every worm must be in the OOB desert (tx or ty outside the
+  // hard-ground zone).
+  let allOob = true;
+  let oobCount = 0;
+  for (const w of g.worms.worms.values()) {
+    const tx = Math.floor(w.x / TILE);
+    const ty = Math.floor(w.y / TILE);
+    if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) oobCount++;
+    else { allOob = false; break; }
+  }
+  check(allOob, 'spawn-outsideonly-all-oob',
+    `at least one worm was spawned inside the hard-ground zone (oob=${oobCount}/3)`);
+  // Sanity: all worms still satisfy isSandCell (OOB cells are sand by
+  // the post-pre14 definition). This is the same predicate the pre19
+  // in-map cases use, so a future change that hard-codes a "must be
+  // inside" check would fail here.
+  let allSand = true;
+  for (const w of g.worms.worms.values()) {
+    const tx = Math.floor(w.x / TILE);
+    const ty = Math.floor(w.y / TILE);
+    if (!isSandCell(world, tx, ty)) { allSand = false; break; }
+  }
+  check(allSand, 'spawn-outsideonly-all-sand',
+    `at least one OOB worm failed isSandCell`);
+  // Stress: spawn 10 worms and verify NONE is inside the hard-ground
+  // zone. The 200-attempt rejection sampler should easily accommodate
+  // this — every attempt picks an OOB cell directly.
+  const g2 = makeFakeGame(world);
+  const placed2 = g2.worms.spawn(10, world, [], g2.players);
+  check(placed2 === 10, 'spawn-outsideonly-10',
+    `expected 10 worms placed, got ${placed2}`);
+  let allOob2 = true;
+  for (const w of g2.worms.worms.values()) {
+    const tx = Math.floor(w.x / TILE);
+    const ty = Math.floor(w.y / TILE);
+    if (!(tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y)) {
+      allOob2 = false; break;
+    }
+  }
+  check(allOob2, 'spawn-outsideonly-10-all-oob',
+    `at least one of 10 spawned worms was inside the hard-ground zone`);
 }
 
 // ── Main ────────────────────────────────────────────────────────────
@@ -396,8 +564,9 @@ function main() {
   caseContact();
   caseDrop();
   caseSandBoundary();
-  caseBulletImmunity();
+  caseBulletDamage();
   caseSnapshot();
+  caseSpawnOutsideOnly();
   console.log(exitCode === 0 ? 'WORMS OK' : 'WORMS FAIL');
   process.exit(exitCode);
 }

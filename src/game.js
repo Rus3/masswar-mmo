@@ -82,7 +82,7 @@ function resolveAmmoType(player) {
 
 const { updatePlayer } = require('./systems/player_motion');
 const {
-  stepBullets, bulletsVsWalls, bulletsVsPlayers, tickMines,
+  stepBullets, bulletsVsWalls, bulletsVsPlayers, bulletsVsWorms, tickMines,
 } = require('./systems/combat');
 const {
   placeBuilding, bulletsVsBuildings, snapshotBuildings,
@@ -429,6 +429,13 @@ class Game {
     // Phase 4a: bullets vs the NEW building system (BigInt-hp walls/doors).
     bulletsVsBuildings(this);
     bulletsVsPlayers(this);
+    // v0.3.0-pre19: bullets vs worms (worms are now hittable, not
+    // bullet-immune as in pre8). Called AFTER bulletsVsPlayers so a
+    // bullet that hits a player on the same tick doesn't also damage
+    // a worm on the other side of the player. See
+    // src/systems/combat.js#bulletsVsWorms for the full damage /
+    // death / coin-drop semantics.
+    bulletsVsWorms(this);
     // 3b. Phase 4b — teleport (after motion, before gun fire) so a tank
     //     that stepped onto a teleport this tick is warped immediately.
     tickTeleports(this);
@@ -442,10 +449,10 @@ class Game {
     // 3e. Phase 8 — worm AI tick. Runs AFTER player motion / bullets
     //     / buildings so a worm that just caught up to a tank this
     //     tick still kills (the contact check is in worm.tick). Worms
-    //     are bullet-immune and cannot die, so order relative to
-    //     bulletsVsPlayers doesn't matter for the worms themselves —
-    //     but the per-tick drop cycle (30k coins every 5 min per
-    //     active worm) needs to run on every tick to be accurate.
+    //     were bullet-immune in pre8; v0.3.0-pre19 made them
+    //     hittable, so bulletsVsWorms runs at step 3 (above) and the
+    //     AI tick here only handles motion + chase + contact kill +
+    //     the 5-min active-worm drop cycle.
     tickWorms(this, dt, now);
     // 3f. Phase 5 — key_flag / door passability tracking. Rebuilds every
     //     player's allowedDoorOwners from the current footprint BEFORE

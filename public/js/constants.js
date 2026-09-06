@@ -18,6 +18,17 @@ export const EV = {
   TELEPORT: 'teleport',
   RESOURCE_GENERATED: 'resource_generated',
   BOT_SPAWN: 'bot_spawn',
+  // Phase 8: worm events.
+  //   WORM_KILL — worm ate a tank (contact kill). Carries wormId +
+  //     victimId; kind = 'kill' or 'drop' (drop = the 5-min active-
+  //     worm cycle emitted a 30k coin pile).
+  //   WORM_DAMAGE — v0.3.0-pre19: bullet hit a worm (no kill). Drives
+  //     the HP-bar flash on the client.
+  //   WORM_DEATH — v0.3.0-pre19: worm was killed (HP <= 0). Carries
+  //     wormId + killerId.
+  WORM_KILL: 'worm_kill',
+  WORM_DAMAGE: 'worm_damage',
+  WORM_DEATH: 'worm_death',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
 // Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
@@ -133,3 +144,13 @@ export const AMMO_STATS = {
 };
 export const AMMO_INITIAL_INVENTORY = { uranium: 200, plutonium: 30, thorium: 1 };
 export const AMMO_DEFAULT_TYPE = 'uranium';
+
+// v0.3.0-pre19: worm rendering constants. Mirror of server src/constants.js.
+//   WORM_HP        — max HP per worm (the bar's "full" width). The server
+//                    emits the current `hp` per snapshot; the client
+//                    renders the fill ratio = w.hp / WORM_HP.
+//   WORM_RADIUS_PX — 4×4 cell footprint → 64 px visual radius. Used to
+//                    size the head + HP bar.
+export const WORM_HP = 500;
+export const WORM_SIZE_CELLS = 4;
+export const WORM_RADIUS_PX = (WORM_SIZE_CELLS * TILE) / 2;

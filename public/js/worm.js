@@ -11,8 +11,14 @@
 // itself to the direction of travel. Idle worms (lastDir.x=y=0)
 // collapse to a stationary circle cluster — same shape, just
 // no tail extension.
+//
+// v0.3.0-pre19: added a thin HP bar above the head. Worms are now
+// hittable (WORM_HP = 500), so the bar tells the player how much
+// damage they've done. Colour-coded: green ≥ 0.5, yellow ≥ 0.25,
+// red < 0.25. At full HP only the dark frame shows (no fill — the
+// green would be redundant with the brown body).
 
-import { TILE } from './constants.js';
+import { TILE, WORM_HP } from './constants.js';
 
 const HEAD_FILL = '#7a4a1a';    // brown
 const HEAD_RIM = '#3e2410';      // dark brown outline
@@ -107,5 +113,33 @@ function drawOneWorm(ctx, camera, w) {
       ctx.arc(sx, sy, headR * 1.2, start, end);
       ctx.stroke();
     }
+  }
+  // v0.3.0-pre19: HP bar above the head. A bit wider than the head
+  // (2.4× headR) so the bar reads at a glance. Background is a
+  // semi-transparent black; the fill is colour-coded by ratio:
+  //   green  (#66bb6a) ratio >= 0.5
+  //   yellow (#fdd835) ratio >= 0.25
+  //   red    (#ef5350) ratio <  0.25
+  // At full HP (ratio === 1) we draw the frame only — the green
+  // fill would just hide the brown head, so the player can tell a
+  // fresh worm apart from a damaged one. The bar is drawn LAST so
+  // it sits on top of the body / head / cooldown ring.
+  const barW = headR * 2.4;
+  const barH = 4;
+  const barX = sx - barW / 2;
+  const barY = sy - headR * 1.6;
+  // Background frame.
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+  ctx.fillRect(barX, barY, barW, barH);
+  // Fill. Server always emits `hp` (regular Number).
+  const curHp = (typeof w.hp === 'number') ? w.hp : WORM_HP;
+  const ratio = Math.max(0, Math.min(1, curHp / WORM_HP));
+  if (ratio < 1) {
+    let barColor;
+    if (ratio >= 0.5) barColor = '#66bb6a';
+    else if (ratio >= 0.25) barColor = '#fdd835';
+    else barColor = '#ef5350';
+    ctx.fillStyle = barColor;
+    ctx.fillRect(barX, barY, barW * ratio, barH);
   }
 }

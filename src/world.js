@@ -322,9 +322,18 @@ function isWalkable(map, gridX, gridY, size, baseIdx) {
 //      the map bounds. All such cells are sand by the post-pre14
 //      `isSandCell` definition.
 //
+// v0.3.0-pre19: new `outsideOnly = false` parameter. When true,
+// skip the in-map pool step entirely and go straight to the OOB
+// fallback (the angle/distance sampler). The hard-ground zone
+// (the 125×93 in-map region) is reserved for tank play; worms
+// now spawn only in the desert beyond it. The 2-arg signature
+// (map, size) is preserved for backward compatibility — any
+// caller that omits `outsideOnly` keeps the pre19 behaviour
+// (in-map first, OOB fallback).
+//
 // Returns `{ gridX, gridY }` with `isSandCell(map, gridX, gridY) === true`.
-function pickRandomSandCell(map, size = 1) {
-  if (map) {
+function pickRandomSandCell(map, size = 1, outsideOnly = false) {
+  if (map && !outsideOnly) {
     const inMap = findCellsByType(map, TILE_SAND);
     if (inMap.length > 0) {
       const cell = inMap[Math.floor(Math.random() * inMap.length)];

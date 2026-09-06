@@ -1,33 +1,51 @@
 // MassWar — Phase 8: Worms (TZ v0.6 §9)
 //
-// Autonomous decision: WORMS ARE IMMORTAL in v0.3.0.
+// v0.3.0-pre19: WORMS ARE HITTABLE.
 //
-//   The TZ §9 says worms "respawn 5 minutes after death" — but the
-//   v0.3.0 preflight decided to defer the worm-HP / worm-death damage
-//   system (we'd need a damage flow that big numbers and BigInt walls
-//   have to account for, plus a state-resync to 0-HP worms). The
-//   autonomous decision documented in the kickoff and CHANGELOG is:
+//   Pre19 history: the v0.3.0 pre8 "Autonomous decision" made worms
+//   IMMORTAL — player bullets passed through without dealing damage,
+//   and `WORM_HP = 100000` was stored on the entity as a future-
+//   proofing marker. The 30 000-resource drop (every 5 minutes per
+//   active worm) was the only "reward" for engaging the worm zone.
 //
-//     - Worms cannot be killed by anything in v0.3.0. Player bullets
-//       pass through without dealing damage. `WORM_HP = 100000` is
-//       stored on the entity (regular Number, not BigInt) as a marker
-//       + future-proofing, but the damage path is a no-op.
-//     - The 30 000 resource drop still happens, but with a
-//       "punishment for lazy worms" rule: a worm only drops every
-//       5 minutes IF it actually killed at least one tank during
-//       the previous 5-minute window. A worm that spent the whole
-//       cycle wandering around without biting anyone drops nothing.
-//     - The TZ's "5 minute respawn" is reinterpreted as the
-//       per-worm drop cooldown. There is no respawn flow.
+//   Pre19 (this file): the user feedback «сделай так чтобы червей
+//   можно было убивать» reverses that decision. Worms are now
+//   regular killable mobs:
 //
-//   Rationale (from the kickoff): this avoids introducing a worm-HP
-//   damage system that interacts with BigInt walls and bullet pierce
-//   math, while still giving the player a meaningful reward for
-//   risking the worm zone (30 000 resources every 5 minutes per
-//   active worm). It also matches the Dune sandworm feeling: a
-//   constant environmental threat, not a killable mob.
+//     - `WORM_HP = 500` (was 100 000). HP is a regular Number — a
+//       single mobile entity, the design budget for it stays small,
+//       no need for BigInt. A scout bullet (40 dmg) needs 13 hits
+//       to kill; heavy/medium (~70 dmg) needs 8; thorium (700 dmg)
+//       one-shots.
+//     - Bullet damage path lives in `bulletsVsWorms` (see
+//       src/systems/combat.js). One bullet hits one worm per tick
+//       (mirroring the bulletsVsPlayers structure). Bullet pierce
+//       still applies: BULLET_HP_DEFAULT=1 means scout bullets
+//       stop on first worm contact.
+//     - On death: the worm is removed from `this.worms`, a
+//       `EV.WORM_DEATH` event is emitted (carrying killerId for
+//       stats / HUD wiring), and a 5 000-coin pile is dropped at
+//       the worm's position (WORM_DEATH_DROP, half the active-worm
+//       5-min drop — killable worms are more frequent, so each
+//       payout is smaller). `game.stats.kills` increments ONLY if
+//       the killing bullet's owner is a real player id present in
+//       `game.players` (i.e. b.owner !== -1, the shape-bullet case
+//       doesn't count; bots ARE in `game.players` so they count).
+//     - The 5-minute active-worm drop is unchanged. A worm that
+//       hasn't been killed still drops 30 000 every 5 minutes IF
+//       it actually killed a tank during the cycle (the pre9
+//       "punishment for lazy worms" rule). A killed worm's cycle
+//       ends with the death event.
 //
-// Server-authoritative. The client only renders the worm sprite.
+//   Worms now spawn ONLY in the OOB desert — see `pickRandomSandCell
+//   (map, 1, true)` below. The in-map sand pool (the 50% sand layer
+//   inside the 125×93 hard-ground zone) is reserved for tank play;
+//   worms never enter it. The `clampToSand` motion clamp keeps a
+//   worm inside the sand region as it moves, so once spawned OOB
+//   the worm never wanders onto hard ground.
+//
+// Server-authoritative. The client renders the worm sprite + a
+// colour-coded HP bar (see public/js/worm.js#drawOneWorm).
 
 const {
   TILE, GRID,
@@ -35,7 +53,7 @@ const {
   WORM_SPEED_CELLS_PER_SEC,
   WORM_DETECTION_RADIUS_CELLS,
   WORM_TARGET_SWITCH_INTERVAL_MS,
-  WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
+  WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS, WORM_DEATH_DROP,
   WORM_DAMAGE_SOURCE, TILE_SAND,
   EV,
 } = require('./constants');
@@ -52,7 +70,8 @@ const nextId = () => ++_id;
 //                       we only check the center cell against sand; the
 //                       4×4 footprint would require a 4×4 isSand check
 //                       that gets expensive at tick rate)
-//   hp                — 100 000, never decremented (worms are immortal)
+//   hp                — WORM_HP (500 in pre19, regular Number). The
+//                       damage path lives in bulletsVsWorms.
 //   lastDir           — last (dx, dy) unit vector we moved, for client
 //                       sprite orientation (0,0 = idle)
 //   lastTargetId      — id of the tank we're currently chasing, or null
@@ -81,6 +100,9 @@ function makeWorm(x, y) {
 // places `count` worms on random sand cells, rejection-sampling up to
 // 200 attempts each. `tick(game, dt, now)` runs the per-worm AI every
 // 30 Hz server tick: target re-pick, chase, contact kill, drop cycle.
+// `killWorm(game, w, killerId)` is called from bulletsVsWorms when a
+// bullet drops the worm's HP to 0; it removes the worm, drops coins,
+// emits WORM_DEATH, and bumps stats.kills if the killer is a player.
 class WormManager {
   constructor() {
     this.worms = new Map();  // id -> worm
@@ -100,6 +122,14 @@ class WormManager {
   // sand plane — including far outside the hard-ground zone. The
   // building / tank overlap checks still run on the resulting cell;
   // in practice they're almost always false for far-sand picks.
+  //
+  // v0.3.0-pre19: pass `outsideOnly: true` to `pickRandomSandCell`.
+  // Worms now spawn ONLY in the OOB desert (the sand plane outside
+  // the 125×93 hard-ground zone). The in-map sand pool is reserved
+  // for tank play. The building / tank overlap checks still run on
+  // the resulting cell — for OOB picks they're always false (no
+  // building or tank has a grid cell in that range), so the spawn
+  // completes on the first attempt.
   spawn(count, world, buildings, players) {
     if (!world) return 0;
     const placed = [];
@@ -108,7 +138,8 @@ class WormManager {
       let attempts = 0;
       let spawned = null;
       while (attempts++ < 200) {
-        const cell = pickRandomSandCell(world, 1);
+        // pre19: outsideOnly=true → straight to the OOB fallback.
+        const cell = pickRandomSandCell(world, 1, true);
         const tx = cell.gridX;
         const ty = cell.gridY;
         // Skip if a building overlaps this cell.
@@ -149,6 +180,50 @@ class WormManager {
       if (!spawned) break;  // ran out of attempts
     }
     return placed.length;
+  }
+
+  // v0.3.0-pre19: remove a worm from the pool and emit the death
+  // event. Called from bulletsVsWorms (src/systems/combat.js) when
+  // a bullet reduces `w.hp` to <= 0. The caller passes `killerId`
+  // — the bullet's `b.owner` (a player id, a bot id, or -1 for
+  // shape bullets). We:
+  //
+  //   1. Remove the worm from `this.worms` (idempotent — safe to
+  //      call on a worm that was already killed by another bullet
+  //      on the same tick).
+  //   2. Drop a WORM_DEATH_DROP-sized coin pile at the worm's
+  //      position. Same dropCoinsAt helper as the 5-min active-
+  //      worm cycle, just half the amount.
+  //   3. Emit EV.WORM_DEATH with wormId + killerId + the location
+  //      so the client can flash a "consumed" particle and the
+  //      HUD can credit the killer.
+  //   4. Bump game.stats.kills ONLY if killerId is a real player
+  //      id in `game.players` (b.owner === -1 — shape bullets,
+  //      map generators — don't count). Bots ARE in game.players
+  //      so bot-kills count.
+  //
+  // Pure side-effect on `game` (no return). Safe to call multiple
+  // times for the same worm — the Map.delete is a no-op.
+  killWorm(game, w, killerId) {
+    if (!w || !this.worms.has(w.id)) return;
+    this.worms.delete(w.id);
+    if (game && game.items) {
+      dropCoinsAt(game.items, w.x, w.y, WORM_DEATH_DROP);
+    }
+    if (game && game.emitEvent) {
+      game.emitEvent({
+        t: EV.WORM_DEATH,
+        wormId: w.id,
+        killerId: (killerId == null) ? null : killerId,
+        x: Math.round(w.x),
+        y: Math.round(w.y),
+      });
+    }
+    if (game && game.stats && game.players && killerId != null && killerId !== -1) {
+      if (game.players.has(killerId)) {
+        game.stats.kills++;
+      }
+    }
   }
 
   // Per-tick update. Called from Game.tick at 30 Hz.
