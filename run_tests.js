@@ -1,10 +1,10 @@
-// MassWar — run all 18 test suites, report pass/fail, exit 1 on any failure
+// MassWar — run all 19 test suites, report pass/fail, exit 1 on any failure
 const { spawnSync } = require('child_process');
 const tests = [
   'grid', 'branches', 'tiers', 'combat', 'world_bounds',
   'doors', 'coins', 'death', 'walls', 'wall_motion',
   'buildings', 'bots', 'bots_v2', 'worms', 'migration',
-  'builder_bots', 'upgrade', 'building_layers',
+  'builder_bots', 'upgrade', 'building_layers', 'buildLocalMap',
 ];
 let pass = 0, fail = 0;
 for (const t of tests) {

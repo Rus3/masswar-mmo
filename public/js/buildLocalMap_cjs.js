@@ -1,0 +1,120 @@
+// MassWar — v0.3.0-pre23: CommonJS mirror of public/js/world.js#buildLocalMap.
+//
+// Exists ONLY so tests/buildLocalMap.js can require() the procedural
+// map generator without spinning up an ES-module loader (Node's
+// experimental ESM in `node --experimental-vm-modules` is awkward
+// from a plain `node tests/foo.js` invocation). The body of
+// `buildLocalMap` is a 1:1 transcript of public/js/world.js — any
+// change to the original MUST be reflected here, otherwise the
+// parity test in tests/buildLocalMap.js becomes a false positive.
+//
+// The mirror also exports TILES_X, TILES_Y, TILE_SAND so the test
+// can use the same constants the server uses (src/constants.js).
+
+// Mirror of src/constants.js (server) — kept local to avoid requiring
+// ../src/constants from a public/* file (it would work but the
+// dependency graph gets confusing). Update both if constants change.
+const TILE = 32;
+const TILES_X = Math.floor(4000 / TILE);  // 125
+const TILES_Y = Math.floor(3000 / TILE);  // 93
+const TILE_SAND = 5;
+
+// Deterministic LCG (mirrors src/world.js#rng + public/js/world.js#rng).
+function rng(seed) {
+  let s = seed | 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return ((s >>> 0) / 0xffffffff);
+  };
+}
+
+function buildLocalMap(seed = 42) {
+  const r = rng(seed);
+  const tilesX = TILES_X, tilesY = TILES_Y;
+  const tiles = new Uint8Array(tilesX * tilesY);
+  const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) tiles[y * tilesX + x] = v; };
+  // Borders: 1-tile brick.
+  for (let x = 0; x < tilesX; x++) { set(x, 0, 1); set(x, tilesY - 1, 1); }
+  for (let y = 0; y < tilesY; y++) { set(0, y, 1); set(tilesX - 1, y, 1); }
+  // Scattered brick clusters (3-5 bricks per cluster).
+  for (let c = 0; c < 80; c++) {
+    const cx = 2 + Math.floor(r() * (tilesX - 4));
+    const cy = 2 + Math.floor(r() * (tilesY - 4));
+    const len = 3 + Math.floor(r() * 4);
+    const dir = r() < 0.5 ? 0 : 1;
+    for (let i = 0; i < len; i++) {
+      if (dir === 0) set(cx + i, cy, 1); else set(cx, cy + i, 1);
+    }
+  }
+  // Scattered steel outcrops (rare).
+  for (let c = 0; c < 12; c++) {
+    const cx = 3 + Math.floor(r() * (tilesX - 6));
+    const cy = 3 + Math.floor(r() * (tilesY - 6));
+    set(cx, cy, 2);
+  }
+  // Water ponds (2x2).
+  for (let c = 0; c < 10; c++) {
+    const cx = 3 + Math.floor(r() * (tilesX - 6));
+    const cy = 3 + Math.floor(r() * (tilesY - 6));
+    set(cx, cy, 3); set(cx+1, cy, 3); set(cx, cy+1, 3); set(cx+1, cy+1, 3);
+  }
+  // Trees (visual cover, no collision).
+  for (let c = 0; c < 60; c++) {
+    const cx = 2 + Math.floor(r() * (tilesX - 4));
+    const cy = 2 + Math.floor(r() * (tilesY - 4));
+    if (tiles[cy * tilesX + cx] === 0) set(cx, cy, 4);
+  }
+  // 4 corner bases.
+  const bases = [
+    { x: 2 * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: (tilesX - 14) * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: 2 * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: (tilesX - 14) * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+  ];
+  for (const b of bases) {
+    const bx = b.x / TILE, by = b.y / TILE;
+    for (let y = by; y < by + 12; y++)
+      for (let x = bx; x < bx + 12; x++)
+        if (x === bx || x === bx + 11 || y === by || y === by + 11) set(x, y, 1);
+  }
+  // v0.3.0-pre23: mirror src/world.js#applySandLayer.
+  const sandRng = (function() {
+    let s = ((seed * 7919) | 0) | 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) | 0;
+      return ((s >>> 0) / 0xffffffff);
+    };
+  })();
+  const TILE_SAND_LOCAL = TILE_SAND;
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === 0 && sandRng() < 0.5) tiles[i] = TILE_SAND_LOCAL;
+  }
+  // v0.3.0-pre23: hard-ground islands.
+  const islandRng = (function() {
+    let s = ((seed * 31 + 17) | 0) | 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) | 0;
+      return ((s >>> 0) / 0xffffffff);
+    };
+  })();
+  const NUM_ISLANDS = 3;
+  for (let k = 0; k < NUM_ISLANDS; k++) {
+    const size = 3 + Math.floor(islandRng() * 3);
+    for (let tries = 0; tries < 40; tries++) {
+      const cx = 6 + Math.floor(islandRng() * (tilesX - 12));
+      const cy = 6 + Math.floor(islandRng() * (tilesY - 12));
+      if (tiles[cy * tilesX + cx] !== TILE_SAND_LOCAL) continue;
+      for (let dy = -Math.floor(size / 2); dy <= Math.floor(size / 2); dy++) {
+        for (let dx = -Math.floor(size / 2); dx <= Math.floor(size / 2); dx++) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
+          tiles[y * tilesX + x] = 0;
+        }
+      }
+      break;
+    }
+  }
+  return { tiles, tilesX, tilesY, bases };
+}
+
+module.exports = { buildLocalMap, TILES_X, TILES_Y, TILE_SAND };

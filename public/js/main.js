@@ -60,6 +60,29 @@ const state = {
   alive() { const m = this.me(); return m && m.alive; },
 };
 
+// v0.3.0-pre23: per-frame sub-pixel interpolator. Reads the player's
+// `_prev` (set by the snapshot handler above) and blends toward the
+// current `x`/`y` over SNAPSHOT_MS. Safe fallbacks: missing _prev or
+// `_initial` → return the current x/y (the player just appeared, no
+// interpolation possible). Missing `lastSnapshotAt` (cold start) →
+// returns current x/y too, because alpha would otherwise be NaN.
+// These are arrow functions (no `this` binding) — they close over the
+// `state` const, which is never reassigned, so the reference stays
+// valid for the lifetime of the page.
+const SNAPSHOT_MS = 1000 / 15;  // mirrors src/constants.js#SNAPSHOT_MS
+state.getDisplayX = (p) => {
+  if (!p || !p._prev || p._prev._initial) return p ? p.x : 0;
+  const dt = performance.now() - (state.lastSnapshotAt || 0);
+  const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
+  return p._prev.x + (p.x - p._prev.x) * alpha;
+};
+state.getDisplayY = (p) => {
+  if (!p || !p._prev || p._prev._initial) return p ? p.y : 0;
+  const dt = performance.now() - (state.lastSnapshotAt || 0);
+  const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
+  return p._prev.y + (p.y - p._prev.y) * alpha;
+};
+
 const input = new Input(canvas, { onToggle: () => sendInputNow(), onAmmo: () => sendInputNow() });
 const net = new Net();
 const hud = new HUD(state);
@@ -132,7 +155,27 @@ net.on('welcome', (msg) => {
 net.on('snapshot', (msg) => {
   state.stats = msg.stats;
   state.players.clear();
-  for (const p of msg.players) state.players.set(p.id, p);
+  const now = performance.now();
+  // v0.3.0-pre23: sub-pixel interpolation. The snapshot handler runs at
+  // ~15 Hz (SNAPSHOT_MS = 1000/15 ≈ 66.67 ms — see src/constants.js),
+  // but the render loop runs at ~60 Hz. Without interpolation the tank
+  // visibly jumps between snapshots (the user called this "jitters a
+  // little when moving"). Stash each player's previous position as
+  // `_prev` on the new player object so the per-frame interpolator
+  // (`state.getDisplayX/Y` below) can blend prev → curr over the
+  // 66.67 ms window between snapshots. The first time we see a player
+  // there is no prev, so we mark `_prev._initial = true` and the
+  // interpolator snaps to the current position.
+  for (const p of msg.players) {
+    const existing = state.players.get(p.id);
+    if (existing) {
+      p._prev = { x: existing.x, y: existing.y, hp: existing.hp };
+    } else {
+      p._prev = { x: p.x, y: p.y, hp: p.hp, _initial: true };
+    }
+    state.players.set(p.id, p);
+  }
+  state.lastSnapshotAt = now;
   state.items = msg.items;
   state.walls = msg.walls;
   state.bullets = msg.bullets;

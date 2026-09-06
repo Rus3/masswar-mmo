@@ -58,6 +58,76 @@ export function buildLocalMap(seed = 42) {
       for (let x = bx; x < bx + 12; x++)
         if (x === bx || x === bx + 11 || y === by || y === by + 11) set(x, y, 1);
   }
+  // v0.3.0-pre23: mirror the server's applySandLayer (src/world.js:121-127)
+  // so the client renders the same desert distribution. The server's
+  // sand pass uses an independent RNG stream seeded with
+  // `(seed * 7919) | 0` — a fresh stream from the procedural map's
+  // `r` so the two distributions are independent. We replicate that
+  // LCG byte-for-byte (1664525 / 1013904223 are the canonical
+  // Numerical-Recipes constants). Cells that are still tile=0 after
+  // the procedural map (i.e. not border, brick cluster, steel, water
+  // or tree) get converted to sand with 50% probability. The interior
+  // of the 4 corner bases (already set to tile=0 by the base border
+  // loop above) is NOT touched by the server's applySandLayer either
+  // (it iterates over the post-procedural tiles; corner-base cells
+  // were already tile=0 and remain tile=0 in the base interior, then
+  // 50% become sand, then 50% of the remaining tile=0 cells
+  // — including the base interior — would convert to sand. The server
+  // does this; we mirror it exactly. The base-interior sand is walkable
+  // for tanks (sand passes isWalkable) and the hard ground cells around
+  // the base walls are tile=1 brick, so the base still has its
+  // visual identity.
+  const sandRng = (function() {
+    let s = ((seed * 7919) | 0) | 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) | 0;
+      return ((s >>> 0) / 0xffffffff);
+    };
+  })();
+  const TILE_SAND_LOCAL = 5;  // mirrors src/constants.js#TILE_SAND
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === 0 && sandRng() < 0.5) tiles[i] = TILE_SAND_LOCAL;
+  }
+
+  // v0.3.0-pre23: carve 2-3 small "hard ground islands" out of the
+  // desert so the player can see distant landmarks. Each island is
+  // 3-5 cells per side of tile=0 (hard ground), placed in a cell
+  // that is currently sand so the island is visible against the
+  // sand-tan background. Uses a fresh RNG stream (seed*31+17) so
+  // the sand distribution above is unaffected. If 40 attempts at
+  // finding a sand cell fail (degenerate seed), the island is
+  // silently skipped — better 2 islands than a hang.
+  const islandRng = (function() {
+    let s = ((seed * 31 + 17) | 0) | 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) | 0;
+      return ((s >>> 0) / 0xffffffff);
+    };
+  })();
+  const NUM_ISLANDS = 3;
+  for (let k = 0; k < NUM_ISLANDS; k++) {
+    const size = 3 + Math.floor(islandRng() * 3);  // 3, 4, or 5
+    for (let tries = 0; tries < 40; tries++) {
+      const cx = 6 + Math.floor(islandRng() * (tilesX - 12));
+      const cy = 6 + Math.floor(islandRng() * (tilesY - 12));
+      if (tiles[cy * tilesX + cx] !== TILE_SAND_LOCAL) continue;
+      // Carve the island centred on (cx, cy). The loop is
+      // `for (let dy = -Math.floor(size/2); dy <= Math.floor(size/2); dy++)`
+      // so size=3 yields a 3×3 (9 cells), size=4 yields a 5×5
+      // (25 cells, since floor(4/2)=2 and the inclusive range is
+      // 5 values), size=5 also yields 5×5. A 3×3 / 5×5 island mix
+      // matches the spec: small landmarks in the desert.
+      for (let dy = -Math.floor(size / 2); dy <= Math.floor(size / 2); dy++) {
+        for (let dx = -Math.floor(size / 2); dx <= Math.floor(size / 2); dx++) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
+          tiles[y * tilesX + x] = 0;  // hard ground
+        }
+      }
+      break;  // island placed, move to next k
+    }
+  }
+
   return { tiles, tilesX, tilesY, bases };
 }
 

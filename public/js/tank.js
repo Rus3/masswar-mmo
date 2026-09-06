@@ -24,7 +24,15 @@ export function drawTanks(ctx, camera, state, dt) {
   const me = state.me();
   for (const p of list) {
     if (!p.alive) continue;
-    const sx = p.x - camera.x, sy = p.y - camera.y;
+    // v0.3.0-pre23: sub-pixel interpolation. The snapshot at 15 Hz
+    // freezes the tank's x/y for up to 66.67 ms; the render at 60 Hz
+    // would jump the tank in 67 ms steps. `state.getDisplayX/Y` blends
+    // prev → curr across the snapshot window so the tank glides. The
+    // `state.getDisplayX ? … : p.x` fallback keeps the file safe to
+    // load standalone (e.g. in a test runner without the state object).
+    const dx = state.getDisplayX ? state.getDisplayX(p) : p.x;
+    const dy = state.getDisplayY ? state.getDisplayY(p) : p.y;
+    const sx = dx - camera.x, sy = dy - camera.y;
     if (sx < -60 || sy < -60 || sx > camera.viewW + 60 || sy > camera.viewH + 60) continue;
     // Phase 1: tier-locked radius. Scout 2×2 → 32 px, light 3×3 → 48,
     // medium 4×4 → 64, heavy 5×5 → 80. Fall back to legacy mass-based

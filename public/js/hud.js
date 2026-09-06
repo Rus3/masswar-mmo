@@ -270,23 +270,54 @@ function drawMinimap(state) {
   if (!c) return;
   const ctx = c.getContext('2d');
   const w = c.width, h = c.height;
-  // v0.3.0-pre14: the minimap is on a 4000x3000 world frame (the
-  // hard-ground zone). Sand beyond the frame is NOT shown — the
-  // minimap is a tactical reference for the buildable area, not a
-  // global map. Players in far sand land on the edge of the minimap
-  // (clamped by drawMinimapCoord below).
+  // v0.3.0-pre23: minimap follows the tank. Previously the minimap
+  // was a fixed 4000×3000 world frame (the hard-ground zone) — fine
+  // for a buildable-area reference, but the user feedback «minimap
+  // should move with the tank, worms should be visible on it»
+  // requires a smaller, sliding window. We render a 1200×900 world
+  // window (≈ 3× the viewport at 0.5× zoom) centred on the local
+  // player. The window is clamped at the world edges so the player
+  // still sees SOMETHING when they drive to the corner of the
+  // hard-ground zone. Worms in the far sand (the purple 2×2 markers
+  // below) become visible as the window slides toward the desert.
+  const me = state.me ? state.me() : null;
+  const WINDOW_W = 1200;
+  const WINDOW_H = 900;
   const worldW = 4000, worldH = 3000;
-  ctx.fillStyle = '#1a1a1a';
-  ctx.fillRect(0, 0, w, h);
-  // Optional map border — visual hint for the hard-ground zone edges.
-  ctx.strokeStyle = 'rgba(255, 235, 59, 0.4)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+  let cx, cy;
+  if (me) {
+    // v0.3.0-pre23: use the sub-pixel interpolated position so the
+    // minimap window follows the tank smoothly between snapshots
+    // (same data path as the world-space tank renderer). Fallback
+    // to the raw snapshot x/y if the interpolator is unavailable
+    // (e.g. unit-test harness loading this file standalone).
+    const dpx = state.getDisplayX ? state.getDisplayX(me) : me.x;
+    const dpy = state.getDisplayY ? state.getDisplayY(me) : me.y;
+    cx = Math.max(WINDOW_W / 2, Math.min(worldW - WINDOW_W / 2, dpx));
+    cy = Math.max(WINDOW_H / 2, Math.min(worldH - WINDOW_H / 2, dpy));
+  } else {
+    cx = worldW / 2; cy = worldH / 2;
+  }
+  // World coord → minimap coord, with origin at (cx - WINDOW_W/2,
+  // cy - WINDOW_H/2). Out-of-window markers are clamped to the
+  // canvas edge so the player can still see them on the border.
   const drawMinimapCoord = (x, y) => {
-    const px = Math.max(0, Math.min(w - 1, Math.round(x / worldW * w)));
-    const py = Math.max(0, Math.min(h - 1, Math.round(y / worldH * h)));
+    const wx = x - (cx - WINDOW_W / 2);  // 0..WINDOW_W
+    const wy = y - (cy - WINDOW_H / 2);  // 0..WINDOW_H
+    const px = Math.max(0, Math.min(w - 1, Math.round(wx / WINDOW_W * w)));
+    const py = Math.max(0, Math.min(h - 1, Math.round(wy / WINDOW_H * h)));
     return [px, py];
   };
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, w, h);
+  // v0.3.0-pre23: subtle cyan border — visual hint for the "edge
+  // of the local radar" (the 1200×900 window). Pre23 had a yellow
+  // border that meant "hard-ground zone edge" — that frame no
+  // longer makes sense because the minimap slides, so the colour
+  // changed too.
+  ctx.strokeStyle = 'rgba(38, 198, 218, 0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
   // 1) Static bricks (server-authoritative alive set). 1x1 px dot in
   // brown so the buildable zone is visually traceable on the minimap.
   if (state.staticBricks && state.staticBricks.length) {
@@ -354,11 +385,17 @@ function drawMinimap(state) {
     }
   }
   // 7) Players — drawn LAST so they're on top. Current player = yellow
-  // 3px; others = player color 2px.
-  const me = state.me();
+  // 3px; others = player color 2px. v0.3.0-pre23: the local player
+  // uses the sub-pixel interpolated position so the minimap marker
+  // glides with the same smoothness as the on-screen tank. Other
+  // players also carry _prev from the snapshot handler, so they
+  // interpolate too (just with the same `state.getDisplayX/Y`
+  // helpers — no special-casing).
   for (const p of state.players.values()) {
     if (!p.alive) continue;
-    const [px, py] = drawMinimapCoord(p.x, p.y);
+    const dpx = state.getDisplayX ? state.getDisplayX(p) : p.x;
+    const dpy = state.getDisplayY ? state.getDisplayY(p) : p.y;
+    const [px, py] = drawMinimapCoord(dpx, dpy);
     if (p === me) {
       ctx.fillStyle = '#ffeb3b';
       ctx.beginPath();

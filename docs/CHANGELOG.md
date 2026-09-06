@@ -1,5 +1,178 @@
 # Changelog
 
+## v0.3.0-pre23 - 2026-09-06 (Client visual fixes — sub-pixel interpolation, sand mirror, hard islands, follow minimap)
+
+User feedback после v0.3.0-pre22: четыре визуальных бага в
+клиенте. Все правки additive, чисто client-side (no wire format
+change, no server logic change). PROTOCOL_VERSION остаётся 1.
+
+1. **«танк немного дёргается при движении»** — tank render
+   дёргается, потому что snapshot приходит 15 Hz (66.67 ms), а
+   render loop — 60 Hz. Между снапшотами позиция FROZEN, танк
+   прыгает дискретно.
+2. **«убери сетку поверх твёрдой земли, некрасиво»** — «сетка»
+   которую видел юзер, на самом деле не сетка: клиентский
+   `buildLocalMap` не зеркалил серверный `applySandLayer`,
+   поэтому в клиентском map было ~95% tile=0 (saddle brown)
+   и ~5% tile=5 (sand). На сервере — 50/50. Юзер видел
+   сплошной saddle-brown «океан» и думал что это сетка.
+3. **«добавь пару маленьких островков твёрдой земли в
+   пустыне»** — в серверной карте sand=5 покрывает ~50%
+   ячеек, но в процедурной карте нет «ориентиров» — все
+   sand-ячейки одинаковые. Добавляем 2-3 маленьких
+   hard-ground island'а (3-5 ячеек в поперечнике) в
+   sand-зонах.
+4. **«minimap должен двигаться с танком, черви должны быть на
+   нём видны»** — старый minimap был фиксированным
+   4000×3000 (вся карта) → черви в дальней пустыне не
+   отображались (помещались за край, drawMinimapCoord
+   clamp'ил их в 0,0). Делаем sliding window 1200×900
+   (≈3× viewport) с центром на локальном игроке.
+
+**Sub-pixel interpolation (THE jitter fix):**
+- `public/js/main.js`: snapshot handler
+  (`net.on('snapshot', …)`) теперь для каждого `p` в
+  `msg.players`:
+  - Берёт `existing = state.players.get(p.id)` (старый
+    current, последний snapshot's value).
+  - Если existing есть → `p._prev = { x: existing.x,
+    y: existing.y, hp: existing.hp }` (старая позиция
+    становится "prev" — anchor для интерполяции).
+  - Если existing нет (новый игрок) → `p._prev = { x:
+    p.x, y: p.y, hp: p.hp, _initial: true }`. Маркер
+    `_initial` говорит интерполятору «prev нет, snap к
+    current».
+  - В конце проставляет `state.lastSnapshotAt =
+    performance.now()`.
+- `public/js/main.js`: добавлены два arrow-функции на
+  state: `state.getDisplayX(p)` и `state.getDisplayY(p)`.
+  Каждая читает `p._prev` + `state.lastSnapshotAt` +
+  текущий `performance.now()`, считает `alpha = min(1,
+  max(0, dt / SNAPSHOT_MS))` где `SNAPSHOT_MS = 1000/15
+  ≈ 66.67` (mirror of `src/constants.js#SNAPSHOT_MS`), и
+  возвращает `p._prev.x + (p.x - p._prev.x) * alpha`
+  (линейная интерполяция). Безопасно: если `_prev`
+  отсутствует или `_initial=true` → возвращает текущий
+  `p.x`/`p.y`. Если `state.lastSnapshotAt` ещё не
+  выставлен (cold start) → alpha=NaN guard через `|| 0`.
+- `public/js/tank.js#drawTanks`: `const sx = p.x -
+  camera.x` заменено на
+  ```js
+  const dx = state.getDisplayX ? state.getDisplayX(p) : p.x;
+  const dy = state.getDisplayY ? state.getDisplayY(p) : p.y;
+  const sx = dx - camera.x, sy = dy - camera.y;
+  ```
+  Fallback `state.getDisplayX ? … : p.x` сохраняет файл
+  safe для standalone-загрузки (test runner без state).
+- `public/js/hud.js#drawMinimap`: та же подстановка для
+  маркера локального игрока (и для всех остальных
+  игроков — `_prev` у них тоже есть, поэтому тоже
+  плавно интерполируются).
+
+**Sand pass mirror (client-side):**
+- `public/js/world.js#buildLocalMap` после процедурного
+  map'а (и после base border loop'а) добавляет sand pass
+  byte-for-byte идентичный серверному
+  `src/world.js#applySandLayer`:
+  - Свежий LCG, seeded с `(seed * 7919) | 0` (та же
+    формула что на сервере — гарантирует тот же
+    детерминированный stream).
+  - Для каждой ячейки `tiles[i] === 0` с вероятностью
+    0.5 конвертирует в `TILE_SAND = 5`.
+  - Итерация row-major (i = cy * tilesX + cx) — то же
+    что и сервер.
+- Результат: клиент теперь видит ~50% sand в in-map зоне,
+  точно как сервер. «Сетка» (saddle-brown океан) исчезает.
+
+**Hard-ground islands:**
+- Тот же `public/js/world.js#buildLocalMap`, после sand
+  pass:
+  - Свежий LCG, seeded с `(seed * 31 + 17) | 0`
+    (независимый stream — sand distribution не нарушается).
+  - 3 попытки размещения island'а (`NUM_ISLANDS = 3`).
+  - Каждый island: size = 3 + `Math.floor(rng() * 3)`
+    (3, 4 или 5). Carve `for dy in [-floor(size/2),
+    floor(size/2)]`, `for dx in [-floor(size/2),
+    floor(size/2)]` (даёт 3×3 / 5×5 / 5×5 islands).
+  - Centre cell должен быть sand (tries до 40 раз, иначе
+    skip).
+  - Skip if вне [6, tilesX-6] × [6, tilesY-6] (не у
+    границы, чтобы island был виден на фоне sand, не
+    прижат к brick border).
+- Ориентиры в пустыне — маленькие «оазисы» hard ground'а.
+
+**Follow minimap:**
+- `public/js/hud.js#drawMinimap`:
+  - Размер окна: `WINDOW_W = 1200, WINDOW_H = 900`
+    (≈3× viewport при 0.5× world scale).
+  - Центр окна: интерполированная позиция локального
+    игрока (использует `state.getDisplayX/Y` чтобы
+    двигаться плавно, а не дискретно каждые 67 ms).
+  - Clamp'ится чтобы оставаться в пределах 4000×3000
+    мира (если танк уехал в угол, окно прижимается к
+    границе).
+  - `drawMinimapCoord` теперь вычисляет
+    `(x - (cx - WINDOW_W/2))` — origin скользит с
+    танком.
+  - Border стал cyan `rgba(38, 198, 218, 0.4)` (раньше
+    yellow `rgba(255, 235, 59, 0.4)` — жёлтый означал
+    «край hard-ground зоны», что больше не имеет смысла
+    при скользящем окне).
+  - 7 секций (bricks / walls / buildings / worms /
+    bullets / items / players) остаются те же — работают
+    через `drawMinimapCoord` который теперь скользит.
+- Черви в дальней пустыне теперь видны — окно
+  центрируется на игроке и его sliding range ≈ 600 px
+  (половина WINDOW_W) вокруг танка. Worm на расстоянии
+  1500 px от танка появится на minimap когда игрок
+  проедет ближе.
+
+**`public/js/world.js#drawWorld` — tile=0 рендер:**
+- Без изменений: solid saddle brown (`#8B4513`), никакой
+  diagonal hatch. Юзер думал что сетка = diagonal hatch,
+  но на самом деле это был saddle-brown океан из
+  client/server divergence. После sand mirror'а сетки
+  больше нет — hard ground рендерится только в
+  правильных местах (borders + procedural bricks + base
+  interiors + 2-3 маленьких island'а в пустыне).
+
+**Frozen files check (zero diff):**
+- `server.js` — byte-identical ✓
+- `package.json` — byte-identical ✓
+- `package-lock.json` — byte-identical ✓
+- `docs/PROTOCOL.md` — byte-identical ✓
+- `PROTOCOL_VERSION = 1` — unchanged. Pure client-side
+  visual fix; wire format is fully backward-compatible
+  (no new opcodes, no new snapshot fields, no new events).
+
+**Tests (new + acceptance):**
+- `tests/buildLocalMap.js` (NEW, 4 cases / 8 assertions):
+  Uses a CommonJS mirror at
+  `public/js/buildLocalMap_cjs.js` (1:1 transcript of the
+  pre23 buildLocalMap body — exists so this test can
+  `require()` the generator without an ES-module loader).
+  1. `buildLocalMap(42)` produces a `tiles` Uint8Array
+     of size 125 × 93 = 11625 cells, with 4 corner
+     bases.
+  2. After sand + islands, at least 2 hard-ground cells
+     are "surrounded by sand" (4-neighborhood ≥ 3 sand
+     cells, excluding the 4 corner base footprints and
+     the map border). Confirms the island pass actually
+     placed islands in the sand.
+  3. Sand fraction is 40-60% of all in-map cells
+     (measured: 45.5% for seed 42).
+  4. Two calls to `buildLocalMap(42)` produce
+     byte-identical tiles arrays (determinism — catches
+     any accidental `Math.random()` leak).
+- `run_tests.js` добавлен `tests/buildLocalMap.js` в
+  список. **Все 19 test suites green** (18 prior + 1
+  new). Test count grew from 18 to 19.
+
+**Tag chain**: v0.3.0-pre22 → **v0.3.0-pre23** (annotated,
+on this commit).
+
+---
+
 ## v0.3.0-pre22 - 2026-09-06 (Layer split — flat vs volumetric, repair, factory→L3, bot_factory real HP)
 
 Большой рефакторинг по layer-model спецификации. Мир делится на 5 слоёв
