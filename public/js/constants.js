@@ -116,22 +116,20 @@ export function rangeForTierPx(tier, branch) {
   return Math.round(cells * TILE * mult);
 }
 
-// v0.3.0-pre14: ammo system. Mirror of src/constants.js — used by
-// the HUD renderer (button labels, ammo colour, etc.). Server is
-// authoritative for the actual values; the client uses these only
-// for the ammo panel UI and bullet-colour hints.
-export const AMMO_TYPES = ['green', 'blue', 'red'];
+// v0.3.0-pre14/17: ammo system. Mirror of src/constants.js —
+// used by the HUD renderer (button labels, ammo colour, etc.).
+// v0.3.0-pre17: ammo TYPES are the same as the resource types
+// the player picks up on the map (uranium/plutonium/thorium).
+// Server is authoritative for the actual values; the client
+// uses these only for the ammo panel UI and bullet-colour
+// hints. The player's `inventory` is the ammo source — no
+// separate `ammo` field.
+export const AMMO_TYPES = ['uranium', 'plutonium', 'thorium'];
 export const AMMO_STATS = {
-  green: { fireMult: 3.0, dmgMult: 1.0, rangeMult: 1.0, cost: 1, label: 'ЗЕЛЁНЫЕ' },
-  blue:  { fireMult: 1.0, dmgMult: 1.0, rangeMult: 2.0, cost: 1, label: 'СИНИЕ'   },
-  red:   { fireMult: 0.1, dmgMult: 10.0, rangeMult: 3.0, cost: 10, label: 'КРАСНЫЕ' },
-  black: { fireMult: 0.33, dmgMult: 1.0, rangeMult: 0.33, cost: 0, label: 'ЧЁРНЫЕ' },
+  uranium:  { fireMult: 3.0,  dmgMult: 1.0,  rangeMult: 1.0,  cost: 1, label: 'УРАН',  color: '#66bb6a', radius: 3 },
+  plutonium: { fireMult: 1.0,  dmgMult: 1.0,  rangeMult: 2.0,  cost: 1, label: 'ПЛУТ', color: '#42a5f5', radius: 3 },
+  thorium:  { fireMult: 0.1,  dmgMult: 10.0, rangeMult: 3.0,  cost: 1, label: 'ТОР',  color: '#ff1744', radius: 4 },
+  black:    { fireMult: 0.33, dmgMult: 1.0,  rangeMult: 0.33, cost: 0, label: 'ЧЁРН', color: '#9e9e9e', radius: 2 },
 };
-export const AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 5 };
-export const AMMO_DEFAULT_TYPE = 'green';
-export const AMMO_BULLET_COLORS = {
-  green: '#66bb6a', blue: '#42a5f5', red: '#ff1744', black: '#9e9e9e',
-};
-export const AMMO_BULLET_RADIUS = {
-  green: 3, blue: 3, red: 4, black: 2,
-};
+export const AMMO_INITIAL_INVENTORY = { uranium: 200, plutonium: 30, thorium: 1 };
+export const AMMO_DEFAULT_TYPE = 'uranium';

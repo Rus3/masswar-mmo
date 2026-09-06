@@ -119,59 +119,43 @@ const BULLET_HP_SHAPE = 1;         // shape-fired (pentagon/alpha): one-shot, ol
 const RECOIL_PUSH_PX = 3.5;        // per-shot positional push opposite to turret aim
 const KNOCKBACK_PUSH_PX = 2.5;     // per-hit positional push along bullet/mine direction
 
-// ─── Ammo system (v0.3.0-pre14: user request) ───────────────────
-// 3 ammo types + a fallback "black" bullet. Each tank has an
-// inventory of { green, blue, red } counts. The player's currently
-// selected type determines fire rate, damage, range, and per-shot
-// cost. If the current type is empty the tank auto-switches to
-// whichever has the most ammo. If all 3 are empty the tank fires
-// "black" bullets (free, weak, close, slow).
+// ─── Ammo system (v0.3.0-pre14/15/17) ──────────────────────────
+// 3 ammo types + a fallback "black" bullet. v0.3.0-pre17 unification:
+// the ammo types are NOW the same as the resource types the
+// player picks up on the map (U/P/T — uranium/plutonium/thorium).
+// The player's `p.inventory` IS the ammo source — there is no
+// separate `p.ammo` field. Coin pickups add to inventory; firing
+// deducts from it. This is the user's intent: «ресурсы что я
+// собираю по карте... это одно и то же [с патронами] должно быть».
 //
-// v0.3.0-pre15 user follow-up: red ammo now costs 1 per shot
-// (was 10) so the player can fire every red they have one at a
-// time. The rarity is encoded in the initial inventory: red is
-// 10x less common than green/blue (per user "их просто будет в
-// 10раз меньше на карте"). Auto-switch on empty + recovery from
-// black is enforced by Game.resolveAmmoType on every tryFire and
-// on every server tick.
-const AMMO_TYPES = ['green', 'blue', 'red'];
+// Multipliers apply to the per-tier base values (damageForTier,
+// rangeForTierPx, FIRE_RATE_HZ). Auto-switch on empty and recover-
+// from-black are enforced by Game.resolveAmmoType on every tryFire
+// and on every server tick.
+const AMMO_TYPES = ['uranium', 'plutonium', 'thorium'];
 const AMMO_STATS = {
-  // Green: cheap default. 3× faster reload than the legacy
+  // Uranium: cheap default. 3× faster reload than the legacy
   // FIRE_RATE_HZ=8 (=> 24/s effective). 1× range, 1× dmg, 1 per shot.
-  green: { fireMult: 3.0, dmgMult: 1.0, rangeMult: 1.0, cost: 1, label: 'ЗЕЛЁНЫЕ' },
-  // Blue: long range. 2× green's range, default fire rate, 1× dmg,
-  // 1 per shot. Best for sniping.
-  blue:  { fireMult: 1.0, dmgMult: 1.0, rangeMult: 2.0, cost: 1, label: 'СИНИЕ'   },
-  // Red: heavy. 10× rarer (fire rate ÷10), 10× dmg, 3× range.
-  // Cost 1 per shot (same as the others) so the player can fire
-  // every red they have one at a time. Rarity comes from the
-  // initial inventory + future pickup drop rates.
-  red:   { fireMult: 0.1, dmgMult: 10.0, rangeMult: 3.0, cost: 1, label: 'КРАСНЫЕ' },
+  uranium:  { fireMult: 3.0,  dmgMult: 1.0,  rangeMult: 1.0, cost: 1, label: 'УРАН',  color: '#66bb6a', radius: 3 },
+  // Plutonium: long range. 2× uranium's range, default fire rate,
+  // 1× dmg, 1 per shot. Best for sniping.
+  plutonium: { fireMult: 1.0,  dmgMult: 1.0,  rangeMult: 2.0, cost: 1, label: 'ПЛУТ', color: '#42a5f5', radius: 3 },
+  // Thorium: heavy. 10× rarer (fire rate ÷10), 10× dmg, 3× range.
+  // Cost 1 per shot. Rarity is in the initial count + future drop
+  // rates (10× less common than uranium/plutonium, per user
+  // "их просто будет в 10раз меньше на карте").
+  thorium:  { fireMult: 0.1,  dmgMult: 10.0, rangeMult: 3.0, cost: 1, label: 'ТОР',  color: '#ff1744', radius: 4 },
   // Black (fallback when ALL ammo is empty). 3× closer range,
   // 3× slower fire rate, 1× dmg, 0 per shot (free). Visually
   // distinct from the coloured rounds.
-  black: { fireMult: 0.33, dmgMult: 1.0, rangeMult: 0.33, cost: 0, label: 'ЧЁРНЫЕ' },
+  black:    { fireMult: 0.33, dmgMult: 1.0,  rangeMult: 0.33, cost: 0, label: 'ЧЁРН', color: '#9e9e9e', radius: 2 },
 };
-// Initial ammo on spawn. v0.3.0-pre15: red reduced 5 → 1 to
-// match the "10× less on the map" user intent (per-colour cost is
-// 1 each, rarity is in the initial count). Bots skip the cost
-// (TZ v0.6 §9.1) and fire green by default.
-const AMMO_INITIAL_INVENTORY = { green: 200, blue: 30, red: 1 };
-const AMMO_DEFAULT_TYPE = 'green';
-// Color for the bullet (rendered as fill in public/js/bullet.js).
-const AMMO_BULLET_COLORS = {
-  green: '#66bb6a',  // bright green
-  blue:  '#42a5f5',  // bright blue
-  red:   '#ff1744',  // bright red
-  black: '#9e9e9e',  // gray (looks "spent")
-};
-// Optional radius bump for visibility (red is fatter, green is thin).
-const AMMO_BULLET_RADIUS = {
-  green: 3,
-  blue:  3,
-  red:   4,
-  black: 2,
-};
+// Initial ammo on spawn (the player's starting U/P/T inventory).
+// Uranium is cheap and abundant; plutonium is moderate; thorium
+// is 10× rarer (1 starting shot). Bots skip the cost (TZ v0.6
+// §9.1) and fire uranium by default.
+const AMMO_INITIAL_INVENTORY = { uranium: 200, plutonium: 30, thorium: 1 };
+const AMMO_DEFAULT_TYPE = 'uranium';
 
 // ─── Walls / Build ────────────────────────────────────────────────────────
 const BRICK_HP = 200;      // v0.3.0-pre13: 200 HP/brick so a scout (dmg 40) takes 5 hits to destroy, showing the full crack progression (hairline → medium → vertical → horizontal → gone)
@@ -496,7 +480,6 @@ module.exports = {
   BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT, BULLET_HP_SHAPE,
   RECOIL_PUSH_PX, KNOCKBACK_PUSH_PX,
   AMMO_TYPES, AMMO_STATS, AMMO_INITIAL_INVENTORY, AMMO_DEFAULT_TYPE,
-  AMMO_BULLET_COLORS, AMMO_BULLET_RADIUS,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL,
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
   // Phase 4a (additive — exports for the new building system)

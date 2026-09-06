@@ -1,17 +1,18 @@
-// v0.3.0-pre15 ammo smoke test (extends the pre14 test). Verifies:
-//   1. snapshot.me.ammo and me.ammoType are present
-//   2. initial inventory: green=200, blue=30, red=1 (red 10x rarer
-//      per user "10x less on the map")
-//   3. ammoType is a valid value
+// v0.3.0-pre17 ammo smoke test. Verifies:
+//   1. snapshot.me.inventory and me.ammoType are present
+//   2. initial inventory: uranium=200, plutonium=30, thorium=1
+//      (uranium cheap, plutonium moderate, thorium 10x rarer)
+//   3. ammoType is a valid value (uranium/plutonium/thorium/black)
 //   4. ammo decreases over time
 //   5. final ammoType is a valid value
 //   6. fired bullets carry ammoType and color
 //   7. AUTO-SWITCH on empty: when the current type runs out, the
-//      server switches to the colored type with the most ammo, and
-//      the snapshot reflects the new selection (so the client HUD
-//      highlights the right button without the user pressing it).
-//   8. FALLBACK to black: when ALL colored ammo is empty, the
-//      server fires free 'black' bullets.
+//      server switches to the type with the most ammo, and the
+//      snapshot reflects the new selection.
+//   8. FALLBACK to black: when ALL ammo is empty, the server
+//      fires free 'black' bullets.
+//   9. (v0.3.0-pre17) ammo IS the inventory: me.ammo and
+//      me.inventory are the same field, no duplicate counter.
 const WebSocket = require('ws');
 
 const URL = process.env.URL || 'ws://127.0.0.1:8080/ws';
@@ -41,21 +42,18 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
       // WELCOME
       myId = m.id;
       // Hold FIRE for ~12 seconds with autoFire at ~30 Hz. Initial
-      // ammo: green=200, blue=30, red=1. We always send 'green'
-      // (the user's selection). The server should auto-switch as
-      // each type runs out:
-      //   - first ~8.3 sec: fire green (200/24)
-      //   - then ~3.75 sec: fire blue (30/8)
-      //   - then ~1.25 sec: fire red (1/0.8)
+      // inventory: uranium=200, plutonium=30, thorium=1. We always
+      // send 'uranium' (the user's selection). The server should
+      // auto-switch as each type runs out:
+      //   - first ~8.3 sec: fire uranium (200/24)
+      //   - then ~3.75 sec: fire plutonium (30/8)
+      //   - then ~1.25 sec: fire thorium (1/0.8)
       //   - then: fire black (free, 0.33× rate)
-      // The auto-switch is published via p.ammoType, so we expect
-      // to see ammoType transition through green → blue → red →
-      // black in the snapshot stream.
       let frame = 0;
       const tick = () => {
         if (frame >= 360) { ws.close(); return; }
         const flags = 16 | 128;  // FIRE + AUTO_FIRE
-        send(flags, 'green');
+        send(flags, 'uranium');
         frame++;
         setTimeout(tick, 33);
       };
@@ -77,36 +75,41 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
     const first = own[0];
     const last = own[own.length - 1];
 
-    // 1. ammo and ammoType fields present in snapshot
-    check(first.ammo && typeof first.ammo === 'object', 'ammo-present',
-      `me.ammo missing or wrong type: ${JSON.stringify(first.ammo)}`);
+    // 1. inventory and ammoType fields present in snapshot
+    check(first.inventory && typeof first.inventory === 'object', 'inventory-present',
+      `me.inventory missing or wrong type: ${JSON.stringify(first.inventory)}`);
     check(typeof first.ammoType === 'string', 'ammoType-present',
       `me.ammoType missing or wrong type: ${JSON.stringify(first.ammoType)}`);
 
-    // 2. initial inventory: green=200, blue=30, red=1 (v0.3.0-pre15)
-    if (first.ammo) {
-      check(first.ammo.green >= 195 && first.ammo.green <= 200, 'init-green-200',
-        `got ${first.ammo.green}`);
-      check(first.ammo.blue === 30, 'init-blue-30', `got ${first.ammo.blue}`);
-      check(first.ammo.red === 0 || first.ammo.red === 1, 'init-red-1',
-        `got ${first.ammo.red} (pre15 expects 0..1)`);
+    // 1b. v0.3.0-pre17: NO separate ammo field on the wire
+    check(first.ammo === undefined, 'no-ammo-field',
+      'expected no ammo field (pre17 unification), got ' + JSON.stringify(first.ammo));
+
+    // 2. initial inventory: uranium=200, plutonium=30, thorium=1
+    if (first.inventory) {
+      check(first.inventory.uranium >= 195 && first.inventory.uranium <= 200, 'init-uranium-200',
+        `got ${first.inventory.uranium}`);
+      check(first.inventory.plutonium === 30, 'init-plutonium-30',
+        `got ${first.inventory.plutonium}`);
+      check(first.inventory.thorium === 0 || first.inventory.thorium === 1, 'init-thorium-1',
+        `got ${first.inventory.thorium} (pre17 expects 0..1)`);
     }
 
-    // 3. ammoType is one of green/blue/red/black
-    check(['green', 'blue', 'red', 'black'].includes(first.ammoType),
+    // 3. ammoType is one of uranium/plutonium/thorium/black
+    check(['uranium', 'plutonium', 'thorium', 'black'].includes(first.ammoType),
       'ammoType-valid', `got ${first.ammoType}`);
 
     // 4. ammo decreases over time
-    if (last.ammo) {
-      const totalFirst = first.ammo.green + first.ammo.blue + first.ammo.red;
-      const totalLast = (last.ammo.green || 0) + (last.ammo.blue || 0) + (last.ammo.red || 0);
-      check(totalLast < totalFirst, 'ammo-decreased',
-        `expected ammo to decrease (${totalFirst} → ${totalLast})`);
+    if (last.inventory) {
+      const totalFirst = first.inventory.uranium + first.inventory.plutonium + first.inventory.thorium;
+      const totalLast = (last.inventory.uranium || 0) + (last.inventory.plutonium || 0) + (last.inventory.thorium || 0);
+      check(totalLast < totalFirst, 'inventory-decreased',
+        `expected inventory to decrease (${totalFirst} → ${totalLast})`);
     }
 
     // 5. final ammoType is valid
     if (last.ammoType) {
-      check(['green', 'blue', 'red', 'black'].includes(last.ammoType),
+      check(['uranium', 'plutonium', 'thorium', 'black'].includes(last.ammoType),
         'final-ammoType-valid', `got ${last.ammoType}`);
     }
 
@@ -124,32 +127,26 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
         `bullet missing ammoType: ${JSON.stringify(lastBullet)}`);
     }
 
-    // 7. AUTO-SWITCH on empty: we sent 'green' the whole time, so
-    // the server's auto-switch must have kicked in at some point.
-    // Find a snapshot with a non-green ammoType.
-    const switchedSnapshot = own.find(p => p.ammoType && p.ammoType !== 'green');
+    // 7. AUTO-SWITCH on empty: we sent 'uranium' the whole time,
+    // so the server's auto-switch must have kicked in.
+    const switchedSnapshot = own.find(p => p.ammoType && p.ammoType !== 'uranium');
     check(!!switchedSnapshot, 'auto-switch-happened',
-      `never saw a non-green ammoType in ${own.length} snapshots (first was ${first.ammoType}, last was ${last.ammoType})`);
+      `never saw a non-uranium ammoType in ${own.length} snapshots (first was ${first.ammoType}, last was ${last.ammoType})`);
     if (switchedSnapshot) {
-      check(['green', 'blue', 'red', 'black'].includes(switchedSnapshot.ammoType),
+      check(['uranium', 'plutonium', 'thorium', 'black'].includes(switchedSnapshot.ammoType),
         'auto-switch-valid', `got ${switchedSnapshot.ammoType}`);
     }
 
-    // 8. At the end, all 3 colored ammos should be 0 (or near-zero
-    // — we fired everything that was available).
-    if (last.ammo) {
-      const allEmpty = (last.ammo.green || 0) === 0
-                     && (last.ammo.blue || 0) === 0
-                     && (last.ammo.red || 0) === 0;
-      check(allEmpty, 'all-colored-depleted',
-        `expected all colored ammo = 0 at end, got green=${last.ammo.green} blue=${last.ammo.blue} red=${last.ammo.red}`);
+    // 8. At the end, all 3 inventory types should be 0
+    if (last.inventory) {
+      const allEmpty = (last.inventory.uranium || 0) === 0
+                     && (last.inventory.plutonium || 0) === 0
+                     && (last.inventory.thorium || 0) === 0;
+      check(allEmpty, 'all-inventory-depleted',
+        `expected all inventory = 0 at end, got uranium=${last.inventory.uranium} plutonium=${last.inventory.plutonium} thorium=${last.inventory.thorium}`);
     }
 
-    // 9. FALLBACK to black: if the test ran long enough to deplete
-    // everything, the final ammoType should be 'black'. This is
-    // informational (the test is OK if we didn't quite get there)
-    // but it's a strong signal that the auto-switch + black path
-    // both work.
+    // 9. FALLBACK to black (informational)
     if (last.ammoType === 'black') {
       pass('fell-back-to-black');
     } else {

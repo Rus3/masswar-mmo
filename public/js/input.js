@@ -32,11 +32,13 @@ export class Input {
       contextmenu: (e) => e.preventDefault(),
     };
   }
-  // v0.3.0-pre14: set the current ammo type. Called by the HUD
+  // v0.3.0-pre14/17: set the current ammo type. Called by the HUD
   // button click and by hotkey handlers. Triggers onAmmo so the
-  // host can flush an immediate INPUT frame.
+  // host can flush an immediate INPUT frame. v0.3.0-pre17: types
+  // are 'uranium' | 'plutonium' | 'thorium' (the resource names,
+  // not the colour names).
   setAmmoType(t) {
-    if (t !== 'green' && t !== 'blue' && t !== 'red') return;
+    if (t !== 'uranium' && t !== 'plutonium' && t !== 'thorium') return;
     if (this.ammoType === t) return;
     this.ammoType = t;
     if (this.onAmmo) this.onAmmo();
@@ -81,12 +83,13 @@ export class Input {
       this.enabled = false;
       return;
     }
-    // v0.3.0-pre14: ammo-type hotkeys (G/H/J on the home row,
-    // ergonomic and out of the way of WASD/build hotkeys). Flush
-    // an immediate INPUT frame via onAmmo.
-    if (k === 'KeyG') { e.preventDefault(); this.setAmmoType('green'); return; }
-    if (k === 'KeyH') { e.preventDefault(); this.setAmmoType('blue');  return; }
-    if (k === 'KeyJ') { e.preventDefault(); this.setAmmoType('red');   return; }
+    // v0.3.0-pre14/17: ammo-type hotkeys (G/H/J on the home row).
+    // v0.3.0-pre17: G→uranium, H→plutonium, J→thorium (the
+    // colour names are now aliases: green→uranium, blue→plutonium,
+    // red→thorium). Flush an immediate INPUT frame via onAmmo.
+    if (k === 'KeyG') { e.preventDefault(); this.setAmmoType('uranium');  return; }
+    if (k === 'KeyH') { e.preventDefault(); this.setAmmoType('plutonium'); return; }
+    if (k === 'KeyJ') { e.preventDefault(); this.setAmmoType('thorium');  return; }
     // build mode toggle (Tab)
     if (k === 'Tab') {
       e.preventDefault();

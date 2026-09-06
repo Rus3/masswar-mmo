@@ -113,12 +113,14 @@ export class HUD {
       coords.textContent = `${gx}:${gy}`;
     }
 
-    // v0.3.0-pre14: ammo panel — update counts + active class. The
-    // server publishes the post-auto-switch ammoType, so we mirror
-    // it directly. Buttons call input.setAmmoType on click.
-    const ammo = me.ammo || { green: 0, blue: 0, red: 0 };
-    const currentType = me.ammoType || 'green';
-    for (const t of ['green', 'blue', 'red']) {
+    // v0.3.0-pre14/17: ammo panel — update counts + active class.
+    // v0.3.0-pre17: ammo IS the player's inventory (uranium /
+    // plutonium / thorium). The server publishes the post-auto-
+    // switch ammoType; we mirror it directly. Buttons call
+    // input.setAmmoType on click.
+    const ammo = me.inventory || { uranium: 0, plutonium: 0, thorium: 0 };
+    const currentType = me.ammoType || 'uranium';
+    for (const t of ['uranium', 'plutonium', 'thorium']) {
       const btn = $('ammo-' + t);
       const cnt = $('ammo-count-' + t);
       if (cnt) cnt.textContent = String(ammo[t] || 0);

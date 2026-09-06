@@ -76,9 +76,9 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
 .ammo-dot {
   display: inline-block; width: 10px; height: 10px; border-radius: 50%;
 }
-.ammo-dot-green { background: #66bb6a; box-shadow: 0 0 4px #66bb6a; }
-.ammo-dot-blue  { background: #42a5f5; box-shadow: 0 0 4px #42a5f5; }
-.ammo-dot-red   { background: #ff1744; box-shadow: 0 0 4px #ff1744; }
+.ammo-dot-uranium  { background: #66bb6a; box-shadow: 0 0 4px #66bb6a; }
+.ammo-dot-plutonium { background: #42a5f5; box-shadow: 0 0 4px #42a5f5; }
+.ammo-dot-thorium  { background: #ff1744; box-shadow: 0 0 4px #ff1744; }
 .ammo-count {
   color: #fff; min-width: 22px; text-align: right;
 }

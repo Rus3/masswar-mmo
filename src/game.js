@@ -47,23 +47,25 @@ function buildingKindFromMode(mode) {
   }
 }
 
-// v0.3.0-pre15: resolve the effective ammo type for a player.
+// v0.3.0-pre15/17: resolve the effective ammo type for a player.
 //   1. If the player's current selection is a colored type AND it
 //      has ammo, respect the selection (the user picked this on
 //      purpose).
 //   2. Otherwise, find the colored type with the most ammo
 //      (auto-switch / recovery from black). Ties broken by the
-//      canonical AMMO_TYPES order: green > blue > red.
+//      canonical AMMO_TYPES order: uranium > plutonium > thorium.
 //   3. If no colored type has ammo, fall back to the free 'black'
 //      bullets.
 //
 // Pure function (no side effects on the player record). Callers
 // (tryFire / applyInput / tick) update `p.ammoType` to the returned
-// value so the snapshot reflects the new state. The function is
-// shared between bots and humans — bots always fire green, so they
-// skip the call entirely.
+// value so the snapshot reflects the new state. v0.3.0-pre17: the
+// ammo source is `p.inventory` (uranium/plutonium/thorium) — not a
+// separate `p.ammo` field. So coin pickups (which call
+// addToInventory) directly refill ammo. Bots fire 'uranium' (the
+// default) and skip the cost.
 function resolveAmmoType(player) {
-  const inv = (player && player.ammo) || { green: 0, blue: 0, red: 0 };
+  const inv = (player && player.inventory) || { uranium: 0, plutonium: 0, thorium: 0 };
   const current = (player && player.ammoType) || AMMO_DEFAULT_TYPE;
   // 1. Respect the player's current selection if it has ammo.
   if (current !== 'black' && (inv[current] || 0) > 0) return current;
@@ -275,12 +277,12 @@ class Game {
     // diep.io-style auto-fire toggle (bit 7 of INPUT). Server is authoritative:
     // we store the latest bit from the client and use it in combat step.
     player.autoFire = !!(input.flags & INPUT.AUTO_FIRE);
-    // v0.3.0-pre14: ammo type switch. `input.a` is one of
-    // 'green' | 'blue' | 'red' (string) or undefined (no change).
-    // Server stores the latest selection; v0.3.0-pre15 then runs
-    // resolveAmmoType to handle the "user selected an empty type"
-    // case (auto-switch to the best colored with ammo, or black
-    // if all empty). Bots ignore (always green).
+    // v0.3.0-pre14/15/17: ammo type switch. `input.a` is one of
+    // 'uranium' | 'plutonium' | 'thorium' (string) or undefined
+    // (no change). Server stores the latest selection; v0.3.0-pre15
+    // then runs resolveAmmoType to handle the "user selected an
+    // empty type" case (auto-switch to the best resource with
+    // ammo, or black if all empty). Bots ignore.
     if (typeof input.a === 'string' && !player.bot) {
       if (AMMO_STATS[input.a]) {
         player.ammoType = input.a;
@@ -342,16 +344,16 @@ class Game {
 
   tryFire(player, now) {
     if (!player || !player.alive) return false;
-    // v0.3.0-pre14/15: ammo system. Resolve the effective ammo type
-    // via resolveAmmoType (handles auto-switch on empty, recover
-    // from black, "best colored" pick). Bots always fire green and
-    // skip the inventory cost.
-    let ammoType = (player.bot || !player.ammo)
-      ? 'green'
+    // v0.3.0-pre14/15/17: ammo system. Resolve the effective ammo
+    // type via resolveAmmoType (handles auto-switch on empty,
+    // recover from black, "best resource" pick). Bots always
+    // fire uranium and skip the inventory cost.
+    let ammoType = (player.bot || !player.inventory)
+      ? AMMO_DEFAULT_TYPE
       : resolveAmmoType(player);
     if (!player.bot) {
       // Cost check. Bots don't pay; black is free.
-      const inv = player.ammo;
+      const inv = player.inventory;
       const stats = AMMO_STATS[ammoType];
       if (stats.cost > 0) {
         if ((inv[ammoType] || 0) < stats.cost) return false;  // edge: race
@@ -365,7 +367,7 @@ class Game {
     }
     const stats = AMMO_STATS[ammoType];
     // Effective fire rate = base × ammo multiplier. Bots use the
-    // green-ammo cooldown (3× the legacy 8/s = 24/s).
+    // uranium-ammo cooldown (3× the legacy 8/s = 24/s).
     const effectiveFireHz = FIRE_RATE_HZ * stats.fireMult;
     if (now - player.lastShotAt < 1000 / effectiveFireHz) return false;
     player.lastShotAt = now;
@@ -386,7 +388,7 @@ class Game {
     const mx = player.x + Math.cos(player.turret) * muzzleOffset;
     const my = player.y + Math.sin(player.turret) * muzzleOffset;
     // Phase 3: tier-locked damage + range (with branch multiplier for
-    // 3×3 light tanks). v0.3.0-pre14: ammo multipliers scale these.
+    // 3×3 light tanks). v0.3.0-pre14/17: ammo multipliers scale these.
     const baseDmg = damageForTier(player.tier, player.branch);
     const baseRange = rangeForTierPx(player.tier, player.branch);
     const dmg = Math.round(baseDmg * stats.dmgMult);
@@ -565,14 +567,14 @@ class Game {
         allowedDoorOwners: p.allowedDoorOwners
           ? Array.from(p.allowedDoorOwners)
           : [],
-        // v0.3.0-pre14: ammo system. `ammo` is {green, blue, red}
-        // integer counts. `ammoType` is the player's current selection
-        // (one of 'green' | 'blue' | 'red'). The client uses these to
-        // render the ammo HUD and the 3 selection buttons.
-        ammo: p.ammo
-          ? { green: p.ammo.green || 0, blue: p.ammo.blue || 0, red: p.ammo.red || 0 }
-          : { green: 0, blue: 0, red: 0 },
-        ammoType: p.ammoType || 'green',
+        // v0.3.0-pre14/17: ammo system. The player's inventory IS
+        // the ammo source (uranium/plutonium/thorium). ammoType is
+        // the current selection (one of 'uranium' | 'plutonium' |
+        // 'thorium' | 'black'). The client uses these to render
+        // the ammo HUD and the 3 selection buttons. The inventory
+        // is already serialised above as `inventory` — no separate
+        // `ammo` field on the wire.
+        ammoType: p.ammoType || AMMO_DEFAULT_TYPE,
       });
     }
     const items = this.items.map(it => {

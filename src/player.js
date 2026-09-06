@@ -122,13 +122,14 @@ function makePlayer(name, pid) {
     lastHitAt: 0,
     // nickname
     pname: '',
-    // Phase 2: per-resource inventory + vault. Both are flat
-    // {uranium,plutonium,thorium} integer counters. Inventory is
-    // infinite (no cap); the death drop pulls 70% of inventory out
-    // as coins on the death tile and 30% into the vault. The vault
-    // is just a counter for now — Phase 6 will surface it as the
-    // per-base stash on respawn.
-    inventory: { uranium: 0, plutonium: 0, thorium: 0 },
+    // v0.3.0-pre17: ammo is now the same as inventory. The U/P/T
+    // counts the player picks up on the map ARE the ammo (uranium=
+    // cheap/green, plutonium=long-range/blue, thorium=heavy/red).
+    // Initial ammo = AMMO_INITIAL_INVENTORY so the player starts
+    // with bullets loaded. Coin pickups still add to this counter
+    // (via addToInventory); firing deducts from it (via tryFire).
+    // Vault is per-base stash (Phase 6 future); not used as ammo.
+    inventory: { ...AMMO_INITIAL_INVENTORY },
     vault:     { uranium: 0, plutonium: 0, thorium: 0 },
     // Phase 4a (TZ v0.6 §6.3): building system bookkeeping.
     //   buildings           — id → building (for fast owner lookup, cap counting)
@@ -163,15 +164,14 @@ function makePlayer(name, pid) {
     // (see src/systems/doors.js#tickDoors) so leaving the flag re-locks
     // the doors. Initialised lazily to an empty Set for legacy players.
     allowedDoorOwners: new Set(),
-    // v0.3.0-pre14: ammo system. 3 colour-coded ammo types with
-    // per-type fire rate / damage / range / cost (see AMMO_STATS).
-    // ammoType is the player's current selection (one of 'green',
-    // 'blue', 'red'). When the selected type is empty, the server
-    // auto-switches to the type with the most ammo (and updates
-    // ammoType in the snapshot). When ALL three are empty the tank
-    // fires "black" bullets (free, weak, close, slow). Bots use
-    // 'green' and skip the cost check.
-    ammo: { ...AMMO_INITIAL_INVENTORY },
+    // v0.3.0-pre14/15/17: ammo system. The inventory (set above) IS
+    // the ammo source — no separate `p.ammo` field. ammoType is
+    // the player's current selection (one of 'uranium',
+    // 'plutonium', 'thorium' from AMMO_TYPES, or 'black' as the
+    // free fallback when all 3 are empty). When the selected
+    // resource is empty, the server auto-switches to the type
+    // with the most ammo (and updates ammoType in the snapshot).
+    // Bots use AMMO_DEFAULT_TYPE ('uranium') and skip the cost.
     ammoType: AMMO_DEFAULT_TYPE,
   };
 }

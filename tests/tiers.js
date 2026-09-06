@@ -76,8 +76,14 @@ function case3() {
 // ── Case 4: tryAutoUpgrade — scout → light (with branch) ───────────
 function case4() {
   console.log('[tiers] case 4: tryAutoUpgrade scout → light');
-  // 4a. Just below threshold: no upgrade.
+  // v0.3.0-pre17: makePlayer seeds inventory with AMMO_INITIAL_INVENTORY
+  // (200/30/1). Zero it out so the upgrade thresholds (9999/10000)
+  // aren't tipped over by the initial ammo.
   const p1 = makePlayer('T4a', 'pid-t4a');
+  p1.inventory.uranium = 0;
+  p1.inventory.plutonium = 0;
+  p1.inventory.thorium = 0;
+  // 4a. Just below threshold: no upgrade.
   p1.inventory.uranium = 9999;
   check(tryAutoUpgrade(p1) === null, 'scout-9999-no', `got ${tryAutoUpgrade(p1)}`);
   check(p1.tier === 'scout' && p1.size === 2, 'scout-9999-still-scout', `tier=${p1.tier} size=${p1.size}`);
@@ -97,6 +103,9 @@ function case4() {
 function case5() {
   console.log('[tiers] case 5: tryAutoUpgrade light → medium');
   const p = makePlayer('T5', 'pid-t5');
+  p.inventory.uranium = 0;
+  p.inventory.plutonium = 0;
+  p.inventory.thorium = 0;
   p.tier = 'light'; p.size = 3; p.maxHp = 200; p.hp = 200; p.branch = 'blue';
   p.inventory.uranium = 99999;
   check(tryAutoUpgrade(p) === null, 'light-99999-no', `got ${tryAutoUpgrade(p)}`);
@@ -113,6 +122,9 @@ function case5() {
 function case6() {
   console.log('[tiers] case 6: tryAutoUpgrade medium → heavy');
   const p = makePlayer('T6', 'pid-t6');
+  p.inventory.uranium = 0;
+  p.inventory.plutonium = 0;
+  p.inventory.thorium = 0;
   p.tier = 'medium'; p.size = 4; p.maxHp = 400; p.hp = 400;
   p.inventory.uranium = 999999;
   check(tryAutoUpgrade(p) === null, 'medium-999999-no', `got ${tryAutoUpgrade(p)}`);
@@ -140,6 +152,11 @@ function case7() {
 function case8() {
   console.log('[tiers] case 8: upgrade does NOT consume resources');
   const p = makePlayer('T8', 'pid-t8');
+  // v0.3.0-pre17: makePlayer seeds inventory with AMMO_INITIAL_INVENTORY
+  // (200/30/1). Zero it out so the test starts from a clean slate.
+  p.inventory.uranium = 0;
+  p.inventory.plutonium = 0;
+  p.inventory.thorium = 0;
   p.inventory.uranium = 50000;  // 5× the cost of light
   const before = totalResources(p);
   tryAutoUpgrade(p);
@@ -154,24 +171,37 @@ function case8() {
 // ── Case 9: consumeResourceForShot — order, empty, mixed ───────────
 function case9() {
   console.log('[tiers] case 9: consumeResourceForShot order');
+  // v0.3.0-pre17: makePlayer seeds inventory with AMMO_INITIAL_INVENTORY
+  // (200/30/1). Zero it out so the consumption order tests start
+  // from a known state (the order is U → P → T, so uranium would
+  // always be consumed first if not zeroed).
+  function resetInv(p) {
+    p.inventory.uranium = 0;
+    p.inventory.plutonium = 0;
+    p.inventory.thorium = 0;
+  }
   // 9a. Empty inventory → false.
   const a = makePlayer('T9a', 'pid-t9a');
+  resetInv(a);
   const aRes = consumeResourceForShot(a);
   check(aRes === false, 'empty-false', `got ${aRes}`);
   // 9b. Only uranium → consumes uranium.
   const b = makePlayer('T9b', 'pid-t9b');
+  resetInv(b);
   b.inventory.uranium = 5;
   const bRes = consumeResourceForShot(b);
   check(bRes === true, 'only-u-true', `got ${bRes}`);
   check(b.inventory.uranium === 4, 'only-u-decrement', `uranium=${b.inventory.uranium}`);
   // 9c. Only plutonium → consumes plutonium.
   const c = makePlayer('T9c', 'pid-t9c');
+  resetInv(c);
   c.inventory.plutonium = 3;
   const cRes = consumeResourceForShot(c);
   check(cRes === true, 'only-p-true', `got ${cRes}`);
   check(c.inventory.plutonium === 2, 'only-p-decrement', `plutonium=${c.inventory.plutonium}`);
   // 9d. Only thorium → consumes thorium.
   const d = makePlayer('T9d', 'pid-t9d');
+  resetInv(d);
   d.inventory.thorium = 1;
   const dRes = consumeResourceForShot(d);
   check(dRes === true, 'only-t-true', `got ${dRes}`);
@@ -180,12 +210,14 @@ function case9() {
   check(d2Res === false, 'only-t-empty-false', `got ${d2Res}`);
   // 9e. All three: first non-empty wins (uranium).
   const e = makePlayer('T9e', 'pid-t9e');
+  resetInv(e);
   e.inventory.uranium = 1; e.inventory.plutonium = 1; e.inventory.thorium = 1;
   const eRes = consumeResourceForShot(e);
   check(eRes === true, 'all-true', `got ${eRes}`);
   check(e.inventory.uranium === 0 && e.inventory.plutonium === 1 && e.inventory.thorium === 1, 'all-u-consumed', JSON.stringify(e.inventory));
   // 9f. Uranium empty, plutonium+thorium present: consumes plutonium.
   const f = makePlayer('T9f', 'pid-t9f');
+  resetInv(f);
   f.inventory.uranium = 0; f.inventory.plutonium = 7; f.inventory.thorium = 2;
   const fRes = consumeResourceForShot(f);
   check(fRes === true, 'p-then-true', `got ${fRes}`);

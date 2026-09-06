@@ -125,7 +125,7 @@ net.on('snapshot', (msg) => {
   state.buildings = msg.buildings || [];
   // v0.3.0-pre15: sync the client's input.ammoType to the server's
   // authoritative ammoType. Without this, the client keeps sending
-  // its stale selection (e.g. 'green' after it ran out) and the
+  // its stale selection (e.g. 'uranium' after it ran out) and the
   // server's auto-switch on the next fire is undone by the next
   // INPUT frame that re-applies the old selection. Syncing here
   // makes the next INPUT carry the resolved type (or 'black' if
