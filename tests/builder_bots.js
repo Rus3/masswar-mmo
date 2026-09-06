@@ -124,10 +124,14 @@ function case1() {
   }
   check(shapeOk, 'init-builder-shape', shapeWhy || 'ok');
 
-  // BOT_TYPES contains 'builder' as the 6th entry.
+  // BOT_TYPES contains 'builder' as the 6th entry. v0.3.0-pre24:
+  // 'tester' is the 7th entry; length is 7.
   check(BOT_TYPES.indexOf('builder') === 5, 'bot-types-builder-index-5',
     `BOT_TYPES=${JSON.stringify(BOT_TYPES)}`);
-  check(BOT_TYPES.length === 6, 'bot-types-length-6', `got ${BOT_TYPES.length}`);
+  check(BOT_TYPES.length === 7, 'bot-types-length-7', `got ${BOT_TYPES.length}`);
+  // v0.3.0-pre24: 'tester' is the 7th (last) entry.
+  check(BOT_TYPES.indexOf('tester') === 6, 'bot-types-tester-index-6',
+    `BOT_TYPES=${JSON.stringify(BOT_TYPES)}`);
 }
 
 // ── Case 2: brokenBricks starts empty, exposed on snapshot ─────────

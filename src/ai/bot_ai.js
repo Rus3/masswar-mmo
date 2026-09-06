@@ -49,6 +49,9 @@
 //      uses the regular input flags). Phase 7 keeps the contract: AI
 //      never touches `p.gridX/Y/px/py` directly.
 //
+//   5. v0.3.0-pre24: 7th type "tester" — visually a player, AI = hybrid.
+//      See `tickTester` in `bot_types.js`.
+//
 // The five per-type handler bodies live in `src/ai/bot_types.js`; they
 // are re-exported from this module so `tests/bots_v2.js` (which
 // destructures `tickScout` etc. directly from `./ai/bot_ai`) keeps
@@ -61,7 +64,7 @@ const { isSolid } = require('../world');
 const { createFSM } = require('./fsm');
 const { findPath } = require('./pathfinding');
 const {
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder, tickTester,
 } = require('./bot_types');
 
 // ─── Bot type registry ───────────────────────────────────────────────
@@ -70,8 +73,10 @@ const {
 // `p.botType` field on the player object. Defaults: 'scout' for
 // Game.spawnBots, 'factory' for tickBotFactories, 'builder' for
 // Game.spawnBuilderBots. The 6th type ('builder') was added in
-// v0.3.0-pre20; see `tickBuilder` in `bot_types.js`.
-const BOT_TYPES = ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder'];
+// v0.3.0-pre20; see `tickBuilder` in `bot_types.js`. The 7th
+// type ('tester') was added in v0.3.0-pre24 — visually a player,
+// AI = fighter+scout hybrid. See `tickTester` in `bot_types.js`.
+const BOT_TYPES = ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder', 'tester'];
 
 // AI tick period (TZ v0.6 §9.3). Heavy work (re-pick target, re-plan
 // path) runs at most every 500 ms. Movement-flag updates are every
@@ -316,6 +321,7 @@ function tickBotFSM(game, p) {
     case 'hauler':  tickHauler(game, p); break;
     case 'factory': tickFactory(game, p); break;
     case 'builder': tickBuilder(game, p, now); break;
+    case 'tester':  tickTester(game, p); break;
     case 'scout':
     default:        tickScout(game, p); break;
   }
@@ -350,7 +356,7 @@ module.exports = {
   BOT_TYPES, AI_TICK_INTERVAL_MS,
   tickBotFSM,
   // Per-type handlers (exported for tests + future direct use).
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder, tickTester,
   // Picker helpers — `pickTarget` is the legacy name (TZ pre-7.0) for
   // the scout's PATROL target picker. Renamed `pickScoutPatrolTarget`
   // internally; the shim (`src/bot.js`) re-exports it as `pickTarget`

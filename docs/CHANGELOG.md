@@ -1,5 +1,125 @@
 # Changelog
 
+## v0.3.0-pre24 - 2026-09-06 (Bot-tester type + ghost-wall memory + stress test runner)
+
+User feedback после v0.3.0-pre23: «Write a full bot test... throw 100-200 different ones onto the server. Create a new bot-tester type. They ride and shoot, but for others they look like players... make their behavior smarter. Watch what happens to the map — does it change? Do walls get destroyed and rebuilt? Move the data about the wall that stood there before destruction to the flat layer (its strength at construction). Builders will restore and repair this wall... if there was a building there, no need to restore.»
+
+Все правки additive. Новый 7-й botType, новая коллекция `game.ghostWalls[]`, новый event `EV.BUILDING_RESTORE`, новые stat-счётчики. PROTOCOL_VERSION остаётся 1.
+
+### A. Новый 7-й botType: `tester`
+
+- Визуально неотличим от настоящего игрока: имя `Player<i>` (как у человека), случайный `color` из `makePlayer`'s `COLORS[]`, никакой оранжевой окраски и никакой "B"-эмблемы на turret base (клиентский `tank.js` проверяет только `BOT_TYPE_BUILDER` — tester проходит насквозь к дефолтному рендерингу).
+- AI = гибрид fighter (когда в детект-радиусе есть цель) + scout-patrol (когда целей нет). Реализован в `tickTester` в `src/ai/bot_types.js` — `pickFighterTarget` → `aimAt` + установка movement bits, иначе `pickScoutPatrolTarget` → patrol к ближайшему coin/weaker player/map centre. Без throttle-вызовов (AI_TICK_INTERVAL_MS=500 выдерживается через `tickBotFSM`).
+- Не имеет `ownerId` — `unallied`, бьёт всех подряд. Это намеренно: stress-тест должен показать, как wall-система ведёт себя под давлением, а не как союзники держат оборону.
+- Спавн через `Game.spawnTesterBots(count)` (mirror `spawnBuilderBots`): каждый — `makePlayer('Player<i>', null)` + `p.bot=true; p.botType='tester'; p.ownerId=null`. Реестр в `this.testerBots` Map для introspection (`tests/stress_bots.js` читает `alive` count).
+- Env-driven: `MASSWAR_TESTER_BOTS=N` в `init()` спавнит N tester-ов (default 0, чтобы обычный запуск не менялся). 7-й entry в `BOT_TYPES` (после `scout, fighter, turret, hauler, factory, builder`).
+
+### B. Ghost-wall memory — стена «помнит» свою исходную прочность
+
+- Когда `placeBuilding` создаёт стену (`kind='wall'`), в `game.ghostWalls[]` добавляется запись `{tx, ty, hp, hpMax, owner, builderTier, buildAt, kind:'wall'}`. `hp` / `hpMax` — BigInt-string (как и у самой стены, формат TZ §11.5).
+- Ghost **переживает** стену: когда стену убивают (`damageBuilding` → `newHp === 0n` → `removeBuilding`), `game.ghostWalls` остаётся. Только помечается `g.hp = '0'`, `g.destroyedAt = Date.now()`. Починенная стена (`repairBuilding`) зеркалит `g.hp = b.hp` (починка работает на живом здании, ghost уже на это не влияет).
+- Ghost **потребляется**, когда на той же клетке появляется новая L1 (любая volumetric) или L2 (любая flat). Per user spec: «if there was a building there, no need to restore» — L2 (spawn/key_flag/conveyor/teleport) считается зданием, значит ghost умирает. Это реализовано в `consumeGhostWallAt(game, tx, ty)` (вызывается внутри `placeBuilding` сразу после успешной валидации ячейки, ДО записи нового ghost).
+- Cap `GHOST_WALL_MAX = 128`. FIFO-обрезка: при переполнении выкидываются самые старые записи. 128 хватает, чтобы покрыть ~2× рабочего набора одного builder-бота + буфер для ~3 builder-ов.
+- `recordGhostWall` / `consumeGhostWallAt` живут в `src/systems/buildings.js` (а не в `game.js`) — чтобы избежать циклического `require`. Helper'ы экспортированы для прямого использования в тестах.
+
+### C. `placeBuildingRestored` — восстановление стены из ghost
+
+- Новый метод `Game.placeBuildingRestored(player, ghost)`:
+  1. Вызывает обычный `placeBuilding(this, player, 'wall', ghost.tx, ghost.ty)`. Проходит полный layer-1 / cost / cap / collision pipeline — если ячейка занята, не хватает res, или cap, метод вернёт `false`.
+  2. На успех **перезаписывает** `b.hp = ghost.hp` (BigInt-string). Это и есть восстановление: не свежая стена на 1000, а стена в той прочности, в которой её записал ghost.
+  3. Дополнительно патчит `game.ghostWalls` (новая запись для новой стены должна иметь тот же `hp`, не 1000).
+  4. Инкрементит `game.stats.wallsGhostRestored` (additive stat).
+  5. Эмитит `EV.BUILDING_RESTORE` с полями `id, gridX, gridY, hp, hpMax, by`.
+
+### D. Builder-бот использует ghost walls
+
+- `tickBuilder` (в `src/ai/bot_types.js`) теперь сканирует **параллельно** `game.brokenBricks[]` и `game.ghostWalls[]`. Ghost клетки имеют приоритет, когда расстояние сопоставимо (потому что restore — более «осмысленное» действие, чем построить свежую стену на пустой клетке).
+- Skip-кейс: если на клетке уже есть живая стена (`game.volumetricBuildings.some(b => b.kind==='wall' && b.gridX===g.tx && b.gridY===g.ty && !b.destroyedAt)`), ghost пропускается — стена на месте, восстанавливать нечего.
+- В close-to-target ветке: если `target.isGhost === true` И `typeof game.placeBuildingRestored === 'function'`, бот вызывает `game.placeBuildingRestored(p, target.ghost)` напрямую (минуя `INPUT.BUILD` + `motion step`, потому что бот не умеет нажимать BUILD-флаг). На успех: `builderBuilding=false`, `builderBuildAt=0`, `builderTarget=null` — бот сразу берёт следующую цель.
+- Fallback (если `placeBuildingRestored` нет, например в fake-game тестах) — старое поведение: `buildMode = BUILD.WALL_NEW` + ожидание 4 с.
+
+### E. Стат-счётчики (additive)
+
+- `wallsBuilt` — инкремент в `placeBuilding` для `kind='wall'`. Любая стена (новая или restore) учитывается.
+- `wallsDestroyed` — инкремент в `damageBuilding` при `newHp === 0n` для `kind='wall'`.
+- `wallsRepaired` — инкремент в `repairBuilding` на успех для `kind='wall'`.
+- `wallsGhostRestored` — инкремент в `placeBuildingRestored` на успех. Sub-метрика `wallsBuilt`.
+- `buildingsDestroyed` — инкремент в `placeBuilding` при L1-on-L0 (FLAT_DESTROYED path) И в `damageBuilding` при `newHp === 0n` для не-стен. Любой L1 кроме `wall` идёт сюда.
+- `buildingsBuilt` — инкремент в `placeBuilding` для L1 не-wall (door/gun/mine/factory/bot_factory). `buildingsRepaired` — то же для `repairBuilding`.
+- Все счётчики additive в `game.stats` (existing object), snapshot не меняется.
+
+### F. Wire-формат (additive, PROTOCOL_VERSION остаётся 1)
+
+- `game.ghostWalls[]` — новый top-level key на `SNAPSHOT`. Каждая запись: `{tx, ty, hp, hpMax, owner, builderTier, buildAt, kind}`. Снимок — `this.ghostWalls.slice()` (defensive copy, не shared reference).
+- `EV.BUILDING_RESTORE` — новый event. Поля: `{t, id, gridX, gridY, hp, hpMax, by}`. Additive на проводе — pre24 клиенты получают event type, не знают о нём, игнорируют.
+- `BOT_TYPE_TESTER = 'tester'` — экспортируется и в server, и в client. `GHOST_WALL_MAX = 128` — экспортируется (для будущих HUD).
+- `MAX_PLAYERS = 250` (было 100). Поднято, чтобы stress-тест на 200 tester-ов + 3 builder-а + оператор укладывался в cap с запасом. Cap существует для ограничения per-tick итерации, не wire-формат.
+
+### G. Клиент (additive, никаких breaking changes)
+
+- `public/js/constants.js`: `BOT_TYPE_TESTER`, `GHOST_WALL_MAX`, `EV.BUILDING_RESTORE` экспортированы (mirror сервера).
+- `public/js/main.js`: snapshot handler читает `state.ghostWalls = msg.ghostWalls || []` (как и `state.brokenBricks`).
+- `public/js/world.js#drawWorld`: после X-маркера для `brokenBricks` рисуется маленький 4×4 px красный квадрат в центре каждой ghost-клетки. Subtle — многочисленные ghost'ы не забивают визуал.
+- `public/js/hud.js#drawMinimap`: 1×1 px красная точка на minimap для каждой ghost-клетки. Сразу после buildings section, перед worms.
+- `public/js/tank.js` — **никаких изменений**. Tester-боты проходят через дефолтный рендер (random color, normal name, без badge). `tank.js` проверяет только `p.botType === BOT_TYPE_BUILDER`; для 'tester' условие false → дефолт.
+
+### H. Тесты
+
+- **`tests/ghost_walls.js` (новый, 12 кейсов):**
+  1. `placeBuilding` wall → ghost появляется в `game.ghostWalls` с корректными `hp` / `hpMax` / `owner` / `builderTier` / `buildAt`.
+  2. `damageBuilding` до 0 → wall удалён из `volumetricBuildings`, ghost остаётся с `hp='0'` + `destroyedAt`.
+  3. `placeBuilding` wall поверх ghost → ghost заменён (consume + write).
+  4. `placeBuilding` L2 (spawn) на клетке с ghost → ghost consumed («if there was a building there»).
+  5. `placeBuilding` L1 (gun) на клетке с ghost → ghost consumed.
+  6. `repairBuilding` wall → ghost.hp зеркалит новое `b.hp`.
+  7. Snapshot содержит `ghostWalls: [...]`.
+  8. `getGhostWallAt(tx, ty)` возвращает правильный ghost (или null).
+  9. `consumeGhostWallAt` возвращает true если ghost был, false иначе.
+  10. `GHOST_WALL_MAX=128` cap: после 130 push'ей остаётся 128, FIFO.
+  11. `placeBuildingRestored` happy path: новая стена с `ghost.hp` (например, восстановление на 300/1000).
+  12. `placeBuildingRestored` failure (cell-blocked) → false, новая стена не создана.
+- **`tests/bot_tester.js` (новый, 6 кейсов):**
+  1. `spawnTesterBots(5)` → 5 players с `botType='tester'`, `bot=true`, `ownerId=null`, имя `Player<i>`. `testerBots` Map имеет те же 5.
+  2. `tickTester` с target в detection range → bot aims + autoFire (fighter hybrid path).
+  3. `tickTester` без targets → patrol fallback (inputFlags movement, no FIRE, no build mode).
+  4. `spawnTesterBots(250)` не нарушает `MAX_PLAYERS=250`.
+  5. `BOT_TYPES` содержит 'tester' как 7-й entry.
+  6. `tickBotFSM` диспатчит 'tester' в `tickTester`.
+- **`tests/stress_bots.js` (новый, inspection-only):** 150 tester-ов (env-driven `MASSWAR_TESTER_BOTS`, default 150) + 3 builder-а + ~10 стен + 5 decoy-игроков → 600 ticks (20 с @ 30 Hz) → печатает summary: `tester count at end`, `alive testers`, `tester kills total`, `tester deaths total`, `walls built/destroyed/repaired/restored`, `buildings destroyed`, `ghost walls now`. **Всегда exit 0** — это inspection-тест, не pass/fail. Пользователь читает stdout.
+
+### I. Файлы изменены
+
+- `src/constants.js` — `MAX_PLAYERS=250`, `BOT_TYPE_TESTER`, `GHOST_WALL_MAX`, `TESTER_BOT_DEFAULT_COUNT`, `EV.BUILDING_RESTORE` (+ comments).
+- `src/ai/bot_ai.js` — `BOT_TYPES` (7-й entry), `tickBotFSM` switch case 'tester', импорт + реэкспорт `tickTester`.
+- `src/ai/bot_types.js` — `tickTester` (hybrid), `tickBuilder` теперь сканирует `game.ghostWalls` параллельно с `brokenBricks` и вызывает `placeBuildingRestored` для ghost-targets.
+- `src/game.js` — `this.ghostWalls = []`, `this.testerBots = new Map()` в ctor + init; `spawnTesterBots(count)`; `getGhostWallAt(tx,ty)`; `placeBuildingRestored(player, ghost)`; `ghostWalls:` в `buildSnapshot`; env-driven `MASSWAR_TESTER_BOTS` spawn в конце `init()`.
+- `src/systems/buildings.js` — `recordGhostWall` / `consumeGhostWallAt` (вызываются в `placeBuilding` для wall kind и для любой L1/L2 на клетке с ghost), stat-инкременты (`wallsBuilt` / `buildingsBuilt` / `buildingsDestroyed` / `wallsDestroyed` / `wallsRepaired` / `buildingsRepaired`), ghost-mirror в `damageBuilding` (death) и `repairBuilding` (mirror), `consumeGhostWallAt` в FLAT_DESTROYED path.
+- `src/bot.js` — обновлён docblock (упоминание 7-го botType).
+- `public/js/constants.js` — `BOT_TYPE_TESTER`, `GHOST_WALL_MAX`, `EV.BUILDING_RESTORE` (+ comments).
+- `public/js/main.js` — `state.ghostWalls = []` в default state + `state.ghostWalls = msg.ghostWalls || []` в snapshot handler.
+- `public/js/world.js` — 4×4 px красный квадрат в центре каждой ghost-клетки (после X-маркера для broken bricks).
+- `public/js/hud.js` — 1×1 px красная точка для каждой ghost-клетки в `drawMinimap`.
+- `tests/builder_bots.js` — `BOT_TYPES.length` обновлён 6 → 7, добавлены check'и на 'tester' = index 6.
+- `tests/bots_v2.js` — `BOT_TYPES.length` обновлён 6 → 7, check на 'tester' в `for-of` цикле.
+- `tests/ghost_walls.js` — NEW (12 cases).
+- `tests/bot_tester.js` — NEW (6 cases).
+- `tests/stress_bots.js` — NEW (inspection-only).
+- `run_tests.js` — добавлены 3 новых теста (22 total).
+
+**Замороженные файлы не тронуты:** `server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`. `PROTOCOL_VERSION` остаётся 1.
+
+### J. Index
+
+- v0.3.0-pre24 — bot-tester + ghost-wall memory + stress test runner (этот release)
+- v0.3.0-pre23 — client visual fixes (sub-pixel interp, sand mirror, hard islands, follow minimap)
+- v0.3.0-pre22 — layer split (flat+volumetric) + repair + factory→L3 + bot_factory hp
+- v0.3.0-pre21 — tank upgrade (manual opcode + bot tier cap + branch choice)
+- v0.3.0-pre20 — builder bots + broken-brick memory + 6th bot type
+- v0.3.0-pre19 — worms in sand only + hittable + HP bar + dune texture
+- v0.3.0 — release
+
+---
+
 ## v0.3.0-pre23 - 2026-09-06 (Client visual fixes — sub-pixel interpolation, sand mirror, hard islands, follow minimap)
 
 User feedback после v0.3.0-pre22: четыре визуальных бага в

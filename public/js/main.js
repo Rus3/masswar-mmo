@@ -51,6 +51,14 @@ const state = {
   // brick X-marker overlay in world.js to show the player where
   // the builder bots are headed.
   brokenBricks: [],
+  // v0.3.0-pre24: ghost-wall memory. Filled by the snapshot handler
+  // (additive on the wire). Each entry is
+  // `{tx, ty, hp, hpMax, owner, builderTier, buildAt}` for a cell
+  // that has (or had) a wall. The ghost outlives the wall — used by
+  // the world renderer to draw a small red dot at the cell centre
+  // so the player can see "there used to be a wall here, builder
+  // can restore it". Capped at GHOST_WALL_MAX (128) on the server.
+  ghostWalls: [],
   // v0.3.0-pre22: hovered L3 building id. Set by the building
   // renderer's mouseover check (or the build-mode hover state).
   // The R key reads this to decide which building to repair.
@@ -194,6 +202,13 @@ net.on('snapshot', (msg) => {
   state.volumetricBuildings = msg.volumetricBuildings || [];
   // v0.3.0-pre20: broken-brick memory (additive — falls back to []).
   state.brokenBricks = msg.brokenBricks || [];
+  // v0.3.0-pre24: ghost-wall memory (additive — falls back to []).
+  // Each entry is `{tx, ty, hp, hpMax, owner, builderTier, buildAt}`
+  // for a cell that had a wall (and may or may not still have one).
+  // Used by public/js/world.js to draw a small red dot at the cell
+  // centre so the player can see "there used to be a wall here,
+  // builder can restore it". Additive on the wire.
+  state.ghostWalls = msg.ghostWalls || [];
   // v0.3.0-pre15: sync the client's input.ammoType to the server's
   // authoritative ammoType. Without this, the client keeps sending
   // its stale selection (e.g. 'uranium' after it ran out) and the

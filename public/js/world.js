@@ -306,6 +306,27 @@ export function drawWorld(ctx, camera, state) {
       ctx.stroke();
     }
   }
+  // v0.3.0-pre24: ghost-wall markers. Each entry in
+  // `state.ghostWalls` is `{tx, ty, hp, hpMax, owner, builderTier,
+  // buildAt}` for a cell that USED to have a wall (the wall may
+  // or may not still be there). We draw a small red 4x4 px square
+  // at the cell centre so the player can see "there used to be a
+  // wall here, builder can restore it". The marker is intentionally
+  // subtle (one tiny square per cell) so a full map of ghosts
+  // doesn't visually overwhelm the brick layout — the broken-brick
+  // X marker above is the more "active" cue.
+  if (state.ghostWalls && state.ghostWalls.length > 0) {
+    ctx.fillStyle = 'rgba(255, 82, 82, 0.55)';
+    for (const g of state.ghostWalls) {
+      const sx = g.tx * TILE - camera.x;
+      const sy = g.ty * TILE - camera.y;
+      if (sx + TILE < 0 || sy + TILE < 0 || sx > camera.viewW || sy > camera.viewH) continue;
+      const cx = sx + TILE / 2;
+      const cy = sy + TILE / 2;
+      // 4x4 px dot. Drawn with a single fillRect — no path overhead.
+      ctx.fillRect(cx - 2, cy - 2, 4, 4);
+    }
+  }
 }
 
 // Overlay server-authoritative brick HP/visual states on top of the local map.

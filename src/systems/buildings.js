@@ -55,6 +55,7 @@ const {
   BUILDING_SIZE, BUILDING_LAYER, BUILDING_FIXED_COST,
   MAX_BUILDINGS_PER_PLAYER, BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
   EV, RESOURCE_TYPES, REPAIR_COST_PER_HP,
+  GHOST_WALL_MAX,
 } = require('../constants');
 const {
   isValidKind, buildingCost, makeBuilding,
@@ -109,6 +110,65 @@ function isCellBuildable(game, gridX, gridY, size) {
   if (!canBuildOnCell(game.staticMap, gridX, gridY, size)) return false;
   if (buildingsOverlapping(game, gridX, gridY, size).length > 0) return false;
   return true;
+}
+
+// ─── v0.3.0-pre24: ghost-wall memory ─────────────────────────────────
+//
+// `game.ghostWalls` is a per-cell "last wall" record. The entry
+// outlives the wall itself — it's written on a successful
+// `placeBuilding` for kind='wall' and consumed when a new L1 (wall /
+// door / gun / mine / factory / bot_factory) or L2 (spawn / key_flag /
+// conveyor / teleport) is placed on the same cell. Builder bots read
+// it via `Game.placeBuildingRestored(player, ghost)` to re-create a
+// wall at the ghost's recorded hp.
+//
+// `recordGhostWall` and `consumeGhostWallAt` are intentionally placed
+// in this file (not src/game.js) to avoid a circular require — the
+// game module already requires this file. Implementation note: the
+// ghost is a plain object on `game.ghostWalls`; we don't deep-freeze
+// anything because the repair path (`repairBuilding` below) mutates
+// `g.hp` in place to mirror the live building's hp.
+
+// Append a ghost for a just-built wall. Removes any pre-existing
+// ghost at the same cell (defensive — a re-build can only ever
+// leave one ghost). Capped at GHOST_WALL_MAX (128): when the list
+// overflows, the oldest entries are dropped (FIFO, append-ordered).
+function recordGhostWall(game, b) {
+  if (!b || b.kind !== 'wall' || !game) return;
+  if (!Array.isArray(game.ghostWalls)) game.ghostWalls = [];
+  // Remove any pre-existing ghost at this cell. The list is small
+  // (≤ 128); a linear filter is cheap.
+  game.ghostWalls = game.ghostWalls.filter(g => !(g.tx === b.gridX && g.ty === b.gridY));
+  game.ghostWalls.push({
+    tx: b.gridX, ty: b.gridY,
+    hp: String(b.hp),
+    hpMax: String(b.hpMax),
+    owner: b.owner,
+    builderTier: b.builderTier,
+    buildAt: Date.now(),
+    kind: 'wall',
+  });
+  // Cap. The list is append-ordered (oldest first), so a single
+  // splice keeps it bounded.
+  if (game.ghostWalls.length > GHOST_WALL_MAX) {
+    game.ghostWalls.splice(0, game.ghostWalls.length - GHOST_WALL_MAX);
+  }
+}
+
+// Remove the ghost at (tx, ty) (if any). Returns true iff a ghost
+// was consumed. Used by:
+//   - `placeBuilding` when a new wall is placed on a cell that had
+//     a ghost (the new wall replaces the ghost's purpose).
+//   - `placeBuilding` when a new L2 (flat) is placed on a cell
+//     that had a ghost (the user spec says "if there was a building
+//     there, no need to restore" — L2 counts as a building).
+//   - The FLAT_DESTROYED emit site when an L1 is placed on top of
+//     an L2 that had a ghost (the L2 dies; the ghost dies with it).
+function consumeGhostWallAt(game, tx, ty) {
+  if (!game || !Array.isArray(game.ghostWalls) || game.ghostWalls.length === 0) return false;
+  const before = game.ghostWalls.length;
+  game.ghostWalls = game.ghostWalls.filter(g => !(g.tx === tx && g.ty === ty));
+  return game.ghostWalls.length < before;
 }
 
 // ─── Resource consumption (mirrors consumeResourceForShot) ───────────
@@ -231,6 +291,23 @@ function placeBuilding(game, player, kind, gridX, gridY) {
       if (BUILDING_LAYER[old.kind] !== 0) continue;
       // Remove from both the layer-specific array and the legacy mirror.
       removeBuildingByRecord(game, old);
+      // v0.3.0-pre24: when a flat dies, any ghost-wall at the
+      // same cell dies with it. The user spec is "if there was
+      // a building there, no need to restore" — the L2 (flat) IS
+      // a building, so the ghost is now stale. We consume it
+      // here so a later builder-bot restore doesn't try to
+      // re-create a wall on a cell that just had a different
+      // building in it. The consumeGhostWallAt is a no-op if
+      // there's no ghost at this cell.
+      consumeGhostWallAt(game, gridX, gridY);
+      // v0.3.0-pre24: stat — flat destroyed (counter for the
+      // stress-test summary). `buildingsDestroyed` aggregates
+      // L1-destroys-flat (this site) + L0-destroyed-via-L1-on-L0
+      // (case 1 in tickBuilder, etc). We use the same counter
+      // the snapshot exposes.
+      if (game.stats) {
+        game.stats.buildingsDestroyed = (game.stats.buildingsDestroyed || 0) + 1;
+      }
       if (typeof game.emitEvent === 'function') {
         game.emitEvent({
           t: EV.FLAT_DESTROYED,
@@ -285,6 +362,36 @@ function placeBuilding(game, player, kind, gridX, gridY) {
   if (kind === 'spawn')       player.spawnBuildingId = b.id;
   if (kind === 'key_flag')    player.keyFlagBuildingId = b.id;
   if (kind === 'factory')     player.factoryBuildingIds.push(b.id);
+  // v0.3.0-pre24: ghost-wall lifecycle. Two cases:
+  //   (a) `kind === 'wall'` — the new wall becomes the "current
+  //       wall" for the cell. The previous ghost (if any) is
+  //       consumed (replaced), and a new ghost is recorded for
+  //       the new wall.
+  //   (b) any L2 (spawn/key_flag/conveyor/teleport) — the new flat
+  //       occupies the cell. Per the user spec, "if there was a
+  //       building there, no need to restore" — an L2 is a
+  //       building, so the ghost is consumed but no new ghost
+  //       is written.
+  //   (c) any L1 non-wall (door/gun/mine/factory/bot_factory) —
+  //       the new volumetric occupies the cell. The ghost is
+  //       consumed (the wall is no longer the "last" thing on
+  //       the cell) but no new ghost is written.
+  // The consume + record are split into two calls so the FLAT_DESTROYED
+  // event in step 3 (which already destroyed a flat at this cell)
+  // is consistent: a flat-destroyed cell ALWAYS consumes the ghost,
+  // even when the new build is a different kind.
+  consumeGhostWallAt(game, gridX, gridY);
+  if (kind === 'wall') {
+    recordGhostWall(game, b);
+  }
+  if (game.stats) {
+    if (kind === 'wall') {
+      game.stats.wallsBuilt = (game.stats.wallsBuilt || 0) + 1;
+    } else if (newLayer === 1) {
+      // Any other L1 — door/gun/mine/factory/bot_factory.
+      game.stats.buildingsBuilt = (game.stats.buildingsBuilt || 0) + 1;
+    }
+  }
   // 8. emit
   if (typeof game.emitEvent === 'function') {
     game.emitEvent({
@@ -340,6 +447,28 @@ function damageBuilding(game, b, dmg, atX, atY) {
     });
   }
   if (newHp === 0n) {
+    // v0.3.0-pre24: mark the ghost (if any) as destroyed. The
+    // ghost itself stays in `game.ghostWalls` (so a builder bot
+    // can restore from it later) but `hp='0'` + `destroyedAt` make
+    // it clear the wall is gone. The hp will be reset when the
+    // builder re-creates the wall via `placeBuildingRestored`.
+    if (b.kind === 'wall' && game && Array.isArray(game.ghostWalls)) {
+      const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
+      if (g) {
+        g.hp = '0';
+        g.destroyedAt = Date.now();
+      }
+    }
+    // v0.3.0-pre24: stat — `wallsDestroyed` for walls, plain
+    // `buildingsDestroyed` for any L1. The stress-test summary
+    // reads these.
+    if (game && game.stats) {
+      if (b.kind === 'wall') {
+        game.stats.wallsDestroyed = (game.stats.wallsDestroyed || 0) + 1;
+      } else {
+        game.stats.buildingsDestroyed = (game.stats.buildingsDestroyed || 0) + 1;
+      }
+    }
     if (typeof game !== 'undefined' && game && typeof game.emitEvent === 'function') {
       game.emitEvent({
         t: EV.BUILDING_DESTROY,
@@ -629,6 +758,24 @@ function repairBuilding(game, player, buildingId, hpDelta) {
   // 7. apply.
   const hpBefore = b.hp;
   b.hp = (BigInt(b.hp) + BigInt(actualDelta)).toString();
+  // v0.3.0-pre24: mirror the hp to the ghost (walls only) and
+  // increment the per-kind stat. The ghost is the durable memory
+  // of the wall's state — when a wall is later destroyed, the
+  // builder bot will restore from this hp value. Keeping the
+  // ghost's hp in sync with the live building's hp means the
+  // restored wall has the correct state (no 0-hp wall restored
+  // to 1000/1000).
+  if (b.kind === 'wall' && Array.isArray(game.ghostWalls)) {
+    const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
+    if (g) g.hp = b.hp;
+  }
+  if (game.stats) {
+    if (b.kind === 'wall') {
+      game.stats.wallsRepaired = (game.stats.wallsRepaired || 0) + 1;
+    } else {
+      game.stats.buildingsRepaired = (game.stats.buildingsRepaired || 0) + 1;
+    }
+  }
   // 8. emit event.
   if (typeof game.emitEvent === 'function') {
     game.emitEvent({
@@ -652,6 +799,12 @@ module.exports = {
   isCellBuildable,
   consumeResourcesForBuild,
   consumeResourcesForRepair,
+  // v0.3.0-pre24: ghost-wall helpers. Exported so the tests
+  // (`tests/ghost_walls.js`) can poke the list directly without
+  // going through `placeBuilding`. The stress test and the
+  // builder bot read via `Game.getGhostWallAt` instead.
+  recordGhostWall,
+  consumeGhostWallAt,
   placeBuilding,
   damageBuilding,
   removeBuilding,

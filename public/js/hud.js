@@ -367,6 +367,19 @@ function drawMinimap(state) {
       ctx.fillRect(px - 1, py - 1, 2, 2);
     }
   }
+  // v0.3.0-pre24: ghost walls — small red 1x1 dot per cell that
+  // USED to have a wall. Mirrors the on-screen red dot in
+  // world.js. The dot is intentionally tiny so it doesn't
+  // visually conflict with the live building markers (which are
+  // 2-3 px) — a builder-bot operator can see the "pending
+  // restore" cluster at a glance without it dominating the radar.
+  if (state.ghostWalls && state.ghostWalls.length) {
+    ctx.fillStyle = '#ff5252';
+    for (const g of state.ghostWalls) {
+      const [px, py] = drawMinimapCoord(g.tx * 32 + 16, g.ty * 32 + 16);
+      ctx.fillRect(px, py, 1, 1);
+    }
+  }
   // 5) Bullets — orange 1x1 (lots of these, keep small). Helps spot
   // the direction of fire if you're taking incoming.
   if (state.bullets && state.bullets.length) {

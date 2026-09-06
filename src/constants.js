@@ -75,7 +75,13 @@ const TICK_HZ = 30;            // server tick rate
 const TICK_MS = 1000 / TICK_HZ;
 const SNAPSHOT_HZ = 15;        // state push to clients
 const SNAPSHOT_MS = 1000 / SNAPSHOT_HZ;
-const MAX_PLAYERS = 100;
+// v0.3.0-pre24: raised from 100 to 250 so the new bot-tester stress runs
+// (100–200 fake players) fit in the cap with headroom for the 3 builder
+// bots + the operator themselves. PROTOCOL_VERSION stays 1 (the cap is
+// a server-side guard, not a wire-format field). Do NOT raise further
+// without re-running the existing stress tests — the cap exists to
+// keep per-tick player iteration bounded.
+const MAX_PLAYERS = 250;
 
 // ─── Player / Tank ────────────────────────────────────────────────────────
 const TANK_W = 28;             // collision box
@@ -519,6 +525,15 @@ const EV = {
   // removed flat, `gridX` / `gridY` (where the new volumetric landed),
   // and `by` (the player that triggered the overwrite). Additive.
   FLAT_DESTROYED: 'flat_destroyed',
+  // v0.3.0-pre24: a wall was re-created on a cell that had a "ghost"
+  // wall record (game.ghostWalls). Emitted by `placeBuildingRestored`
+  // in src/game.js when a builder bot re-places a wall at the hp
+  // recorded in the ghost. Carries `id` (the new building's id), the
+  // `gridX` / `gridY`, the restored `hp` and `hpMax` (BigInt strings),
+  // and `by` (the player / bot that triggered the restore). Additive
+  // on the wire — pre24 clients see the new event type and ignore it.
+  // PROTOCOL_VERSION stays 1.
+  BUILDING_RESTORE: 'building_restore',
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -560,6 +575,33 @@ const BUILDER_BOT_RESPAWN_COOLDOWN_MS = 60 * 1000; // 60 s after death
 // src/ai/bot_ai.js:63, not here). Exported as a string so tests and
 // the client can reference the canonical name.
 const BOT_TYPE_BUILDER = 'builder';
+// v0.3.0-pre24: 7th bot type — "tester". Visually identical to a
+// human player (random `color` from makePlayer's COLORS[], `name =
+// "Player<i>"`, no B-badge, no orange override). AI = hybrid
+// fighter (when a target is in range) + scout-patrol (when idle).
+// Used by the stress-test runner (`tests/stress_bots.js`) to flood
+// the world with 100-200 fake players that ride and shoot — letting
+// us observe how the map (walls, builders, players) holds up under
+// load. Spawned via `Game.spawnTesterBots(count)` (env-driven via
+// MASSWAR_TESTER_BOTS, default 0). Additive — the new botType value
+// is added to the runtime BOT_TYPES array in src/ai/bot_ai.js; the
+// client renders it the same as a human (no special badge — see the
+// "tank.js only checks BOT_TYPE_BUILDER" comment there).
+const BOT_TYPE_TESTER = 'tester';
+// v0.3.0-pre24: ghost-wall memory cap. When a wall is built, a
+// "ghost" record is appended to `game.ghostWalls[]` carrying the
+// hp at construction. The ghost outlives the wall (until a new
+// wall or L2 flat is built on the same cell, or until the cap
+// forces the oldest out). 128 is enough to cover ~2× a heavy
+// builder bot's working set at GHOST_WALL_MAX=64; keeping it
+// bounded keeps the snapshot wire size predictable.
+const GHOST_WALL_MAX = 128;
+// v0.3.0-pre24: default tester-bot count. 0 by default so a normal
+// run is unchanged; the stress test enables spawning via
+// `MASSWAR_TESTER_BOTS=N` env var. The new `Game.spawnTesterBots`
+// method is the explicit entry point (not invoked at init unless
+// the env says so).
+const TESTER_BOT_DEFAULT_COUNT = 0;
 
 // Input flags (bitmask)
 const INPUT = {
@@ -653,6 +695,8 @@ module.exports = {
   BROKEN_BRICK_MEMORY_MS, BROKEN_BRICK_MAX,
   BUILDER_BOT_INITIAL_COUNT, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
   BOT_TYPE_BUILDER,
+  // v0.3.0-pre24 (additive — 7th bot type 'tester' + ghost-wall memory)
+  BOT_TYPE_TESTER, GHOST_WALL_MAX, TESTER_BOT_DEFAULT_COUNT,
   BOT_MAX_TIER,
   OP, EV, INPUT, BUILD,
 };

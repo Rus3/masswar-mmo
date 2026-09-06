@@ -133,10 +133,11 @@ function case1() {
   fsm3.dispatch('Y');
   check(fsm3.snapshot() === 'Y', 'fsm-snapshot-Y', `got ${fsm3.snapshot()}`);
 
-  // (d) registry sanity (v0.3.0-pre20: 6 bot types now, builder is 6th)
-  check(BOT_TYPES.length === 6, 'bot-types-6',
-    `expected 6, got ${BOT_TYPES.length}`);
-  for (const t of ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder']) {
+  // (d) registry sanity (v0.3.0-pre20: 6 bot types now, builder is 6th).
+  // v0.3.0-pre24: 7th entry is 'tester'.
+  check(BOT_TYPES.length === 7, 'bot-types-7',
+    `expected 7, got ${BOT_TYPES.length}`);
+  for (const t of ['scout', 'fighter', 'turret', 'hauler', 'factory', 'builder', 'tester']) {
     check(BOT_TYPES.indexOf(t) >= 0, `bot-types-has-${t}`, 'missing');
   }
   check(AI_TICK_INTERVAL_MS === 500, 'ai-tick-500ms',

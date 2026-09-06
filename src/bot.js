@@ -10,6 +10,12 @@
 //                         its old name for `tests/bots.js` case 3. It is
 //                         now the scout's PATROL target picker (see
 //                         `src/ai/bot_ai.js#pickScoutPatrolTarget`).
+//   - `tickBuilder`     — exported for direct use in `tests/builder_bots.js`
+//                         and `Game.spawnBuilderBots`. v0.3.0-pre24: 7th
+//                         bot type "tester" added (see `tickTester` in
+//                         `bot_types.js`); not re-exported here because
+//                         the only call site is `tickBotFSM`'s switch
+//                         inside the AI module.
 //
 // The bot FSM, A* pathfinding, and per-type handlers live in
 // `src/ai/*`. This file MUST stay import-side-effect free.

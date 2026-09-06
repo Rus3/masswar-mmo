@@ -18,7 +18,8 @@ const {
   AMMO_TYPES, AMMO_STATS, AMMO_DEFAULT_TYPE,
   BUILDER_BOT_HP, BUILDER_BOT_INITIAL_COUNT, BROKEN_BRICK_MAX,
   BROKEN_BRICK_MEMORY_MS, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
-  BOT_TYPE_BUILDER,
+  BOT_TYPE_BUILDER, BOT_TYPE_TESTER,
+  GHOST_WALL_MAX, TESTER_BOT_DEFAULT_COUNT,
   BOT_MAX_TIER,
   BRANCH_TYPES,
 } = require('./constants');
@@ -156,6 +157,23 @@ class Game {
     this.brokenBricks = [];
     this.builderBots = new Map();
     this._lastBrokenCleanupMs = 0;
+    // v0.3.0-pre24: ghost-wall memory. Each entry is
+    //   {tx, ty, hp, hpMax, owner, builderTier, buildAt, kind: 'wall'}
+    // The ghost is written by `placeBuilding` (wall kind) and outlives
+    // the wall itself (the cell is "marked" so a builder bot can
+    // restore from it later). The ghost is consumed by:
+    //   - a new L1 (wall/door/gun/mine/etc) on the same cell
+    //   - a new L2 (spawn/key_flag/conveyor/teleport) on the same cell
+    //   - the GHOST_WALL_MAX trim (oldest first)
+    // The cap is 128 (GHOST_WALL_MAX) — see constants.js.
+    this.ghostWalls = [];
+    // v0.3.0-pre24: tester-bot bookkeeping. The Map mirrors
+    // `this.players` but is a quick lookup for the stress-test
+    // introspection (`tests/stress_bots.js` prints
+    // `g.testerBots.size` and "alive" counts). Bots are still
+    // removed via the normal kill path; this Map is a convenience,
+    // not the canonical roster.
+    this.testerBots = new Map();
   }
 
   // ─── Setup ──────────────────────────────────────────────────────────
@@ -197,6 +215,24 @@ class Game {
     // in the same AI tick loop via `tickBotFSM` (which dispatches
     // on botType). The first AI pass runs immediately (aiLastTickAt=0).
     this.spawnBuilderBots(BUILDER_BOT_INITIAL_COUNT);
+    // v0.3.0-pre24: ghost-wall memory + tester-bot roster. Per-init
+    // (e.g. on shard re-init) both are wiped — neither is on the
+    // wire (the ghost walls are exposed as a `ghostWalls[]` field
+    // added in `buildSnapshot` below).
+    this.ghostWalls = [];
+    this.testerBots = new Map();
+    // v0.3.0-pre24: env-driven tester-bot spawn. Read the
+    // MASSWAR_TESTER_BOTS env var (default TESTER_BOT_DEFAULT_COUNT
+    // = 0 so a normal run is unchanged). The stress test sets the
+    // env to 150 and the operator can also do it from the command
+    // line (`MASSWAR_TESTER_BOTS=200 node server.js`). Spawning 100+
+    // tester bots is the only way to make the world busy enough
+    // for the `wallsBuilt/Destroyed/Repaired/Restored` counters to
+    // be interesting in <30 s of simulation.
+    const testerCount = Number(process.env.MASSWAR_TESTER_BOTS) || TESTER_BOT_DEFAULT_COUNT;
+    if (testerCount > 0) {
+      this.spawnTesterBots(testerCount);
+    }
   }
   rebuildGrid() { this.gridObj = buildGrid(this.walls); }
 
@@ -271,6 +307,52 @@ class Game {
       }
     }
     this.rebuildGrid();
+  }
+
+  // v0.3.0-pre24: spawn the 7th bot type — 'tester'. Mirrors
+  // `spawnBuilderBots` but with a critical visual difference: the
+  // bot is *visually a player*. No special color (uses makePlayer's
+  // random COLORS[]), no special prefix (name = `Player<i>`), no
+  // B-badge (the client renderer only checks for `BOT_TYPE_BUILDER`).
+  // The whole point is to flood the world with bots that look
+  // indistinguishable from humans, so a real player on the same
+  // map can't easily tell who's a bot.
+  //
+  // The bots are unallied (no `ownerId`), tier 'scout' (2×2 footprint,
+  // same as a starter player), 100 HP (default for scout). AI handler
+  // is `tickTester` (hybrid fighter + scout-patrol — see
+  // `src/ai/bot_types.js`).
+  //
+  // The roster is mirrored in `this.testerBots` Map for the
+  // stress-test introspection (`g.testerBots.size` + "alive"
+  // counts in `tests/stress_bots.js`).
+  spawnTesterBots(count) {
+    if (!Number.isInteger(count) || count < 0) return;
+    for (let i = 0; i < count; i++) {
+      // `Player<i>` — same naming convention a real client would
+      // produce (the welcome handler in net.js uses a similar shape).
+      // No special prefix, no special color — indistinguishable from
+      // a freshly-joined human in the snapshot.
+      const p = makePlayer(`Player${i + 1}`, null);
+      p.bot = true;
+      p.botType = BOT_TYPE_TESTER;
+      p.ownerId = null;   // unallied — engages everyone
+      p.aiLastTickAt = 0;
+      p.botWaypoints = [];
+      this.snapPlayerToGrid(p, this.findEmptyBaseSpawn());
+      this.players.set(p.id, p);
+      this.testerBots.set(p.id, p);
+    }
+    this.rebuildGrid();
+  }
+
+  // v0.3.0-pre24: ghost-wall lookup. Returns the ghost record (or
+  // null) for the (tx, ty) cell, if any. Pure read — does not
+  // mutate `game.ghostWalls`. Used by tests + the builder bot's
+  // "is there a ghost here I should restore?" check.
+  getGhostWallAt(tx, ty) {
+    if (!this.ghostWalls || this.ghostWalls.length === 0) return null;
+    return this.ghostWalls.find(g => g.tx === tx && g.ty === ty) || null;
   }
 
   // v0.3.0-pre20: append a newly-broken cell to `this.brokenBricks[]`
@@ -827,6 +909,71 @@ class Game {
     }
   }
 
+  // v0.3.0-pre24: place a wall from a ghost record. The ghost
+  // (`game.ghostWalls` entry) carries the cell coords + the hp at
+  // construction. This helper:
+  //   1. Calls the regular `placeBuilding` path so the new wall
+  //      goes through the full layer-1 / cost / cap / collision
+  //      checks.
+  //   2. On success, overwrites the new wall's `hp` with the
+  //      ghost's recorded `hp` (string). The cost was already paid
+  //      by `placeBuilding`; we don't re-deduct.
+  //   3. Increments `game.stats.wallsGhostRestored` (additive stat).
+  //   4. Emits `EV.BUILDING_RESTORE` with the new building's id +
+  //      the restored hp / hpMax.
+  // The ghost is consumed (removed from `game.ghostWalls`) inside
+  // `placeBuilding` itself — see the consume-on-place code in
+  // src/systems/buildings.js. Returns true on success, false on any
+  // rejection (`placeBuilding` failed — cell-blocked, no resources,
+  // cap reached, etc).
+  placeBuildingRestored(player, ghost) {
+    if (!player || !ghost) return false;
+    if (!this.volumetricBuildings) this.volumetricBuildings = [];
+    // The ghost record lives in `game.ghostWalls` and has the
+    // `tx` / `ty` shape (see `recordGhostWall` in
+    // src/systems/buildings.js). Fall back to `gridX` / `gridY`
+    // for callers that pass a building-shaped object — the field
+    // names overlap (a wall's `gridX/Y` are the same coords as
+    // a ghost's `tx/ty`), so the fallback is just a no-op rename.
+    const tx = (ghost.tx != null) ? ghost.tx : ghost.gridX;
+    const ty = (ghost.ty != null) ? ghost.ty : ghost.gridY;
+    const { placeBuilding } = require('./systems/buildings');
+    const result = placeBuilding(this, player, 'wall', tx, ty);
+    if (result && result.ok && result.building) {
+      // Overwrite the new wall's hp with the ghost's recorded value.
+      // `placeBuilding` already wrote a fresh '1000' (scout) or
+      // higher; the ghost may have a different hp (e.g. it was
+      // damaged before the wall was destroyed). String-to-string
+      // assignment — BigInt isn't needed here because we're
+      // storing, not computing.
+      result.building.hp = ghost.hp;
+      // `placeBuilding` also wrote a NEW ghost record for the
+      // new wall (with the fresh 1000 hp). Patch that ghost's hp
+      // too so the memory stays consistent with the live
+      // building — otherwise the next restore would create a
+      // wall at 1000, not at the ghost's recorded hp.
+      if (Array.isArray(this.ghostWalls)) {
+        const ng = this.ghostWalls.find(g => g.tx === tx && g.ty === ty);
+        if (ng) ng.hp = ghost.hp;
+      }
+      if (this.stats) {
+        this.stats.wallsGhostRestored = (this.stats.wallsGhostRestored || 0) + 1;
+      }
+      if (typeof this.emitEvent === 'function') {
+        this.emitEvent({
+          t: EV.BUILDING_RESTORE,
+          id: result.building.id,
+          gridX: tx, gridY: ty,
+          hp: result.building.hp,
+          hpMax: result.building.hpMax,
+          by: player.id,
+        });
+      }
+      return true;
+    }
+    return false;
+  }
+
   // v0.3.0-pre20: respawn a dead builder bot. Resets HP, picks a
   // new walkable cell, and emits `EV.BOT_SPAWN` so the client HUD
   // can log the event. The bot keeps the same `id` so any UI
@@ -1007,6 +1154,15 @@ class Game {
       // pre20 clients ignore the new field. PROTOCOL_VERSION
       // stays 1.
       brokenBricks: (this.brokenBricks || []).slice(),
+      // v0.3.0-pre24: ghost-wall memory. Each entry is
+      // `{tx, ty, hp, hpMax, owner, builderTier, buildAt, kind}`
+      // for a wall that was built (and possibly destroyed). The
+      // ghost outlives the wall — builder bots restore from it
+      // via `Game.placeBuildingRestored`. Capped at GHOST_WALL_MAX
+      // (128) by `recordGhostWall` in src/systems/buildings.js.
+      // Additive on the wire — pre24 clients ignore the new field.
+      // PROTOCOL_VERSION stays 1.
+      ghostWalls: (this.ghostWalls || []).slice(),
       stats: { ...this.stats },
     };
   }

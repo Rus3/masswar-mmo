@@ -73,6 +73,16 @@ export const EV = {
   // Client uses it for a brief HUD log ("Your spawn was destroyed
   // by a wall!"). Additive — pre22 clients ignore it.
   FLAT_DESTROYED: 'flat_destroyed',
+  // v0.3.0-pre24: a wall was re-created from a "ghost" record (see
+  // game.ghostWalls). Emitted by `Game.placeBuildingRestored` in
+  // src/game.js when a builder bot restores a wall at the hp it
+  // had when last built. Carries `id` (the new building's id), the
+  // cell `gridX` / `gridY`, the restored `hp` and `hpMax` (BigInt
+  // strings), and `by` (the player / bot that triggered the
+  // restore). Client uses it for a brief HUD log
+  // ("Restored wall at (50, 30)"). Additive — pre24 clients
+  // ignore it. PROTOCOL_VERSION stays 1.
+  BUILDING_RESTORE: 'building_restore',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
 // Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
@@ -217,3 +227,14 @@ export const BROKEN_BRICK_MEMORY_MS = 30 * 60 * 1000;
 export const REPAIR_COST_PER_HP = 1;
 export const FACTORY_HP = '500';
 export const BOT_FACTORY_HP = '1000';
+
+// v0.3.0-pre24: 7th bot type "tester" + ghost-wall memory. Mirror of
+// server src/constants.js. The client doesn't actually use these
+// values to draw anything differently — tester bots look exactly
+// like human players (random color, normal name, no B-badge), and
+// ghost walls are visualised by the world renderer (a small red
+// dot at the cell centre). The constants are exported so future
+// HUD additions (e.g. a tester-bot counter, a "ghost wall" panel)
+// can reference the canonical names without re-typing strings.
+export const BOT_TYPE_TESTER = 'tester';
+export const GHOST_WALL_MAX = 128;

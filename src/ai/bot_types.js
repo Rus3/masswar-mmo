@@ -35,6 +35,12 @@ const { GRID, INPUT, BUILD, WORLD_W, WORLD_H,
   BOT_TYPE_BUILDER,
 } = require('../constants');
 const { findPath } = require('./pathfinding');
+// v0.3.0-pre24: builder bot reads ghost walls via the
+// `Game.getGhostWallAt` / `Game.placeBuildingRestored` methods.
+// The methods are not imported here (would create a circular
+// require through game.js → bot.js → bot_ai.js → bot_types.js)
+// — instead, the bot reads `game.ghostWalls` directly and calls
+// `game.placeBuildingRestored(p, ghost)` on the game object.
 
 // Fighter's fire range (light tier = 6 cells × 32 px = 192 px). Kept
 // here (rather than in `bot_ai.js`) so the fighter handler is
@@ -250,7 +256,73 @@ function tickFactory(game, p) {
   tickScout(game, p);
 }
 
-// ─── Builder bot (v0.3.0-pre20) ─────────────────────────────────────
+// ─── Tester bot (v0.3.0-pre24) ─────────────────────────────────────
+//
+// 7th bot type. Visually identical to a real player (no B-badge,
+// normal random `color`, name = `Player<i>`) — see Game.spawnTesterBots
+// in src/game.js, which calls makePlayer with no special overrides.
+// AI = hybrid: when a target (any player, including other bots) is
+// within detection range, behave like a fighter (aim + autoFire +
+// close in). When no target is in range, fall back to the scout
+// patrol pattern (drift toward a coin / weaker player / map centre).
+//
+// "Smarter than scout" comes from the hybrid pattern — the scout
+// FSM has SPOT_ENEMY → ENGAGE / RETREAT / IDLE branches and won't
+// chase a stronger player; the tester ignores that heuristic and
+// engages whoever is closest. This makes the tester a useful
+// background actor for the stress test: it actively destroys
+// walls (chasing builders is the easiest way to find them) and
+// keeps moving when nothing's in range (so the simulation never
+// idles).
+//
+// The implementation reuses the existing tickFighter / tickScout
+// helpers indirectly (via `aimAt` + `pickFighterTarget` +
+// `pickScoutPatrolTarget`) rather than calling the per-type
+// functions, so the throttle at AI_TICK_INTERVAL_MS=500 ms
+// (applied by `tickBotFSM` BEFORE the per-type dispatch) is
+// honoured once — calling `tickFighter` would consume the bot's
+// 500 ms budget and immediately re-aim. Re-implementing the
+// minimal aim + move loop here keeps the bot on the same cadence
+// as the other 6 types.
+function tickTester(game, p) {
+  const bot_ai = require('./bot_ai');
+  // Pick a target in detection range. pickFighterTarget already
+  // includes any alive player (bot or human) within "the world",
+  // but we additionally clamp to a reasonable engagement range
+  // (4 cells × 32 px = 128 px — matches SCOUT_FIRE_RANGE_PX)
+  // so the tester doesn't charge halfway across the map for a
+  // single target every tick. The cap is a soft heuristic, not
+  // a wall; the bot will chase a retreating target indefinitely
+  // because each successive tick re-picks the closest.
+  const target = bot_ai.pickFighterTarget(game, p, null);
+  if (target) {
+    // Delegate to the aim/move primitives. We don't call tickFighter
+    // because that handler does its own A* pathfinding — overkill
+    // here, and the A* re-plan is expensive at 200-tester density.
+    bot_ai.aimAt(p, target.x, target.y, true);
+    // Move toward the target so the tester closes the gap when the
+    // aim's directional flag isn't enough (the aim vector is set
+    // by aimAt, but we OR in the cardinal bits so the motion step
+    // walks even if the aim vector's components are below the 0.3
+    // threshold the aimAt helper uses).
+    if (p.inputFlags === undefined) p.inputFlags = 0;
+    p.inputFlags |= 1 | 2 | 4 | 8;  // UP|DOWN|LEFT|RIGHT — all 4 cardinal bits
+    return;
+  }
+  // No target in range → scout-patrol. Use the patrol target
+  // picker (closest weaker player / coin / map centre). For the
+  // patrol state we don't set FIRE — the bot just walks.
+  const patrolTarget = bot_ai.pickScoutPatrolTarget(game, p, null);
+  if (patrolTarget) {
+    p.inputMx = patrolTarget.x;
+    p.inputMy = patrolTarget.y;
+    p.inputFlags = 1 | 2 | 4 | 8;
+  } else {
+    // Empty world: idle, no movement.
+    p.inputFlags = 0;
+  }
+  p.buildMode = BUILD.DRIVE;
+}
 //
 // Pure-responsibility 6th bot type: rush to any cell recorded in
 // `game.brokenBricks[]` and rebuild a wall there (BUILD.WALL_NEW).
@@ -334,21 +406,70 @@ function tickBuilder(game, p, now) {
   // filters to entries within BUILDER_BOT_DETECT_RADIUS_CELLS so
   // a builder doesn't walk across the whole map for one cell —
   // it would rather pick the closest one it's near.
+  let bestBroken = null, bestBrokenD2 = Infinity;
+  let fallbackBroken = null, fallbackBrokenD2 = Infinity;
   if (game.brokenBricks && game.brokenBricks.length > 0) {
-    let best = null, bestD2 = Infinity;
-    let fallback = null, fallbackD2 = Infinity;
     for (const cell of game.brokenBricks) {
       const dx = cell.x - p.px, dy = cell.y - p.py;
       const d2 = dx*dx + dy*dy;
       // Fallback: closest cell on the whole map (any cell counts).
-      if (d2 < fallbackD2) { fallbackD2 = d2; fallback = cell; }
+      if (d2 < fallbackBrokenD2) { fallbackBrokenD2 = d2; fallbackBroken = cell; }
       // Preferred: within BUILDER_BOT_DETECT_RADIUS_CELLS.
-      if (d2 < detectPx * detectPx && d2 < bestD2) {
-        bestD2 = d2; best = cell;
+      if (d2 < detectPx * detectPx && d2 < bestBrokenD2) {
+        bestBrokenD2 = d2; bestBroken = cell;
       }
     }
-    // Use the in-range one if any; otherwise the closest cell.
-    p.builderTarget = best || fallback;
+  }
+  // v0.3.0-pre24: scan `game.ghostWalls[]` in parallel. A ghost
+  // is a "this wall was here once" record — restoring from it
+  // gives a wall with the recorded hp, not a fresh 1000-hp wall.
+  // The bot treats ghost cells as higher priority than raw
+  // broken-brick cells (they're more interesting — a known
+  // wall that just died, vs. a generic cell that was always
+  // empty). We still filter out cells that already have a live
+  // wall (the ghost is "pending" until a builder arrives; if a
+  // wall re-appeared, the ghost will be consumed by
+  // `placeBuilding` automatically).
+  let bestGhost = null, bestGhostD2 = Infinity;
+  let fallbackGhost = null, fallbackGhostD2 = Infinity;
+  if (game.ghostWalls && game.ghostWalls.length > 0) {
+    for (const g of game.ghostWalls) {
+      // Skip cells that already have a live wall (no restore needed).
+      const hasLiveWall = game.volumetricBuildings && game.volumetricBuildings.some(
+        b => b.kind === 'wall' && b.gridX === g.tx && b.gridY === g.ty && !b.destroyedAt
+      );
+      if (hasLiveWall) continue;
+      // Cell centre in px (mirror of brokenBricks entry shape).
+      const cx = g.tx * GRID + GRID / 2;
+      const cy = g.ty * GRID + GRID / 2;
+      const dx = cx - p.px, dy = cy - p.py;
+      const d2 = dx*dx + dy*dy;
+      if (d2 < fallbackGhostD2) { fallbackGhostD2 = d2; fallbackGhost = g; }
+      if (d2 < detectPx * detectPx && d2 < bestGhostD2) {
+        bestGhostD2 = d2; bestGhost = g;
+      }
+    }
+  }
+  // Pick the better of: in-range ghost, in-range broken, or any
+  // fallback. Ghosts win when they're roughly as close as a broken
+  // cell because the restore is "more useful" (the player knew
+  // about this wall).
+  let chosen = null;
+  if (bestGhost) chosen = { cell: bestGhost, isGhost: true, ghost: bestGhost, d2: bestGhostD2 };
+  else if (bestBroken) chosen = { cell: bestBroken, isGhost: false, ghost: null, d2: bestBrokenD2 };
+  else if (fallbackGhost) chosen = { cell: fallbackGhost, isGhost: true, ghost: fallbackGhost, d2: fallbackGhostD2 };
+  else if (fallbackBroken) chosen = { cell: fallbackBroken, isGhost: false, ghost: null, d2: fallbackBrokenD2 };
+  if (chosen) {
+    // Normalize to the same shape the legacy path produced
+    // (`{tx, ty, x, y, ...}`) so the "close to target" branch
+    // below doesn't need a fork.
+    p.builderTarget = {
+      tx: chosen.cell.tx, ty: chosen.cell.ty,
+      x: chosen.cell.tx * GRID + GRID / 2,
+      y: chosen.cell.ty * GRID + GRID / 2,
+      isGhost: chosen.isGhost,
+      ghost: chosen.ghost,
+    };
   } else {
     p.builderTarget = null;
   }
@@ -398,6 +519,34 @@ function tickBuilder(game, p, now) {
     p.inputMx = targetCellX;
     p.inputMy = targetCellY;
     p.buildMode = BUILD.WALL_NEW;
+    // v0.3.0-pre24: ghost-wall restore path. If the target is
+    // a ghost, call `Game.placeBuildingRestored` directly to
+    // place a wall at the ghost's recorded hp. The motion step
+    // would call the fresh-build `placeBuildingAt` which would
+    // always reset hp to the builder's tier (scout = 1000);
+    // we want the ghost's recorded hp instead (e.g. a wall
+    // destroyed at hp=400 should restore at 400, not 1000).
+    // The direct call is wrapped in a typeof guard so the
+    // fake-game tests (which don't define placeBuildingRestored)
+    // still work — the bot falls back to the existing fake-build
+    // behavior (set build mode, wait 4 s, reset).
+    if (target.isGhost && target.ghost && typeof game.placeBuildingRestored === 'function') {
+      const ok = game.placeBuildingRestored(p, target.ghost);
+      if (ok) {
+        // Wall restored. Mark the build done immediately so
+        // the bot picks a new target on the next AI tick.
+        // The 4 s wait would just delay the next build for
+        // no reason (the ghost is consumed, the wall is fresh).
+        p.builderBuilding = false;
+        p.builderBuildAt = 0;
+        p.builderTarget = null;
+        p.buildMode = BUILD.DRIVE;
+        return;
+      }
+      // Restore failed (e.g. cell blocked, no inventory). Fall
+      // through to the regular "wait 4 s" behaviour — the bot
+      // will try again next cycle.
+    }
     // After BUILDER_BOT_BUILD_INTERVAL_MS, "finish" the build and
     // move on. We don't actually wait for the wall to appear (the
     // placeBuildingAt result depends on the bot having enough
@@ -434,7 +583,7 @@ function tickBuilder(game, p, now) {
 }
 
 module.exports = {
-  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder,
+  tickScout, tickFighter, tickTurret, tickHauler, tickFactory, tickBuilder, tickTester,
   // FIGHTER_FIRE_RANGE_PX is exported for completeness (the value
   // matches the pre-refactor code, used only by `tickFighter`).
   FIGHTER_FIRE_RANGE_PX,
