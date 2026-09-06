@@ -391,7 +391,22 @@ const OP = {
   CHAT: 11,
   RESPAWN: 12,
   PONG: 13,
+  // v0.3.0-pre21: manual tank upgrade (tier + branch). Wire shape:
+  //   { op: 14, kind: 'tier',   to?: 'light' | 'medium' | 'heavy' }
+  //   { op: 14, kind: 'branch', to: 'green' | 'blue' | 'red' }
+  // Additive on the wire — old clients ignore the opcode, old
+  // servers reject unknown opcodes. PROTOCOL_VERSION stays 1.
+  UPGRADE: 14,
 };
+
+// v0.3.0-pre21: highest tier a bot is allowed to reach. Bots
+// auto-upgrade from scout → light on first 10 000 of any resource
+// (TZ §5.2) and STOP there — they never reach medium/heavy. The
+// constant is exported so `src/systems/items.js#tickPickups` can
+// pass it as `botCap` into `tryAutoUpgrade` and so
+// `Game.tryManualUpgrade` can reject a bot's manual upgrade at
+// `idx >= order.indexOf(BOT_MAX_TIER)`. Players have no cap.
+const BOT_MAX_TIER = 'light';
 
 // Event sub-types
 const EV = {
@@ -445,6 +460,14 @@ const EV = {
   // `tx`/`ty` for free — the additional fields are extra JSON keys
   // on an existing event).
   BROKEN_BRICK: 'broken_brick',
+  // v0.3.0-pre21: manual tank upgrade. Carries `kind` ('tier' |
+  // 'branch'), `from` (the previous tier/branch), `to` (the new one),
+  // and (for tier) the resolved `branch`. The event reuses the
+  // existing `EV.UPGRADE` discriminator — clients that ignored it
+  // (pre20 and older) still ignore the new payload. Additive.
+  // The wire format is the same as the auto-upgrade emit; manual
+  // upgrades add `kind: 'manual'` so the client can play a different
+  // SFX / log "Player upgraded to LIGHT" with a [manual] tag.
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -575,5 +598,6 @@ module.exports = {
   BROKEN_BRICK_MEMORY_MS, BROKEN_BRICK_MAX,
   BUILDER_BOT_INITIAL_COUNT, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
   BOT_TYPE_BUILDER,
+  BOT_MAX_TIER,
   OP, EV, INPUT, BUILD,
 };

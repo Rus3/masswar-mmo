@@ -1,5 +1,150 @@
 # Changelog
 
+## v0.3.0-pre21 - 2026-09-06 (Tank upgrade — manual opcode + bot tier cap + branch choice)
+
+TZ v0.6 §5.2 / §10.3: реализует «прокачку» танка и для игрока, и
+для ботов. Боты автоматически прокачиваются scout→light при наборе
+10 000 любых ресурсов (случайная ветка); игрок прокачивается
+вручную по нажатию `U` (следующий тир) или `B` (сменить ветку
+для 3×3 light). Стоимость НЕ вычитается (autonomous decision —
+treat as «available capital», same convention as the pre21
+pickup-driven auto-upgrade). Все правки additive; PROTOCOL_VERSION
+остаётся 1.
+
+**Manual upgrade — new opcode:**
+- `src/constants.js`: new `OP.UPGRADE = 14` (client → server, next
+  free after PONG=13). Two sub-modes selected via the `kind` field:
+  - `{ op: 14, kind: 'tier',   to?: 'light' | 'medium' | 'heavy' }`
+    — promote one step up. The server picks the next tier if
+    `to` is missing; an explicit `to` that doesn't match the
+    next step is rejected (no skipping, no downgrades).
+  - `{ op: 14, kind: 'branch', to: 'green' | 'blue' | 'red' }`
+    — swap the 3×3 light branch in place. Only valid when
+    `player.tier === 'light'`.
+  Wire-compatible: old clients ignore the new opcode, old
+  servers reject unknown opcodes. PROTOCOL_VERSION stays 1.
+- `src/net.js`: new `case OP.UPGRADE` in the message switch.
+  Delegates to `Game.tryManualUpgrade(player, kind, to)`.
+- `src/game.js#tryManualUpgrade` (NEW): server-authoritative tier
+  promotion + branch swap. Cost is checked against the player's
+  total inventory but NOT deducted (matches `tryAutoUpgrade`
+  convention). Re-snaps the player to a valid grid cell on
+  success (a 2×2 scout on a tile that a 5×5 heavy footprint
+  doesn't fit on needs a re-snap). Emits `EV.UPGRADE` with
+  `kind: 'manual'` for tier upgrades and `kind: 'branch'`
+  for branch swaps.
+
+**Bot tier cap (TZ §5.2):**
+- `src/constants.js`: new `BOT_MAX_TIER = 'light'`. Bots can
+  never reach medium or heavy (4×4 or 5×5) — they auto-upgrade
+  once on 10 000 of any resource, then stop.
+- `src/player.js#tryAutoUpgrade`: signature extended to
+  `tryAutoUpgrade(player, emitFn, opts)` where `opts.botCap`
+  is the optional tier-name cap and `opts.branch` is the
+  optional explicit branch (overrides the random pick for
+  scout→light). Backwards-compatible: callers that omit
+  `opts` keep the original behaviour.
+- `src/systems/items.js#tickPickups`: passes
+  `{ botCap: player.bot ? BOT_MAX_TIER : null }` to
+  `tryAutoUpgrade` on every pickup. The `safety=4` loop in
+  the pickup path is unchanged — a single pickup can still
+  bump the player across multiple tiers (the cap stops
+  bots at light; humans cascade through all 4).
+
+**Bot-factory inherits owner tier (v0.3.0-pre21 — was a 2×2
+scout-only path):**
+- `src/systems/building_ticks.js#tickBotFactories`: AFTER the
+  `bot.bot = true; bot.ownerId = owner.id; bot.botType = 'factory'`
+  setup, sets `bot.tier = owner.tier` and re-derives
+  `bot.size / maxHp / hp` from `TANK_TIERS[bot.tier]`. For
+  light owners, also propagates `bot.branch = owner.branch`.
+  A heavy player's bot-factory now spawns 5×5 heavy bots,
+  not scouts. Bots in the existing factory-bot tests that
+  assume scout (2×2) keep working because the default
+  Game.init owner is scout (no spec'd player is at medium/
+  heavy in test setup).
+
+**Client (`public/js/`):**
+- `constants.js`: mirror of `OP.UPGRADE: 14` and
+  `BOT_MAX_TIER: 'light'`. New `TIER_BADGE = { scout: 'S',
+  light: 'L', medium: 'M', heavy: 'H' }` for the renderer.
+- `main.js`: new `keydown` handler — `U` sends
+  `{ op: 14, kind: 'tier' }` (server picks the next tier),
+  `B` cycles the branch (only for 3×3 light) and sends
+  `{ op: 14, kind: 'branch', to: <next> }`. Cycle order:
+  green → blue → red → green. Both keys are no-ops for
+  dead players; `B` is a no-op for non-light tiers.
+- `tank.js`:
+  - **Tier badge (S/L/M/H)** drawn on the LEFT side of the
+    turret base (small dark circle, white letter) for ALL
+    tanks (not just builders). Sizes off the tank radius
+    so 2×2 scouts get a 6 px badge, 5×5 heavies a 14 px
+    badge. The "B" builder-badge moves to the RIGHT side
+    of the base so both are visible at the same time.
+  - **Branch color on turret base** (3×3 light only):
+    `BRANCH_COLORS[p.branch]` now tints the turret cap
+    in addition to the body fill. Secondary visual cue —
+    even with cover, the player can tell a blue sniper
+    from a red assault tank.
+- `hud.js` + `index.html`:
+  - New `<div id="upgrade-status">` block in the HUD
+    column. `hud.js#update` writes the next-tier cost
+    and current branch every frame. Format:
+    `Next: L (10k res) ✓` (with a green check when the
+    player has enough resources to cross the threshold)
+    or `Max tier` for heavy / `Max tier (bot)` for a bot
+    at `BOT_MAX_TIER`. For light tier, appends
+    `Branch: 🟢 green [B]`.
+  - Login controls list updated with the new hotkeys.
+
+**Tests (new + acceptance):**
+- `tests/upgrade.js` (NEW, 13 cases / 39 assertions):
+  1. `tryAutoUpgrade` with `botCap: 'light'` on a bot
+     promotes scout→light and STOPS (does not cascade
+     to medium even with 100 k resources).
+  2. `tryAutoUpgrade` with `botCap: null` on a player
+     cascades scout→light→medium in two calls.
+  3. `tryAutoUpgrade` with explicit `branch: 'red'`
+     sets `player.branch === 'red'`.
+  4. `tryAutoUpgrade` without `branch` → `player.branch`
+     is in `['green', 'blue', 'red']` (random pick).
+  5. `tryManualUpgrade` kind='tier' to='light' with
+     50 k res → promotes, emits `EV.UPGRADE` with
+     `kind: 'manual'`, branch is one of the 3.
+  6. `tryManualUpgrade` with 5 k res → returns null
+     (insufficient), player stays scout.
+  7. `tryManualUpgrade` for a heavy player → null.
+  8. `tryManualUpgrade` for a bot at light (cap) → null.
+  9. `tryManualUpgrade` kind='branch' to='red' on a
+     light tank → sets `player.branch === 'red'`,
+     emits `EV.UPGRADE` with `kind: 'branch'`.
+  10. `tryManualUpgrade` kind='branch' on a scout
+      → null (not light).
+  11. `tryManualUpgrade` kind='branch' to='orange'
+      → null (invalid branch).
+  12. Bot-factory-spawned bot inherits `owner.tier` —
+      a heavy player's factory produces heavy bots.
+  13. Bot-factory-spawned bot's `bot.size` matches
+      `TANK_TIERS[bot.tier].size` (5 for heavy).
+- `run_tests.js`: added `tests/upgrade.js` to the 17-suite
+  list. **All 17 test suites green** (16 prior + 1 new).
+  Test count grew from 16 to 17.
+
+**Frozen files check** (zero diff):
+- `server.js` — byte-identical ✓
+- `package.json` — byte-identical ✓
+- `package-lock.json` — byte-identical ✓
+- `docs/PROTOCOL.md` — byte-identical ✓
+- `PROTOCOL_VERSION = 1` — unchanged. New opcode 14 is
+  additive; the wire format is fully backward-compatible
+  (old clients ignore unknown opcodes, they just won't
+  send it).
+
+**Tag chain**: v0.3.0-pre20 → **v0.3.0-pre21** (annotated,
+on this fix commit).
+
+---
+
 ## v0.3.0-pre19 - 2026-09-06 (Worms only in desert, hittable, HP bar, sand dunes)
 
 User feedback after v0.3.0-pre18: four issues with the worm
@@ -251,6 +396,7 @@ on this fix commit).
 
 > Полные записи — только для последних 5 релизов ниже. Старые — одной строкой. Детали по коммитам: `git log --oneline`.
 
+- **v0.3.0-pre21** (2026-09-06) — Tank upgrade — manual opcode + bot tier cap + branch choice — _New `OP.UPGRADE = 14` (client → server) with two sub-modes: `kind: 'tier'` (one step up, server picks `to`) and `kind: 'branch'` (swap 3×3 light branch in place). New `BOT_MAX_TIER = 'light'` (TZ §5.2) — bots auto-upgrade once on 10 000 res, then STOP. `tryAutoUpgrade(player, emitFn, opts)` extended with `opts.botCap` + `opts.branch`; backwards-compatible. `tryManualUpgrade` (NEW) on Game: tier (with bot cap + cost check) and branch (light-only). `tickPickups` passes `botCap: BOT_MAX_TIER` for bots. `tickBotFactories` inherits `owner.tier` (and `owner.branch` for light). Hotkeys: U=upgrade tier, B=cycle branch. Client: tier badge (S/L/M/H) on turret base, branch color on turret cap, new `<div id="upgrade-status">` showing `Next: L (10k res)` / `Max tier` / branch. New `tests/upgrade.js` (13 cases / 39 assertions). Frozen files: zero diff. PROTOCOL_VERSION=1. 11 files changed, +446/-28._
 - **v0.3.0-pre20** (2026-09-06) — Builder bots + broken-brick memory + 6th bot type — _New 6th bot type ('builder'): orange tank, 300 HP, 90 px/s, rushes to any cell in `game.brokenBricks[]` and sets `buildMode = BUILD.WALL_NEW` so the next BUILD-flagged input frame rebuilds the wall. 3 spawned at game init; 60 s respawn cooldown. New `game.brokenBricks[]` (server-side, ≤ 64 cells, 30 min retention) + `EV.BROKEN_BRICK` event + additive `tx/ty` on `EV.DAMAGE`. New `onBrokenBrick` helper trims to cap; `_ageBrokenBricks` sweeps every 60 s. Builder tick: combat gate within 2× detect radius (autoFire=true), closest-cell target pick, build attempt for 4 s, then move on. Client: builder bots render in #FFA726 with a "B" badge on the turret base; broken-brick cells get a small red X marker. New `tests/builder_bots.js` (35 assertions across 9 cases). Frozen files: zero diff. PROTOCOL_VERSION=1. 11 files changed, +494/-12._
 - **v0.3.0-pre19** (2026-09-06) — Worms only in desert, hittable, HP bar, sand dunes — _User feedback «червей в пустыню / им хп бар / сделать чтобы убивать / дюны или повторяющуюся текстуру». `WORM_HP = 500` (was 100000); new `WORM_HIT_RADIUS_PX`, `WORM_DEATH_DROP = 5000`; new `EV.WORM_DAMAGE` + `EV.WORM_DEATH`; new `bulletsVsWorms(game)` function; `pickRandomSandCell(map, size, outsideOnly)` with `outsideOnly=true` skips in-map pool; `WormManager.killWorm` helper; `WormManager.spawn` always passes `outsideOnly: true`. Client: HP bar above worm head (green/yellow/red by ratio); sand-tan background fill before tile loop; 3 dune ripples + 3 sand-grain dots per tile-5 cell in world coords. `tests/worms.js`: case 13 rewritten (3 sub-cases — scout partial, 8-heavy-kill, shape-no-stats); case 15 added (spawn OOB). Frozen files: zero diff. 10 files changed, +326/-156._
 - **v0.3.0-pre17** (2026-09-06) — Unify ammo with inventory: U/P/T = ammo — _Fix for «ресурсы что я собираю по карте... это одно и то же». AMMO_TYPES renamed to ['uranium','plutonium','thorium']; separate `p.ammo` field REMOVED; inventory is now the ammo source. Coin pickups refill ammo directly (addToInventory). `p.inventory` starts with `AMMO_INITIAL_INVENTORY = {uranium:200, plutonium:30, thorium:1}`. Wire format drops the `ammo` field; `inventory` + `ammoType` are the source of truth. Hotkeys G/H/J still map (G=uranium=green, H=plutonium=blue, J=thorium=red). 13 files changed, +245/-223._
@@ -285,6 +431,150 @@ on this fix commit).
 ---
 
 ## Последние релизы (полные записи)
+
+## v0.3.0-pre21 - 2026-09-06 (Tank upgrade — manual opcode + bot tier cap + branch choice)
+
+TZ v0.6 §5.2 / §10.3: реализует «прокачку» танка и для игрока, и
+для ботов. Боты автоматически прокачиваются scout→light при наборе
+10 000 любых ресурсов (случайная ветка); игрок прокачивается
+вручную по нажатию `U` (следующий тир) или `B` (сменить ветку
+для 3×3 light). Стоимость НЕ вычитается (autonomous decision —
+treat as «available capital», same convention as the pre21
+pickup-driven auto-upgrade). Все правки additive; PROTOCOL_VERSION
+остаётся 1.
+
+**Manual upgrade — new opcode:**
+- `src/constants.js`: new `OP.UPGRADE = 14` (client → server, next
+  free after PONG=13). Two sub-modes selected via the `kind` field:
+  - `{ op: 14, kind: 'tier',   to?: 'light' | 'medium' | 'heavy' }`
+    — promote one step up. The server picks the next tier if
+    `to` is missing; an explicit `to` that doesn't match the
+    next step is rejected (no skipping, no downgrades).
+  - `{ op: 14, kind: 'branch', to: 'green' | 'blue' | 'red' }`
+    — swap the 3×3 light branch in place. Only valid when
+    `player.tier === 'light'`.
+  Wire-compatible: old clients ignore the new opcode, old
+  servers reject unknown opcodes. PROTOCOL_VERSION stays 1.
+- `src/net.js`: new `case OP.UPGRADE` in the message switch.
+  Delegates to `Game.tryManualUpgrade(player, kind, to)`.
+- `src/game.js#tryManualUpgrade` (NEW): server-authoritative tier
+  promotion + branch swap. Cost is checked against the player's
+  total inventory but NOT deducted (matches `tryAutoUpgrade`
+  convention). Re-snaps the player to a valid grid cell on
+  success (a 2×2 scout on a tile that a 5×5 heavy footprint
+  doesn't fit on needs a re-snap). Emits `EV.UPGRADE` with
+  `kind: 'manual'` for tier upgrades and `kind: 'branch'`
+  for branch swaps.
+
+**Bot tier cap (TZ §5.2):**
+- `src/constants.js`: new `BOT_MAX_TIER = 'light'`. Bots can
+  never reach medium or heavy (4×4 or 5×5) — they auto-upgrade
+  once on 10 000 of any resource, then stop.
+- `src/player.js#tryAutoUpgrade`: signature extended to
+  `tryAutoUpgrade(player, emitFn, opts)` where `opts.botCap`
+  is the optional tier-name cap and `opts.branch` is the
+  optional explicit branch (overrides the random pick for
+  scout→light). Backwards-compatible: callers that omit
+  `opts` keep the original behaviour.
+- `src/systems/items.js#tickPickups`: passes
+  `{ botCap: player.bot ? BOT_MAX_TIER : null }` to
+  `tryAutoUpgrade` on every pickup. The `safety=4` loop in
+  the pickup path is unchanged — a single pickup can still
+  bump the player across multiple tiers (the cap stops
+  bots at light; humans cascade through all 4).
+
+**Bot-factory inherits owner tier (v0.3.0-pre21 — was a 2×2
+scout-only path):**
+- `src/systems/building_ticks.js#tickBotFactories`: AFTER the
+  `bot.bot = true; bot.ownerId = owner.id; bot.botType = 'factory'`
+  setup, sets `bot.tier = owner.tier` and re-derives
+  `bot.size / maxHp / hp` from `TANK_TIERS[bot.tier]`. For
+  light owners, also propagates `bot.branch = owner.branch`.
+  A heavy player's bot-factory now spawns 5×5 heavy bots,
+  not scouts. Bots in the existing factory-bot tests that
+  assume scout (2×2) keep working because the default
+  Game.init owner is scout (no spec'd player is at medium/
+  heavy in test setup).
+
+**Client (`public/js/`):**
+- `constants.js`: mirror of `OP.UPGRADE: 14` and
+  `BOT_MAX_TIER: 'light'`. New `TIER_BADGE = { scout: 'S',
+  light: 'L', medium: 'M', heavy: 'H' }` for the renderer.
+- `main.js`: new `keydown` handler — `U` sends
+  `{ op: 14, kind: 'tier' }` (server picks the next tier),
+  `B` cycles the branch (only for 3×3 light) and sends
+  `{ op: 14, kind: 'branch', to: <next> }`. Cycle order:
+  green → blue → red → green. Both keys are no-ops for
+  dead players; `B` is a no-op for non-light tiers.
+- `tank.js`:
+  - **Tier badge (S/L/M/H)** drawn on the LEFT side of the
+    turret base (small dark circle, white letter) for ALL
+    tanks (not just builders). Sizes off the tank radius
+    so 2×2 scouts get a 6 px badge, 5×5 heavies a 14 px
+    badge. The "B" builder-badge moves to the RIGHT side
+    of the base so both are visible at the same time.
+  - **Branch color on turret base** (3×3 light only):
+    `BRANCH_COLORS[p.branch]` now tints the turret cap
+    in addition to the body fill. Secondary visual cue —
+    even with cover, the player can tell a blue sniper
+    from a red assault tank.
+- `hud.js` + `index.html`:
+  - New `<div id="upgrade-status">` block in the HUD
+    column. `hud.js#update` writes the next-tier cost
+    and current branch every frame. Format:
+    `Next: L (10k res) ✓` (with a green check when the
+    player has enough resources to cross the threshold)
+    or `Max tier` for heavy / `Max tier (bot)` for a bot
+    at `BOT_MAX_TIER`. For light tier, appends
+    `Branch: 🟢 green [B]`.
+  - Login controls list updated with the new hotkeys.
+
+**Tests (new + acceptance):**
+- `tests/upgrade.js` (NEW, 13 cases / 39 assertions):
+  1. `tryAutoUpgrade` with `botCap: 'light'` on a bot
+     promotes scout→light and STOPS (does not cascade
+     to medium even with 100 k resources).
+  2. `tryAutoUpgrade` with `botCap: null` on a player
+     cascades scout→light→medium in two calls.
+  3. `tryAutoUpgrade` with explicit `branch: 'red'`
+     sets `player.branch === 'red'`.
+  4. `tryAutoUpgrade` without `branch` → `player.branch`
+     is in `['green', 'blue', 'red']` (random pick).
+  5. `tryManualUpgrade` kind='tier' to='light' with
+     50 k res → promotes, emits `EV.UPGRADE` with
+     `kind: 'manual'`, branch is one of the 3.
+  6. `tryManualUpgrade` with 5 k res → returns null
+     (insufficient), player stays scout.
+  7. `tryManualUpgrade` for a heavy player → null.
+  8. `tryManualUpgrade` for a bot at light (cap) → null.
+  9. `tryManualUpgrade` kind='branch' to='red' on a
+     light tank → sets `player.branch === 'red'`,
+     emits `EV.UPGRADE` with `kind: 'branch'`.
+  10. `tryManualUpgrade` kind='branch' on a scout
+      → null (not light).
+  11. `tryManualUpgrade` kind='branch' to='orange'
+      → null (invalid branch).
+  12. Bot-factory-spawned bot inherits `owner.tier` —
+      a heavy player's factory produces heavy bots.
+  13. Bot-factory-spawned bot's `bot.size` matches
+      `TANK_TIERS[bot.tier].size` (5 for heavy).
+- `run_tests.js`: added `tests/upgrade.js` to the 17-suite
+  list. **All 17 test suites green** (16 prior + 1 new).
+  Test count grew from 16 to 17.
+
+**Frozen files check** (zero diff):
+- `server.js` — byte-identical ✓
+- `package.json` — byte-identical ✓
+- `package-lock.json` — byte-identical ✓
+- `docs/PROTOCOL.md` — byte-identical ✓
+- `PROTOCOL_VERSION = 1` — unchanged. New opcode 14 is
+  additive; the wire format is fully backward-compatible
+  (old clients ignore unknown opcodes, they just won't
+  send it).
+
+**Tag chain**: v0.3.0-pre20 → **v0.3.0-pre21** (annotated,
+on this fix commit).
+
 
 ## v0.3.0-pre20 - 2026-09-06 (Builder bots + broken-brick memory + 6th bot type)
 

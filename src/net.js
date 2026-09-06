@@ -38,6 +38,24 @@ function attach(game, ws) {
         if (player) player.ping = (Date.now() - msg.st) | 0;
         break;
       }
+      case OP.UPGRADE: {
+        // v0.3.0-pre21: manual tank upgrade. Two modes:
+        //   { op: 14, kind: 'tier',   to?: 'light' | 'medium' | 'heavy' }
+        //   { op: 14, kind: 'branch', to: 'green' | 'blue' | 'red' }
+        // tier promotes one step up (server picks `to` if missing).
+        // branch swaps the 3×3 light branch in place. Both delegate
+        // to Game.tryManualUpgrade, which applies the bot cap and
+        // re-snaps the player to a valid grid cell on success.
+        if (!player) return;
+        const kind = msg && msg.kind;
+        const to = msg && msg.to;
+        if (kind === 'tier' || kind === 'branch') {
+          if (typeof game.tryManualUpgrade === 'function') {
+            game.tryManualUpgrade(player, kind, to);
+          }
+        }
+        break;
+      }
     }
   });
 

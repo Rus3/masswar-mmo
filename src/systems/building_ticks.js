@@ -25,7 +25,7 @@ const {
   GUN_RANGE_CELLS, GUN_FIRE_INTERVAL_MS, GUN_BULLET_DMG,
   MINE_INCOME_INTERVAL_MS, MINE_INCOME_AMOUNT,
   BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
-  EV, RESOURCE_TYPES,
+  EV, RESOURCE_TYPES, TANK_TIERS,
 } = require('../constants');
 const { isWalkable, canBuildOnCell } = require('../world');
 const { makeBullet, damageFromMass } = require('../bullet');
@@ -291,6 +291,22 @@ function tickBotFactories(game) {
     bot.botType = 'factory';
     bot.aiLastTickAt = 0;
     bot.botWaypoints = [];
+    // v0.3.0-pre21: factory-spawned bots INHERIT the owner's tier
+    // and (if light) branch. A heavy player's bot-factory now
+    // spawns 5×5 heavy bots, not scouts. The size / maxHp / hp
+    // fields are re-derived from TANK_TIERS so the snapshot's
+    // tier-locked combat math works the same way as for any other
+    // player. For non-light owners, the `branch` stays null (the
+    // existing BRANCH_TYPES applies only to 3×3 light tanks).
+    bot.tier = owner.tier || 'scout';
+    if (TANK_TIERS[bot.tier]) {
+      bot.size = TANK_TIERS[bot.tier].size;
+      bot.maxHp = TANK_TIERS[bot.tier].hp;
+      bot.hp = bot.maxHp;
+    }
+    if (bot.tier === 'light' && owner.branch) {
+      bot.branch = owner.branch;
+    }
     const spot = findEmptySpawn(game.staticMap, owner.id);
     // spot may be {x,y} or {x,y,ownerPlayerId} — we don't need the
     // ownerPlayerId here because we already set bot.ownerId.

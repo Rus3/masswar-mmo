@@ -1,5 +1,5 @@
 // MassWar — HUD + events
-import { EV, BUILD } from './constants.js';
+import { EV, BUILD, TANK_TIERS, BRANCH_TYPES, BOT_MAX_TIER } from './constants.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -113,6 +113,45 @@ export class HUD {
       coords.textContent = `${gx}:${gy}`;
     }
 
+    // v0.3.0-pre21: upgrade status — shows "Next: L (10k res)" or
+    // "Max tier" for heavy, plus a branch label for light tanks.
+    // Bots are capped at BOT_MAX_TIER (TZ §5.2) — we display
+    // "Max tier (bot)" instead of the cost-to-next so the player
+    // isn't tempted to wait for a tier they'll never reach.
+    const us = $('upgrade-status');
+    if (us) {
+      const order = ['scout', 'light', 'medium', 'heavy'];
+      const idx = order.indexOf(me.tier);
+      const isBot = !!me.bot;
+      let nextLine = '';
+      if (idx < 0 || idx >= order.length - 1) {
+        nextLine = isBot ? 'Max tier (bot)' : 'Max tier';
+      } else {
+        const capIdx = isBot ? order.indexOf(BOT_MAX_TIER) : order.length - 1;
+        if (capIdx >= 0 && idx >= capIdx) {
+          nextLine = 'Max tier (bot)';
+        } else {
+          const next = order[idx + 1];
+          const data = TANK_TIERS[next];
+          const cost = data ? data.cost : 0;
+          const label = next[0].toUpperCase();   // L / M / H
+          const costK = cost >= 1000 ? `${Math.floor(cost / 1000)}k` : String(cost);
+          const ready = totalInv(me) >= cost;
+          nextLine = `Next: ${label} (${costK} res)${ready ? ' ✓' : ''}`;
+        }
+      }
+      let branchLine = '';
+      if (me.tier === 'light') {
+        const b = me.branch || 'green';
+        const col = (b === 'green') ? '#66bb6a'
+          : (b === 'blue') ? '#29b6f6'
+          : '#ff5252';
+        const icon = (b === 'green') ? '🟢' : (b === 'blue') ? '🔵' : '🔴';
+        branchLine = `Branch: ${icon} <span style="color:${col}">${b}</span> [B]`;
+      }
+      us.innerHTML = nextLine + (branchLine ? ` · ${branchLine}` : '');
+    }
+
     // v0.3.0-pre14/17: ammo panel — update counts + active class.
     // v0.3.0-pre17: ammo IS the player's inventory (uranium /
     // plutonium / thorium). The server publishes the post-auto-
@@ -215,6 +254,15 @@ export class HUD {
 
 function escape(s) {
   return String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+}
+
+// v0.3.0-pre21: total of all 3 resource counters in the player's
+// inventory. Mirrors `totalResources` in src/player.js. Used by the
+// upgrade HUD to mark the next tier as "ready ✓" when the player
+// has enough resources to cross the threshold.
+function totalInv(me) {
+  const inv = me.inventory || { uranium: 0, plutonium: 0, thorium: 0 };
+  return (inv.uranium || 0) + (inv.plutonium || 0) + (inv.thorium || 0);
 }
 
 function drawMinimap(state) {

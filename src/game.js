@@ -19,10 +19,14 @@ const {
   BUILDER_BOT_HP, BUILDER_BOT_INITIAL_COUNT, BROKEN_BRICK_MAX,
   BROKEN_BRICK_MEMORY_MS, BUILDER_BOT_RESPAWN_COOLDOWN_MS,
   BOT_TYPE_BUILDER,
+  BOT_MAX_TIER,
+  BRANCH_TYPES,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
-  damageForTier, rangeForTierPx, tryAutoUpgrade } = require('./player');
+  damageForTier, rangeForTierPx, tryAutoUpgrade,
+  totalResources,
+} = require('./player');
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
@@ -524,6 +528,104 @@ class Game {
     // here as a TODO marker — Phase 11 cleanup can delete the
     // RECOIL_PUSH_PX constant if we decide it's not needed.
     return true;
+  }
+
+  // v0.3.0-pre21: manual tank upgrade (OP.UPGRADE, opcode 14).
+  //   kind='tier',   to='light' | 'medium' | 'heavy' (optional)
+  //   kind='branch', to='green' | 'blue' | 'red'
+  //
+  // `tier` promotes one step up. The cost (TANK_TIERS[to].cost)
+  // is checked against the player's total inventory but NOT
+  // deducted — matches the tryAutoUpgrade convention (autonomous
+  // decision: cost is "available capital", not "consumed"). The
+  // server picks the next tier if `to` is missing/empty; an
+  // explicit `to` that doesn't match the next step is rejected
+  // (no skipping, no downgrades).
+  //
+  // `branch` swaps the 3×3 light branch in place. Only valid when
+  // `player.tier === 'light'`. No-op (returns null) when the new
+  // branch matches the current one.
+  //
+  // Returns the new tier / branch name on success, or null on any
+  // rejection (dead, wrong tier for branch, bot past cap, etc).
+  // On success emits EV.UPGRADE with `kind: 'manual'` so the
+  // client can play a different SFX / log differently.
+  tryManualUpgrade(player, kind, to) {
+    if (!player || !player.alive) return null;
+    if (kind === 'tier') {
+      const order = ['scout', 'light', 'medium', 'heavy'];
+      const idx = order.indexOf(player.tier);
+      if (idx < 0 || idx >= order.length - 1) return null;  // already heavy / unknown
+      // v0.3.0-pre21: bots cap at BOT_MAX_TIER (TZ §5.2). Humans
+      // have no cap. The cap is read from the same constant the
+      // pickup-driven path uses, so a manual opcode and an auto
+      // upgrade are consistent (e.g. a light bot cannot manually
+      // jump to medium either).
+      if (player.bot) {
+        const capIdx = order.indexOf(BOT_MAX_TIER);
+        if (capIdx >= 0 && idx >= capIdx) return null;
+      }
+      const target = order[idx + 1];
+      // Reject any explicit `to` that doesn't match the next step.
+      // The server is authoritative on the destination — the client
+      // can only ASK for the next tier up.
+      if (to != null && to !== target) return null;
+      // Cost check (the cost is NOT deducted — same convention as
+      // the pickup-driven auto upgrade). Sum U + P + T from the
+      // player's inventory; the function returns 0 on a missing
+      // inventory bag, so the test is safe for legacy / partial
+      // player records.
+      const cost = TANK_TIERS[target].cost;
+      if (totalResources(player) < cost) return null;
+      const from = player.tier;
+      player.tier = target;
+      player.size = TANK_TIERS[target].size;
+      player.maxHp = TANK_TIERS[target].hp;
+      player.hp = player.maxHp;
+      // Scout→light: keep the player's current branch if it
+      // exists (set by the auto-upgrade path on a prior pickup);
+      // otherwise pick a uniform random one. The server does NOT
+      // accept a `to` branch via the tier opcode — that's a
+      // separate `kind: 'branch'` request below.
+      if (from === 'scout' && target === 'light' && !player.branch) {
+        player.branch = BRANCH_TYPES[Math.floor(Math.random() * BRANCH_TYPES.length)];
+      }
+      // Re-snap to a valid grid cell (a 2×2 scout can be on a cell
+      // that a 3×3/4×4/5×5 footprint doesn't fit on). The same
+      // helper the pickup-driven path uses.
+      if (typeof this.snapPlayerToGrid === 'function') {
+        this.snapPlayerToGrid(player, { gridX: player.gridX, gridY: player.gridY });
+      }
+      if (typeof this.emitEvent === 'function') {
+        this.emitEvent({
+          t: EV.UPGRADE,
+          playerId: player.id,
+          from,
+          to: target,
+          branch: player.branch || null,
+          kind: 'manual',
+        });
+      }
+      return target;
+    } else if (kind === 'branch') {
+      // Branch swap is only valid for the 3×3 light tier.
+      if (player.tier !== 'light') return null;
+      if (!BRANCH_TYPES.includes(to)) return null;
+      if (player.branch === to) return null;  // no-op: don't emit
+      const from = player.branch;
+      player.branch = to;
+      if (typeof this.emitEvent === 'function') {
+        this.emitEvent({
+          t: EV.UPGRADE,
+          playerId: player.id,
+          kind: 'branch',
+          from,
+          to,
+        });
+      }
+      return to;
+    }
+    return null;
   }
 
   // ─── Tick (orchestrator) ────────────────────────────────────────────

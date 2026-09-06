@@ -51,6 +51,11 @@
          Обновляются в public/js/hud.js#update. Поддерживают
          отрицательные значения (Math.floor(me.x/32)). -->
     <div id="coords">0:0</div>
+    <!-- v0.3.0-pre21: tank upgrade HUD. Shows the next tier cost
+         (or "Max tier") and, for 3×3 light tanks, the current
+         branch with a hint to press B. Updated by hud.js#update
+         from `me.tier`, `me.branch`, and `me.inventory`. -->
+    <div id="upgrade-status"></div>
   </div>
   <div id="leaderboard">
     <h3>Top 10</h3>
@@ -124,6 +129,8 @@
         <li><b>1-3</b> — тип стены (brick/steel/mine)</li>
         <li><b>Y/U/I/O/P</b> — WALL / DOOR / SPAWN / FLAG / FACTORY</li>
         <li><b>, . / ; '</b> — CONVEYOR / TELEPORT / GUN / MINE / BOT-FACTORY</li>
+        <li><b>U</b> — прокачать танк (следующий тир)</li>
+        <li><b>B</b> — сменить ветку (для 3×3 light)</li>
         <li><b>H</b> — отключить HUD</li>
       </ul>
     </div>

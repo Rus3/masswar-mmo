@@ -5,7 +5,7 @@ import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
-import { OP, INPUT } from './constants.js';
+import { OP, INPUT, BRANCH_TYPES } from './constants.js';
 import { getOrCreatePid, createReconnectController } from './reconnect.js';
 import { applyEventFx } from './event_fx.js';
 import { muzzleFlash } from './particle.js';
@@ -244,6 +244,33 @@ $('chat-input').addEventListener('keydown', (e) => {
     e.target.value = '';
     e.target.classList.remove('active');
     input.enabled = true;
+  }
+});
+
+// ─── v0.3.0-pre21: manual tank upgrade hotkeys ──────────────────────
+// U = upgrade tier (one step up; server picks the next tier based on
+//     the player's current state).
+// B = cycle branch (only valid for 3×3 light tanks; cycles through
+//     green → blue → red → green).
+// Both opcodes are also sent when the player isn't eligible — the
+// server is authoritative and silently no-ops (e.g. U for a heavy
+// player, or B for a scout/medium/heavy).
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.key !== 'u' && e.key !== 'U' && e.key !== 'b' && e.key !== 'B') return;
+  const me = state.me();
+  if (!me || !me.alive) return;
+  if (e.key === 'u' || e.key === 'U') {
+    net.send({ op: OP.UPGRADE, kind: 'tier' });
+  } else if (e.key === 'b' || e.key === 'B') {
+    if (me.tier !== 'light') return;
+    // Cycle to the next branch. Default to 'green' if the player
+    // doesn't have a branch set yet (fresh scout→light upgrade may
+    // not have flushed to the snapshot by the time the key fires).
+    const cur = me.branch || 'green';
+    const idx = BRANCH_TYPES.indexOf(cur);
+    const next = BRANCH_TYPES[(idx + 1 + BRANCH_TYPES.length) % BRANCH_TYPES.length];
+    net.send({ op: OP.UPGRADE, kind: 'branch', to: next });
   }
 });
 

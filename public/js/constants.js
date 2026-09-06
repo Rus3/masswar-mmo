@@ -6,7 +6,23 @@ export const GRID = TILE;
 export const OP = {
   WELCOME: 1, SNAPSHOT: 2, EVENT: 3, PING: 4,
   INPUT: 10, CHAT: 11, RESPAWN: 12, PONG: 13,
+  // v0.3.0-pre21: manual tank upgrade. Two sub-modes selected via
+  // `kind` on the wire ('tier' | 'branch'). See src/net.js for the
+  // server-side handler. The client sends this from main.js on the
+  // U (upgrade tier) and B (cycle branch) keys.
+  UPGRADE: 14,
 };
+
+// v0.3.0-pre21: highest tier a bot is allowed to reach (TZ §5.2).
+// Bots cap at 3×3 / light. Mirror of src/constants.js — the client
+// uses this only for the HUD label "Max tier (bot)" if we ever
+// surface a per-player bot indicator; the actual gate is server-side.
+export const BOT_MAX_TIER = 'light';
+
+// v0.3.0-pre21: short tier code used by the HUD badge (S/L/M/H) and
+// the tank renderer. The client draws a single-letter label on the
+// tank's turret base so the player can see the tier at a glance.
+export const TIER_BADGE = { scout: 'S', light: 'L', medium: 'M', heavy: 'H' };
 export const EV = {
   KILL: 'kill', HIT: 'hit', PICKUP: 'pickup', POWERUP: 'powerup',
   PLACE: 'place', DAMAGE: 'damage', CHAT: 'chat',

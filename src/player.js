@@ -417,9 +417,20 @@ function consumeResourceForShot(player) {
 // promote the tank. Returns the new tier name on success, or null
 // when no upgrade happened (already at heavy, or insufficient
 // resources). For scout→light a random branch (green/blue/red) is
-// chosen uniformly. The cost is NOT subtracted from the inventory
-// (autonomous decision: cost is treated as "available capital",
-// not "consumed" — see commit body).
+// chosen uniformly unless the caller passes `opts.branch`. The cost
+// is NOT subtracted from the inventory (autonomous decision: cost is
+// treated as "available capital", not "consumed" — see commit body).
+//
+// v0.3.0-pre21: opts = { botCap, branch }
+//   botCap — optional tier-name string. The player is only
+//            allowed to upgrade up to and including that tier.
+//            Used by src/systems/items.js#tickPickups to cap
+//            bots at 'light' (TZ §5.2). `null` / undefined
+//            means "no cap" (the default for human players).
+//   branch — optional branch name. When present (and the
+//            transition is scout→light), use it instead of the
+//            random pick. Invalid values are silently ignored
+//            and the random fallback fires.
 //
 // Emits EV.UPGRADE via `emitFn({ t, playerId, from, to, branch? })` if
 // `emitFn` is provided. The caller (src/systems/items.js#tickPickups)
@@ -431,11 +442,18 @@ function consumeResourceForShot(player) {
 // footprint does not fit on. We expose `tryAutoUpgrade` as a pure
 // function (it doesn't touch position) and let Game.snapPlayerToGrid
 // do the re-snap.
-function tryAutoUpgrade(player, emitFn) {
+function tryAutoUpgrade(player, emitFn, opts) {
   if (!player) return null;
   const order = ['scout', 'light', 'medium', 'heavy'];
   const idx = order.indexOf(player.tier);
   if (idx < 0 || idx >= order.length - 1) return null;  // already heavy / unknown
+  // v0.3.0-pre21: honour the bot cap. Bots are not allowed past
+  // `opts.botCap`; `null`/missing = no cap (humans + tests).
+  const capName = (opts && typeof opts.botCap === 'string') ? opts.botCap : null;
+  if (capName) {
+    const capIdx = order.indexOf(capName);
+    if (capIdx >= 0 && idx >= capIdx) return null;  // already at or above cap
+  }
   const from = player.tier;
   const to = order[idx + 1];
   const cost = TANK_TIERS[to].cost;
@@ -448,11 +466,18 @@ function tryAutoUpgrade(player, emitFn) {
   player.maxHp = TANK_TIERS[to].hp;
   player.hp = player.maxHp;
 
-  // Scout→light: pick a random branch (uniform across the 3 options).
-  // Other transitions keep `branch` as-is (null for non-light, or the
-  // pre-existing value if the data ever changes in Phase 11+).
+  // Scout→light: pick a branch. Caller may force a specific value
+  // via opts.branch (validated against BRANCH_TYPES); otherwise
+  // fall back to a uniform random pick. The TZ §5.2 random rule
+  // applies to bots; the human player's default is ALSO random
+  // unless the manual upgrade opcode (OP.UPGRADE) supplied a
+  // branch (handled by Game.tryManualUpgrade).
   if (from === 'scout' && to === 'light') {
-    player.branch = BRANCH_TYPES[Math.floor(Math.random() * BRANCH_TYPES.length)];
+    if (opts && opts.branch && BRANCH_TYPES.includes(opts.branch)) {
+      player.branch = opts.branch;
+    } else {
+      player.branch = BRANCH_TYPES[Math.floor(Math.random() * BRANCH_TYPES.length)];
+    }
   }
 
   if (typeof emitFn === 'function') {

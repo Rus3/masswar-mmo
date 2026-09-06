@@ -13,7 +13,7 @@
 const {
   TILE, WORLD_W, WORLD_H,
   COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
-  COIN_PICKUP_RADIUS_PX, EV,
+  COIN_PICKUP_RADIUS_PX, EV, BOT_MAX_TIER,
 } = require('../constants');
 const { isWalkable } = require('../world');
 const { makeCoin, randomCoin, pickupCoin } = require('../coins');
@@ -116,10 +116,13 @@ function tickPickups(game) {
         // in case a single pickup bumps the player across more than
         // one threshold (e.g. +50k from a 100-coin, scout→light AND
         // light→medium in one go — unlikely but cheap to handle).
+        // v0.3.0-pre21: pass `botCap: BOT_MAX_TIER` for bots so the
+        // auto-upgrade stops at 3×3 (TZ §5.2). Humans pass no cap.
+        const botCap = player.bot ? BOT_MAX_TIER : null;
         let promoted = null;
         let safety = 4;
         while (safety-- > 0) {
-          const next = tryAutoUpgrade(player, (ev) => game.emitEvent(ev));
+          const next = tryAutoUpgrade(player, (ev) => game.emitEvent(ev), { botCap });
           if (!next) break;
           promoted = next;
           game.snapPlayerToGrid(player, { gridX: player.gridX, gridY: player.gridY });

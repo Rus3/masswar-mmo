@@ -16,7 +16,7 @@
 // "this is a builder" cue at 0.5× zoom. The botType discriminator
 // is added to the SNAPSHOT (Game.buildSnapshot in src/game.js)
 // and falls through to the existing render path when null.
-import { TILE, radiusForMass, BRANCH_COLORS, BOT_TYPE_BUILDER, BUILDER_BOT_COLOR } from './constants.js';
+import { TILE, radiusForMass, BRANCH_COLORS, BOT_TYPE_BUILDER, BUILDER_BOT_COLOR, TIER_BADGE } from './constants.js';
 
 export function drawTanks(ctx, camera, state, dt) {
   // sort by y for fake depth
@@ -49,6 +49,15 @@ export function drawTanks(ctx, camera, state, dt) {
       : (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
         ? BRANCH_COLORS[p.branch]
         : (p.color || '#888');
+    // v0.3.0-pre21: turret base takes the branch color (light only).
+    // For scout/medium/heavy, keep the body's `shadeColor(bodyColor, -25)`
+    // form. This is the SECONDARY visual cue for the branch — the
+    // body fill is the primary one — so even in heavy-cover situations
+    // a player can still tell a blue sniper from a red assault tank
+    // by looking at the turret cap.
+    const turretColor = (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
+      ? BRANCH_COLORS[p.branch]
+      : shadeColor(bodyColor, -25);
 
     // body
     ctx.save();
@@ -69,7 +78,7 @@ export function drawTanks(ctx, camera, state, dt) {
     ctx.fillRect(-w/2 - 2, h/2 - 2, w + 4, 4);
 
     // turret base
-    ctx.fillStyle = shadeColor(bodyColor, -25);
+    ctx.fillStyle = turretColor;
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
     ctx.fill();
@@ -92,17 +101,35 @@ export function drawTanks(ctx, camera, state, dt) {
     // centered on the tank). Sized off `r` so it scales with the
     // tank tier — 2×2 scouts get a 6 px badge, 5×5 heavies a
     // 15 px badge.
+    // v0.3.0-pre21: tier badge (S/L/M/H) is drawn for ALL tanks
+    // (not just builders) so the player can see at a glance which
+    // tier a tank is. The letter sits in a small dark circle on
+    // the LEFT side of the turret base; the optional branch-color
+    // fill is the secondary cue. Bots already have a B badge on
+    // the right side of the base — keep both visible.
+    const tierChar = TIER_BADGE[p.tier] || '?';
+    const tierBadgeR = Math.max(5, r * 0.22);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.beginPath();
+    ctx.arc(-r * 0.45, 0, tierBadgeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.round(tierBadgeR * 1.4)}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tierChar, -r * 0.45, 1);
+
     if (p.botType === BOT_TYPE_BUILDER) {
       const badgeR = Math.max(5, r * 0.28);
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.beginPath();
-      ctx.arc(0, 0, badgeR, 0, Math.PI * 2);
+      ctx.arc(r * 0.45, 0, badgeR, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFA726';
       ctx.font = `bold ${Math.round(badgeR * 1.3)}px "Segoe UI", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('B', 0, 1);   // +1 px to optically center
+      ctx.fillText('B', r * 0.45, 1);   // +1 px to optically center
     }
 
     // name + bar
