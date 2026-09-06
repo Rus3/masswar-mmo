@@ -76,6 +76,23 @@ function attach(game, ws) {
         }
         break;
       }
+      case OP.JOIN_CORNER: {
+        // v0.3.0-pre26: explicit corner selection. Wire shape:
+        //   { op: 16, corner: 0..3 }
+        // The server delegates to Game.setPlayerCorner which
+        // (re-)initialises the player's chromodynamics fields and
+        // snaps them to the chosen corner's spawn cell. The opcode
+        // is additive on the wire; PROTOCOL_VERSION stays 1. See
+        // Game.setPlayerCorner for the full contract.
+        if (!player) return;
+        const corner = msg && msg.corner;
+        if (Number.isInteger(corner) && corner >= 0 && corner <= 3) {
+          if (typeof game.setPlayerCorner === 'function') {
+            game.setPlayerCorner(player, corner);
+          }
+        }
+        break;
+      }
     }
   });
 

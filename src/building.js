@@ -187,6 +187,19 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   // color without team overlay. Server can read it to gate
   // damage / repair rules.
   if (extras && extras.systemWall) b.systemWall = true;
+  // v0.3.0-pre26: cornerId for system walls. The corner-spawn
+  // walls form a ring around the corner base (corner 0..3). The
+  // `isWallPassableForPlayer` helper uses this to make the wall
+  // passable for players whose `homeBaseIdx` matches — i.e. the
+  // player spawned in this corner. This is the same match as
+  // `p.colorAngle == b.angle` (a player who just spawned has
+  // colorAngle matching the corner's angle), but it also works
+  // BEFORE the player picks up their first crystal (when
+  // colorAngle is null). Without this, a freshly-spawned player
+  // is trapped inside the corner base by the system-wall ring.
+  if (extras && Number.isInteger(extras.cornerId)) {
+    b.cornerId = extras.cornerId;
+  }
   // Phase 4b: per-kind tick fields. `extras` overrides any defaults.
   if (kind === 'conveyor') {
     const dir = (extras && extras.conveyorDirection) || 'N';
@@ -277,11 +290,32 @@ const ANGLE_EPSILON = 1e-6;
 function isWallPassableForPlayer(p, b) {
   if (!p || !b) return false;
   if (b.kind !== 'wall' && b.kind !== 'door') return false;
-  if (typeof b.angle !== 'number' || typeof p.colorAngle !== 'number') return false;
-  // Strict angular equality modulo 2π.
-  let d = Math.abs(p.colorAngle - b.angle) % (2 * Math.PI);
-  if (d > Math.PI) d = 2 * Math.PI - d;
-  return d < ANGLE_EPSILON;
+  if (typeof b.angle !== 'number') return false;
+  // Strict angular equality modulo 2π. The `p.colorAngle ===
+  // b.angle` check is the canonical chromodynamics rule
+  // (TZ §4.5): a tank can pass through a wall iff θ_tank
+  // exactly matches the wall's angle.
+  if (typeof p.colorAngle === 'number') {
+    let d = Math.abs(p.colorAngle - b.angle) % (2 * Math.PI);
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    return d < ANGLE_EPSILON;
+  }
+  // v0.3.0-pre26: fallback for system walls. A player who just
+  // spawned in a corner has colorAngle === null (the angle
+  // hasn't been computed yet — they have 0 crystals). The
+  // system walls form a ring around the corner base; without
+  // this fallback the player would be TRAPPED inside the base
+  // by their own corner's walls. We treat homeBaseIdx as a
+  // proxy for the corner color: if the player's home base is
+  // the same corner as the system wall's cornerId, the wall
+  // is passable. Central outposts (cornerId = undefined) fall
+  // through to the false return — they're never passable for
+  // a colorAngle-null player.
+  if (b.systemWall && Number.isInteger(b.cornerId) &&
+      p.homeBaseIdx === b.cornerId) {
+    return true;
+  }
+  return false;
 }
 
 // Sanity-check the grid footprint of `b` against the static map. A

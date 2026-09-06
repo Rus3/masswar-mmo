@@ -102,6 +102,32 @@
     <div class="row" data-mode="13"><b>BOT-FACT</b><span>10000 res</span></div>
     <p>Tab/B/N/V/M — переключение. Y/U/I/O/P — 4a. , . / ; ' — 4b. ЛКМ в режиме строит.</p>
   </div>
+  <!-- v0.3.0-pre26: corner-selection modal. Shown on first
+       connect (localStorage masswar:corner is missing). Sends
+       OP.JOIN_CORNER = 16 with the chosen cornerId. After the
+       server acks (next snapshot reflects chosenCorner), the
+       client hides the modal. The 4 buttons map to the 4 corner
+       bases (NW/NE/SW/SE) with the chromodynamics color for
+       each. -->
+  <div id="corner-modal" class="hidden">
+    <h2>Выбери угол</h2>
+    <p class="modal-sub">Цвет танка = цвет угла. Стены своего цвета проходимы насквозь.</p>
+    <div class="corner-grid">
+      <button data-corner="0" class="corner-btn corner-red">🔴 Красный (NW)</button>
+      <button data-corner="1" class="corner-btn corner-green">🟢 Зелёный (NE)</button>
+      <button data-corner="2" class="corner-btn corner-blue">🔵 Синий (SW)</button>
+      <button data-corner="3" class="corner-btn corner-cyan">🟦 Голубой (SE)</button>
+    </div>
+  </div>
+  <!-- v0.3.0-pre26: color HUD widget. A small 40×40 px canvas
+       showing θ_tank on a 360° color wheel. Updated by hud.js
+       on every snapshot. Hidden until the player has chosen a
+       corner (otherwise the angle is null and there's nothing
+       to render). -->
+  <div id="color-wheel-wrap" class="hidden">
+    <canvas id="color-wheel" width="44" height="44"></canvas>
+    <div id="color-wheel-label">θ = 0°</div>
+  </div>
   <div id="reconnect-status" class="hidden">Переподключение…</div>
   <!-- Phase 10b: in-process player migration overlay. Shown by main.js
        when the server asks the client to move to a different island

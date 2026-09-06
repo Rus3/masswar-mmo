@@ -158,6 +158,21 @@ net.on('welcome', (msg) => {
   // module. After wire, show() attaches the click handlers.
   hud.wireAmmoPanel((t) => input.setAmmoType(t));
   hud.show();
+  // v0.3.0-pre26: corner-selection modal. Shown on first
+  // connect (when localStorage has no `masswar:corner` entry)
+  // OR when the server tells us the player hasn't chosen a
+  // corner (the WELCOME doesn't carry `chosenCorner` so we
+  // wait for the first snapshot to read it). The flow:
+  //   1. snapshot arrives → if `me.chosenCorner === null`,
+  //      show the modal.
+  //   2. user clicks a button → send OP.JOIN_CORNER.
+  //   3. next snapshot reflects the new corner → hide modal
+  //      and store the choice in localStorage so the modal
+  //      doesn't re-appear on subsequent visits.
+  installCornerModal();
+  // Initial install: don't show the modal immediately — the
+  // pre-snapshot WELCOME doesn't carry the corner. The first
+  // snapshot handler decides.
 });
 
 net.on('snapshot', (msg) => {
@@ -221,6 +236,24 @@ net.on('snapshot', (msg) => {
     input.ammoType = me.ammoType;
   }
   hud.update();
+  // v0.3.0-pre26: corner-modal state machine. Show the modal
+  // when the server reports no chosen corner (the player is
+  // either a fresh join without a modal pick or a legacy player
+  // that hasn't called setPlayerCorner yet). The localStorage
+  // gate prevents the modal from re-appearing for a player who
+  // already picked a corner on this device.
+  const modal = $('corner-modal');
+  if (modal && me) {
+    const picked = (() => { try { return !!localStorage.getItem('masswar:corner'); } catch { return false; } })();
+    if (me.chosenCorner == null && !picked) {
+      modal.classList.remove('hidden');
+    } else {
+      modal.classList.add('hidden');
+    }
+    if (me.chosenCorner != null) {
+      try { localStorage.setItem('masswar:corner', String(me.chosenCorner)); } catch {}
+    }
+  }
 });
 
 net.on('event', (msg) => {
@@ -413,6 +446,34 @@ function showMigrationOverlay(target) {
 function hideMigrationOverlay() {
   const el = $('migrate-overlay');
   if (el) el.style.display = 'none';
+}
+
+// v0.3.0-pre26: wire the corner-modal buttons. Each button has a
+// `data-corner` attribute (0..3). On click, send OP.JOIN_CORNER
+// to the server. The server's `setPlayerCorner` re-initialises
+// the player's chromodynamics state and snaps them to the
+// chosen corner. The modal stays visible until the next snapshot
+// reflects the new `chosenCorner` (handled by the snapshot
+// handler above).
+//
+// Idempotent: clicking the same button twice is a no-op on the
+// server (`setPlayerCorner` returns early if the corner is
+// already set). Safe to call from anywhere; the buttons are
+// installed once after WELCOME.
+function installCornerModal() {
+  if (installCornerModal._installed) return;
+  const modal = $('corner-modal');
+  if (!modal) return;
+  installCornerModal._installed = true;
+  const buttons = modal.querySelectorAll('.corner-btn');
+  for (const btn of buttons) {
+    btn.addEventListener('click', () => {
+      const corner = Number(btn.dataset.corner);
+      if (!Number.isInteger(corner) || corner < 0 || corner > 3) return;
+      try { localStorage.setItem('masswar:corner', String(corner)); } catch {}
+      net.send({ op: OP.JOIN_CORNER, corner });
+    });
+  }
 }
 
 // requestMigration(to) — ask the server to move `state.myPid` to the

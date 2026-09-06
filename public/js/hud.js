@@ -198,6 +198,12 @@ export class HUD {
         sp.classList.add('hidden');
       }
     }
+    // v0.3.0-pre26: color HUD widget. A small 40×40 px canvas
+    // showing θ_tank as a tick on a 360° color wheel. The
+    // wheel itself is drawn once (it's static), only the tick
+    // and the angle label change per frame. Hidden when the
+    // player has no colorAngle (just spawned, no crystals yet).
+    drawColorWheel(this.state);
   }
   onEvent(ev) {
     const me = this.state.me();
@@ -421,4 +427,122 @@ function drawMinimap(state) {
       ctx.fill();
     }
   }
+}
+
+// v0.3.0-pre26: draw the color-wheel HUD widget. 44×44 px
+// canvas (the size from index.html). The wheel is a static
+// 360° HSL gradient (red→yellow→green→cyan→blue→magenta→red)
+// drawn once on the first call (or when the canvas size
+// changes). The tick mark at the current angle is redrawn
+// every frame. Below the wheel, a label shows the angle in
+// degrees ("θ = 45°"). The whole widget is hidden when the
+// player has no colorAngle (just spawned, no crystals yet).
+const _wheelStaticCache = { width: 0, height: 0, drawn: false };
+function drawColorWheel(state) {
+  const wrap = $('color-wheel-wrap');
+  const c = $('color-wheel');
+  if (!wrap || !c) return;
+  const me = state && state.me ? state.me() : null;
+  // Hide the widget when no colorAngle. The `<div id="color-wheel-label">`
+  // and the `<canvas>` are inside the wrap, so toggling the wrap
+  // is enough.
+  if (!me || typeof me.colorAngle !== 'number') {
+    if (!wrap.classList.contains('hidden')) wrap.classList.add('hidden');
+    return;
+  }
+  if (wrap.classList.contains('hidden')) wrap.classList.remove('hidden');
+  const ctx = c.getContext('2d');
+  const w = c.width, h = c.height;
+  // Draw the static 360° gradient only once. We sample 360
+  // one-pixel-tall slices (one per degree) to produce the
+  // hue ramp; an ImageData writeback keeps it cheap on the
+  // GPU. Subsequent calls skip this block (just redraw the
+  // tick + label).
+  if (!_wheelStaticCache.drawn || _wheelStaticCache.width !== w || _wheelStaticCache.height !== h) {
+    _wheelStaticCache.width = w;
+    _wheelStaticCache.height = h;
+    _wheelStaticCache.drawn = true;
+    const img = ctx.createImageData(w, h);
+    const cx = w / 2, cy = h / 2, r0 = Math.min(cx, cy) - 2;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x - cx, dy = y - cy;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const idx = (y * w + x) * 4;
+        if (dist > r0) {
+          // outside the wheel — transparent
+          img.data[idx] = 0;
+          img.data[idx + 1] = 0;
+          img.data[idx + 2] = 0;
+          img.data[idx + 3] = 0;
+        } else {
+          // hue by angle around the centre. 0° at 3 o'clock
+          // (canvas convention), going CCW. We shift by +90°
+          // so 0° is at 12 o'clock (matches the player tank's
+          // body which faces right by default). The fill is a
+          // solid bright color; saturation 100%, lightness 55%.
+          const ang = Math.atan2(dy, dx) + Math.PI / 2;  // shift 0° to top
+          let deg = (ang * 180 / Math.PI) % 360;
+          if (deg < 0) deg += 360;
+          // HSL → RGB inline. s=1, l=0.55. r,g,b in [0,1].
+          const q = 0.55 < 0.5 ? 0.55 * (1 + 1) : 0.55 + 1 - 0.55 * 1;
+          const p = 2 * 0.55 - q;
+          const hk = deg / 360;
+          const hr = _hue2rgb(p, q, hk + 1 / 3);
+          const hg = _hue2rgb(p, q, hk);
+          const hb = _hue2rgb(p, q, hk - 1 / 3);
+          img.data[idx]     = Math.round(hr * 255);
+          img.data[idx + 1] = Math.round(hg * 255);
+          img.data[idx + 2] = Math.round(hb * 255);
+          img.data[idx + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    // Black ring around the wheel for a "dial" feel.
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Tick mark at the current θ_tank. Compute the canvas
+  // coords: 0° at the top, going CW (same as the wheel
+  // gradient above, but the tick is drawn at radius r0 - 4
+  // to keep it inside the ring).
+  const angleRad = me.colorAngle;
+  // The wheel gradient is shifted by +90° (atan2 + π/2), so
+  // the tick at the player's θ_tank needs the same shift.
+  const tickAng = angleRad + Math.PI / 2;
+  const tickR = Math.min(w, h) / 2 - 4;
+  const tx = w / 2 + Math.cos(tickAng) * tickR;
+  const ty = h / 2 + Math.sin(tickAng) * tickR;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(w / 2, h / 2);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+  // Centre dot.
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 2, 0, Math.PI * 2);
+  ctx.fill();
+  // Label below the canvas. "θ = 45°" format. Round to
+  // integer degrees (sub-degree precision is meaningless
+  // for the human eye).
+  const labelEl = $('color-wheel-label');
+  if (labelEl) {
+    let deg = (angleRad * 180 / Math.PI) % 360;
+    if (deg < 0) deg += 360;
+    labelEl.textContent = `θ = ${Math.round(deg)}°`;
+  }
+}
+function _hue2rgb(p, q, t) {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
 }

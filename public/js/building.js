@@ -57,14 +57,38 @@ function drawBuilding(ctx, camera, b, me) {
     // hit point). Linear decay back to base color.
     const hitAge = b.lastHitAt ? (performance.now() - b.lastHitAt) : Infinity;
     const blink = hitAge < 180 ? (1 - hitAge / 180) : 0;   // 0..1, 1 = just hit
-    // Base fill: full HP = #3a3a3a (BUILDING_COLORS.wall). Darken with
-    // damage (linear lerp toward #1a1a1a). Blink re-brightens toward
-    // #ffeb3b (yellow) so the hit is unmistakable.
-    const darken = (1 - hpRatio) * 0.55;
-    const baseR = 0x3a, baseG = 0x3a, baseB = 0x3a;
-    const fillR = Math.max(0, Math.floor(baseR * (1 - darken)));
-    const fillG = Math.max(0, Math.floor(baseG * (1 - darken)));
-    const fillB = Math.max(0, Math.floor(baseB * (1 - darken)));
+    // v0.3.0-pre26: chromodynamics — system walls (corner-spawn
+    // + central outposts) carry `b.systemWall === true` and a
+    // `b.angle` (radians). They render in a saturated, bright
+    // version of the corner's hue so the player can identify
+    // the corner they belong to at a glance. We use the HSL
+    // formula from angleToColor (kept in sync with the tank
+    // renderer — see public/js/tank.js). For non-system walls
+    // (player-built), keep the pre26 dark gray + damage lerp
+    // path.
+    const isSystem = b.systemWall === true;
+    let fillR, fillG, fillB;
+    if (isSystem && typeof b.angle === 'number') {
+      // Convert radians → HSL hue. Use a brighter, more
+      // saturated version (60% lightness) than the tank
+      // renderer (55% lightness) so the wall stands out
+      // as a map feature.
+      let deg = (b.angle * 180 / Math.PI) % 360;
+      if (deg < 0) deg += 360;
+      // Parse hsl(deg, 90%, 60%) → rgb via a tiny inline
+      // helper. The chromaticity matches the tank body
+      // color but is 5% brighter for the "landmark" cue.
+      const rgb = hslToRgb(deg / 360, 0.9, 0.6);
+      fillR = rgb[0]; fillG = rgb[1]; fillB = rgb[2];
+    } else {
+      // Base fill: full HP = #3a3a3a (BUILDING_COLORS.wall). Darken with
+      // damage (linear lerp toward #1a1a1a).
+      const darken = (1 - hpRatio) * 0.55;
+      const baseR = 0x3a, baseG = 0x3a, baseB = 0x3a;
+      fillR = Math.max(0, Math.floor(baseR * (1 - darken)));
+      fillG = Math.max(0, Math.floor(baseG * (1 - darken)));
+      fillB = Math.max(0, Math.floor(baseB * (1 - darken)));
+    }
     // Blink override: lerp fill toward yellow (#ffeb3b = 255,235,59)
     // proportional to `blink`. A value of 1 makes the wall fully yellow
     // for a single frame; 0.5 mixes halfway.
@@ -73,9 +97,32 @@ function drawBuilding(ctx, camera, b, me) {
     const bb = Math.min(255, Math.floor(fillB + (59 - fillB) * blink));
     ctx.fillStyle = b.color && b.color !== color ? b.color : `rgb(${br},${bg},${bb})`;
     ctx.fillRect(sx, sy, sz, sz);
-    ctx.strokeStyle = blink > 0.3 ? `rgba(255,235,59,${0.4 + blink * 0.6})` : '#1a1a1a';
-    ctx.lineWidth = blink > 0.5 ? 2 : 1;
+    // v0.3.0-pre26: system walls get a bright frame (the
+    // angle's hue at lower saturation) so the perimeter reads
+    // as a "landmark" not just a brick. Player walls keep the
+    // pre26 dark frame.
+    if (isSystem) {
+      let deg = (b.angle * 180 / Math.PI) % 360;
+      if (deg < 0) deg += 360;
+      const frameRgb = hslToRgb(deg / 360, 0.95, 0.4);
+      ctx.strokeStyle = `rgb(${frameRgb[0]},${frameRgb[1]},${frameRgb[2]})`;
+      ctx.lineWidth = 2;
+    } else {
+      ctx.strokeStyle = blink > 0.3 ? `rgba(255,235,59,${0.4 + blink * 0.6})` : '#1a1a1a';
+      ctx.lineWidth = blink > 0.5 ? 2 : 1;
+    }
     ctx.strokeRect(sx + 0.5, sy + 0.5, sz - 1, sz - 1);
+    // v0.3.0-pre26: small system badge in the top-left corner
+    // (a 4×4 px bright square in the wall's hue). Helps the
+    // player spot system walls at a glance when zoomed out.
+    // Only drawn for system walls.
+    if (isSystem) {
+      let deg = (b.angle * 180 / Math.PI) % 360;
+      if (deg < 0) deg += 360;
+      const badgeRgb = hslToRgb(deg / 360, 1.0, 0.7);
+      ctx.fillStyle = `rgb(${badgeRgb[0]},${badgeRgb[1]},${badgeRgb[2]})`;
+      ctx.fillRect(sx + 1, sy + 1, 4, 4);
+    }
     // Damage cracks: 1..4 black lines drawn over the wall based on
     // (1 - hpRatio). Deterministic per (id, gridX, gridY) so they
     // don't shimmer between frames. Lines cover ≤ 75% damage; < 25%
@@ -414,3 +461,30 @@ export function drawBuildings(ctx, camera, state) {
     drawBuilding(ctx, camera, b, me);
   }
 }
+
+// v0.3.0-pre26: HSL → RGB conversion. Used by the system-wall
+// renderer to produce a saturated, bright color from the wall's
+// `b.angle` (radians). `h` ∈ [0, 1), `s` ∈ [0, 1], `l` ∈ [0, 1].
+// Returns [r, g, b] each in [0, 255] rounded to the nearest
+// integer.
+export function hslToRgb(h, s, l) {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const r = hue2rgb(p, q, h + 1 / 3);
+  const g = hue2rgb(p, q, h);
+  const b = hue2rgb(p, q, h - 1 / 3);
+  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+function hue2rgb(p, q, t) {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+

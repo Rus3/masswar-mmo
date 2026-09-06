@@ -16,7 +16,30 @@
 // "this is a builder" cue at 0.5× zoom. The botType discriminator
 // is added to the SNAPSHOT (Game.buildSnapshot in src/game.js)
 // and falls through to the existing render path when null.
+//
+// v0.3.0-pre26: continuous color circle (chromodynamics v0.7). The
+// tank's body color is now driven by `p.colorAngle` (radians) via
+// HSL. We compute `angleToColor(rad)` and use it for the body fill
+// + a 1px ring/halo around the tank. Branch color / random color
+// / builder orange remain as fallbacks for tanks without a
+// `colorAngle` (legacy snapshot, or `colorAngle === null` for
+// tanks that haven't picked up a crystal yet).
 import { TILE, radiusForMass, BRANCH_COLORS, BOT_TYPE_BUILDER, BUILDER_BOT_COLOR, TIER_BADGE } from './constants.js';
+
+// v0.3.0-pre26: convert a chromodynamics angle (radians, [0, 2π))
+// to an HSL CSS color string. The 80% saturation + 55% lightness
+// give a vivid but readable hue on the dark map background. The
+// hue is the angle in degrees (mod 360). Used by the tank body
+// fill + the ring/halo around the tank so the player can see
+// their θ_tank at a glance.
+export function angleToColor(rad) {
+  let deg = 0;
+  if (typeof rad === 'number' && isFinite(rad)) {
+    deg = (rad * 180 / Math.PI) % 360;
+    if (deg < 0) deg += 360;
+  }
+  return `hsl(${deg.toFixed(1)}, 80%, 55%)`;
+}
 
 export function drawTanks(ctx, camera, state, dt) {
   // sort by y for fake depth
@@ -52,20 +75,36 @@ export function drawTanks(ctx, camera, state, dt) {
     // (#FFA726), regardless of the server's random `p.color`. The
     // override is applied BEFORE the branch check so the player can
     // spot a builder in a crowd of green/blue/red light tanks.
+    // v0.3.0-pre26: chromodynamics body color. If `p.colorAngle` is
+    // set (radians, [0, 2π)), use the HSL-converted color from
+    // `angleToColor`. This is the new primary cue: the player's
+    // θ_tank is the body's color, regardless of tier. The branch
+    // / random / builder fallbacks only apply for tanks without a
+    // `colorAngle` (legacy snapshot, freshly-spawned tank with no
+    // crystals, builder bots — builder bots are forced orange
+    // regardless so the player can identify them).
+    const chromoColor = (typeof p.colorAngle === 'number') ? angleToColor(p.colorAngle) : null;
     const bodyColor = (p.botType === BOT_TYPE_BUILDER)
       ? BUILDER_BOT_COLOR
-      : (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
-        ? BRANCH_COLORS[p.branch]
-        : (p.color || '#888');
+      : (chromoColor)
+        ? chromoColor
+        : (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
+          ? BRANCH_COLORS[p.branch]
+          : (p.color || '#888');
     // v0.3.0-pre21: turret base takes the branch color (light only).
     // For scout/medium/heavy, keep the body's `shadeColor(bodyColor, -25)`
     // form. This is the SECONDARY visual cue for the branch — the
     // body fill is the primary one — so even in heavy-cover situations
     // a player can still tell a blue sniper from a red assault tank
     // by looking at the turret cap.
+    // v0.3.0-pre26: chromodynamics — turret base uses the same hue
+    // as the body. We shade by -25% lightness via HSL math (slightly
+    // darker turret cap on the same hue) for visual depth.
     const turretColor = (p.tier === 'light' && p.branch && BRANCH_COLORS[p.branch])
       ? BRANCH_COLORS[p.branch]
-      : shadeColor(bodyColor, -25);
+      : chromoColor
+        ? chromoColor
+        : shadeColor(bodyColor, -25);
 
     // body
     ctx.save();
@@ -79,6 +118,27 @@ export function drawTanks(ctx, camera, state, dt) {
     roundRect(ctx, -w/2, -h/2, w, h, 4);
     ctx.fill();
     ctx.stroke();
+    // v0.3.0-pre26: chromodynamics ring/halo. Draw a second
+    // pass at +ringW/2 outward with the body color (saturated)
+    // so the player can see θ_tank at a glance. The ring sits
+    // OUTSIDE the hull (around the perimeter, visible as a
+    // thin colored outline). Width scales with the tank tier
+    // so 5×5 heavies have a chunkier ring than 2×2 scouts.
+    // Only drawn when chromoColor is set (i.e. the tank has a
+    // colorAngle) — legacy / builder / pre-chromodynamics
+    // tanks skip this.
+    if (chromoColor) {
+      const ringW = Math.max(2, r * 0.18);
+      ctx.strokeStyle = chromoColor;
+      ctx.lineWidth = ringW;
+      // Expand the roundRect by ringW/2 so the OUTER edge of
+      // the stroke aligns with ringW/2 px outside the hull.
+      // ctx.stroke() centers the stroke on the path.
+      const expand = ringW / 2;
+      roundRect(ctx, -w/2 - expand, -h/2 - expand, w + 2 * expand, h + 2 * expand, 4 + expand);
+      ctx.stroke();
+      ctx.lineWidth = 1.5;  // restore default
+    }
 
     // treads
     ctx.fillStyle = '#222';

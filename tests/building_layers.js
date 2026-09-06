@@ -468,20 +468,29 @@ function case15() {
   placeBuilding(g, p, 'wall', wallX, wallY);
   // Also exercise the snapshotFlatBuildings / snapshotVolumetricBuildings
   // helpers directly (the live buildSnapshot uses them too).
+  // v0.3.0-pre26: the real game has 54 system walls (corner spawn
+  // + central outposts) registered in `volumetricBuildings` by
+  // `Game._spawnSystemWalls`. They share the same array as
+  // player-built walls, so the snapshot length includes them.
+  // Filter by owner to count only the player-built buildings.
   const flatSnap = snapshotFlatBuildings(g);
   const volSnap = snapshotVolumetricBuildings(g);
-  check(Array.isArray(flatSnap) && flatSnap.length === 1, 'flat-snap-len',
-    `got ${flatSnap && flatSnap.length}`);
-  check(Array.isArray(volSnap) && volSnap.length === 1, 'vol-snap-len',
-    `got ${volSnap && volSnap.length}`);
-  check(flatSnap[0].kind === 'spawn', 'flat-snap-kind', `got ${flatSnap[0].kind}`);
-  check(volSnap[0].kind === 'wall', 'vol-snap-kind', `got ${volSnap[0].kind}`);
+  const playerFlat = flatSnap.filter(b => b.owner === p.id);
+  const playerVol = volSnap.filter(b => b.owner === p.id);
+  check(Array.isArray(playerFlat) && playerFlat.length === 1, 'flat-snap-len',
+    `got ${flatSnap && flatSnap.length} (player=${playerFlat.length})`);
+  check(Array.isArray(playerVol) && playerVol.length === 1, 'vol-snap-len',
+    `got ${volSnap && volSnap.length} (player=${playerVol.length})`);
+  check(playerFlat[0].kind === 'spawn', 'flat-snap-kind', `got ${playerFlat[0].kind}`);
+  check(playerVol[0].kind === 'wall', 'vol-snap-kind', `got ${playerVol[0].kind}`);
   // And the live buildSnapshot emits both.
   const snap = g.buildSnapshot();
-  check(Array.isArray(snap.flatBuildings) && snap.flatBuildings.length === 1,
-    'snap-flat-key', `got ${snap.flatBuildings && snap.flatBuildings.length}`);
-  check(Array.isArray(snap.volumetricBuildings) && snap.volumetricBuildings.length === 1,
-    'snap-vol-key', `got ${snap.volumetricBuildings && snap.volumetricBuildings.length}`);
+  const snapPlayerFlat = (snap.flatBuildings || []).filter(b => b.owner === p.id);
+  const snapPlayerVol = (snap.volumetricBuildings || []).filter(b => b.owner === p.id);
+  check(Array.isArray(snap.flatBuildings) && snapPlayerFlat.length === 1,
+    'snap-flat-key', `got ${snap.flatBuildings && snap.flatBuildings.length} (player=${snapPlayerFlat.length})`);
+  check(Array.isArray(snap.volumetricBuildings) && snapPlayerVol.length === 1,
+    'snap-vol-key', `got ${snap.volumetricBuildings && snap.volumetricBuildings.length} (player=${snapPlayerVol.length})`);
 }
 
 // ── Case 16: killPlayer removes all of the dead player's buildings ─

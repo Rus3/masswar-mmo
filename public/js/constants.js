@@ -19,6 +19,13 @@ export const OP = {
   // emits EV.BUILDING_REPAIR on success. The client triggers this
   // from the R key when a hovered building is selected.
   REPAIR: 15,
+  // v0.3.0-pre26: explicit corner selection. Wire shape:
+  //   { op: 16, corner: 0..3 }
+  // Sent when the player clicks a corner button in the
+  // `#corner-modal` modal. The server calls
+  // `Game.setPlayerCorner(player, corner)` which (re-)initialises
+  // the chromodynamics fields. PROTOCOL_VERSION stays 1.
+  JOIN_CORNER: 16,
 };
 
 // v0.3.0-pre21: highest tier a bot is allowed to reach (TZ §5.2).

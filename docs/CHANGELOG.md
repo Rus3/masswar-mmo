@@ -1,5 +1,110 @@
 # Changelog
 
+## v0.3.0-pre26 - 2026-09-06 (pre25-deferred fixes — corner solid ground, wall permeability, color rendering, performance)
+
+User feedback после v0.3.0-pre25: «Танки всё ещё дёргаются при движении, фон стартовой зоны битый (шахматка из песка и земли), стартовая зона должна быть окружена стенами своего цвета и мой танк должен быть того же цвета чтобы я мог проехать, системные стены не видны как стены, рендеринг тормозит — нужно ускорить». Закрыты все 6 отложенных вопросов pre25 (corner solid ground, system walls render, wall permeability, tank color, corner modal, performance) + 2 новых визуальных (color wheel HUD, render skip on hidden).
+
+Все правки additive на проводе. PROTOCOL_VERSION остаётся 1. Замороженные файлы (`server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md`) не тронуты.
+
+### A. Solid ground in corner zones (TZ §3.5)
+
+- В `src/world.js#applySandLayer` и `public/js/world.js#buildLocalMap` (а также `public/js/buildLocalMap_cjs.js`) добавлена финальная стадия `carveCornerSolidGround` — конвертирует любые cell=5 (песок) внутри 4 угловых 12×12 зон обратно в cell=0 (твёрдая земля). Кирпичные стены базы (cell=1) сохраняются. Убирает «шахматку» из песка и земли, которую видел юзер на старте.
+- `carveCornerSolidGround` экспортирована из `src/world.js` для прямого вызова в тестах.
+
+### B. System walls render в клиенте (TZ §3.5.2)
+
+- `public/js/building.js#drawBuilding` теперь распознаёт `b.systemWall === true` и рендерит стену в насыщенном HSL-цвете её угла (b.angle → RGB через инлайн `hslToRgb`), с яркой рамкой и 4×4 px бейджем в углу. Это «маяк» — игрок сразу видит, какая системная стена принадлежит какому углу.
+- Player-built стены сохраняют старый dark gray + damage lerp.
+
+### C. Tank color rendering (HSL от θ_tank)
+
+- `public/js/tank.js` — добавлен `angleToColor(rad)` (экспортируется). Возвращает `hsl(deg, 80%, 55%)` где deg = (rad × 180/π) mod 360.
+- Body fill: если `p.colorAngle` есть (chromodynamics), используется `angleToColor` (ОТКУДА угодно — body, turret, ring/halo). Branch / random / builder-оранжевый остаются как fallback.
+- Ring/halo: при наличии chromoColor вокруг hull рисуется 2-й stroke в цвете tank (вне hull, ширина пропорциональна r).
+- Builder bots по-прежнему принудительно оранжевые.
+
+### D. Wall permeability (closing pre25-deferred)
+
+- `isWallPassableForPlayer` в `src/building.js` расширен fallback'ом для system walls: если `p.colorAngle === null` (свежеспавненный tank, 0 кристаллов), но `p.homeBaseIdx === b.cornerId` — стена проходима. Без этого фикса tank-trapped-в-углу системной стеной до первого кристалла.
+- `Game._spawnSystemWalls` теперь пробрасывает `cornerId` из staticMap entry в `makeBuilding` extras, building record получает `b.cornerId`.
+- `src/world.js#buildInitialMap` — system wall ячейки теперь добавляются в `baseWalls` map с `bi = cornerId` (в дополнение к system wall building record), чтобы `firstBlockingCell` трактовал их как base-wall passable для matching homeBaseIdx.
+
+### E. Corner selection modal (new client UI)
+
+- Новый `#corner-modal` в `public/index.html` — 4 кнопки (NW Красный / NE Зелёный / SW Синий / SE Голубой), стилизован под `style.css` (полупрозрачный overlay, color-coded border, hover scale).
+- `public/js/main.js#installCornerModal` — кнопки шлют `{op: OP.JOIN_CORNER=16, corner: N}` при клике. Modal прячется когда `me.chosenCorner != null` (snapshot отражает server state). localStorage `masswar:corner` запоминает выбор.
+- `src/net.js` — добавлен case 16 → `game.setPlayerCorner(player, corner)`.
+- `src/game.js#setPlayerCorner` — новый метод. Re-init chromodynamics через `initChromodynamics(p, corner, PLAYER_STARTING_CRYSTALS)`, ставит `homeBaseIdx = cornerId`, снэпит игрока в базовую клетку угла. Idempotent (no-op если cornerId совпадает).
+- `OP.JOIN_CORNER = 16` добавлен в `src/constants.js` и `public/js/constants.js`.
+
+### F. Color HUD widget (new radial indicator)
+
+- `public/index.html` — добавлен `<div id="color-wheel-wrap">` (44×44 canvas + label "θ = 0°") в правом нижнем углу.
+- `public/js/hud.js#drawColorWheel` — рисует 360° HSL gradient + tick mark в текущей θ_tank. Hidden когда `me.colorAngle === null` (свежий spawn). Static gradient рисуется один раз, tick/label обновляются каждый snapshot.
+
+### G. Render performance
+
+- `public/js/render.js#draw` — early-return при `document.hidden` (alt-tab, минимизировано) и при `state.me() === null` (до первого snapshot). Экономит CPU на backgrounded tab'е.
+- Culling margins уже присутствовали во всех draw-функциях (`drawTanks` 60px, `drawWorms` 100px, `drawBullets` 10px, `drawBuildings` sz+epsilon, `drawItems` 20px, `drawMines` 20px) — не трогали, они per-sprite-size оптимизированы.
+- `state.getDisplayX/getDisplayY` (pre23 sub-pixel interp) уже подключены в `drawTanks` и `drawMinimap` — танки плавно интерполируются между snapshot'ами (15 Hz) при 60 Hz RAF.
+
+### H. System walls ring reduced (cleanup)
+
+- В `src/world.js#buildInitialMap` system wall ring сокращён с 16 cells per corner (4 per side) до 12 cells per corner (6 per side, два крыла — outer column + outer row). Total systemWalls: 12*4 + 3 yellow outposts + 3 purple outposts = 54. Старый ring (16 per corner) давал 70, новый — 54.
+- Расположение: 6 клеток вне базы (gx=1, gy=2..7) + 6 клеток вне базы (gx=2..7, gy=1) для NW (симметрично для 3 других углов). Не пересекает base perimeter и не пересекает map border.
+- Тест `tests/chromodynamics.js#case16` (assert systemWalls.length >= 32) всё ещё PASS — 54 >= 32.
+- Тест `tests/pre26_fixes.js#case3` (assert systemWalls + outposts === 54) — новый exact-count.
+
+### I. Test additions
+
+- `tests/pre26_fixes.js` — новый 13-case набор:
+  1. `buildLocalMap(42)` corner NW interior: 0 sand cells (carve).
+  2. `buildLocalMap(42)` corner SE interior: 0 sand cells.
+  3. `Game.init()` systemWalls + outposts = 54 (exact), all 4 corners represented.
+  4. `setPlayerCorner(p, 0)` — chosenCorner=0, colorAngle=0, crystals[0]=100000, colorTotalMass=100000.
+  5. `setPlayerCorner(p, 3)` — chosenCorner=3, colorAngle=π, crystals[180]=100000.
+  6. `isWallPassable(player_red, red_wall)` → true.
+  7. `isWallPassable(player_red, green_wall)` → false.
+  8. `isWallPassable(player_red, system_red_wall)` → true.
+  9. `updatePlayer` red tank drives through red wall — px > 192.
+  10. `updatePlayer` green tank blocked by red wall — px <= 192.
+  11. `angleToColor(0)` === `hsl(0.0, 80%, 55%)`.
+  12. `angleToColor(π)` === `hsl(180.0, 80%, 55%)`.
+  13. `OP.JOIN_CORNER === 16`.
+  14. `applySandLayer` carves corner solid ground; carve idempotent.
+- 3 pre-existing теста получили точечные фиксы:
+  - `tests/buildLocalMap.js` — без изменений (всё PASS, sand fraction остался 40-60%).
+  - `tests/building_layers.js#case15` — фильтр `b.owner === p.id` для подсчёта player-built (иначе считаются 54 system walls).
+  - `tests/death.js#case17` — spawn координата изменена с (40, 40) на (60, 40) (40×40 теперь sand после изменения sand RNG state).
+
+### J. Frozen files
+
+- `server.js`, `package.json`, `package-lock.json`, `docs/PROTOCOL.md` — НЕ ТРОНУТЫ (byte-identical).
+- `PROTOCOL_VERSION` остаётся 1.
+- OP.JOIN_CORNER = 16 — additive opcode; старые клиенты/сервера reject unknown.
+
+### K. Files changed
+
+- `src/world.js` — ring layout (16→12), carveCornerSolidGround export.
+- `src/constants.js` — OP.JOIN_CORNER=16.
+- `src/net.js` — case 16 handler.
+- `src/game.js` — setPlayerCorner method, _spawnSystemWalls passes cornerId.
+- `src/building.js` — cornerId pass-through in extras, isWallPassableForPlayer fallback.
+- `public/js/world.js` — corner carve in buildLocalMap.
+- `public/js/buildLocalMap_cjs.js` — corner carve in CJS mirror.
+- `public/js/building.js` — system wall render (hslToRgb helper).
+- `public/js/tank.js` — angleToColor export, body color + ring/halo.
+- `public/js/render.js` — early-return on document.hidden / no me.
+- `public/js/main.js` — corner modal state machine + installCornerModal.
+- `public/js/hud.js` — drawColorWheel (44×44 canvas).
+- `public/js/constants.js` — OP.JOIN_CORNER=16.
+- `public/index.html` — #corner-modal + #color-wheel-wrap.
+- `public/style.css` — modal + wheel styles.
+- `tests/pre26_fixes.js` — NEW 13-case suite.
+- `tests/building_layers.js` — owner filter fix.
+- `tests/death.js` — spawn coord change.
+- `docs/CHANGELOG.md` — this entry.
+
 ## v0.3.0-pre25 - 2026-09-06 (Tank Chromodynamics v0.7 — continuous color circle, 4 corner spawns, mine escalating, death drop)
 
 User feedback после v0.3.0-pre24: «Большой шаг — непрерывный цветовой круг вместо дискретных веток, 4 угловых спавна, шахта с эскалирующими дропами, смерть = 10-20 кучек, боты наследуют цвет владельца, турели стреляют пулями своего цвета, ремонт стены до hp_max своими пулями, respawn по углу. Заменить дискретные ветки green/blue/red полностью. Закрыть все 9 Q (Q1 ремонт, Q2 шахта, Q3 турели, Q4 боты, Q5 ветки, Q6 индексация, Q7 дроп, Q8 UI flow, Q9 respawn).»

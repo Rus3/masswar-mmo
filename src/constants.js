@@ -437,6 +437,17 @@ const OP = {
   // Additive on the wire — old clients ignore the opcode, old servers
   // reject unknown opcodes. PROTOCOL_VERSION stays 1.
   REPAIR: 15,
+  // v0.3.0-pre26: explicit corner selection (TZ §3.5.3). The client
+  // shows a corner-selection modal on first connect (or whenever the
+  // localStorage flag is missing). The chosen corner is sent as:
+  //   { op: 16, corner: 0..3 }
+  // The server calls `Game.setPlayerCorner(player, corner)` which
+  // (re-)initialises the chromodynamics fields (chosenCorner,
+  // colorAngle, crystals, colorSx/Sy/TotalMass) and snaps the player
+  // to the corner's spawn cell. Additive on the wire — old clients
+  // ignore the opcode, old servers reject unknown opcodes.
+  // PROTOCOL_VERSION stays 1.
+  JOIN_CORNER: 16,
 };
 
 // v0.3.0-pre21: highest tier a bot is allowed to reach. Bots

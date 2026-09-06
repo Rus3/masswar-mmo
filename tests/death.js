@@ -291,7 +291,11 @@ function main() {
   // Use the real Game class because actualRespawn needs snapPlayerToGrid.
   // v0.3.0-pre25: chromodynamics — corner 0 (NW) now has a ring of
   // 16 system walls around it, so (20, 20) is no longer buildable.
-  // Use (40, 40) (center area) instead.
+  // v0.3.0-pre26: the system-wall ring positions changed (12 per
+  // corner in 2 strips, away from the base), which changes the
+  // sand RNG state at (40, 40) — that cell is now sand and
+  // placeBuilding rejects with `cell-blocked`. Use (60, 40) which
+  // is consistently tile=0 in both pre25 and pre26 maps.
   console.log('[death] case 17: actualRespawn tier=spawn rate=1.0');
   const realGame17 = new Game(null);
   realGame17.init();
@@ -300,7 +304,7 @@ function main() {
   p17.inventory = { uranium: 1000, plutonium: 0, thorium: 0 };
   realGame17.players.set(p17.id, p17);
   // Build a spawn (via placeBuilding so it wires up p17.spawnBuildingId)
-  const r17 = placeBuilding(realGame17, p17, 'spawn', 40, 40);
+  const r17 = placeBuilding(realGame17, p17, 'spawn', 60, 40);
   check(r17.ok === true, 'case-17-spawn-built', `got ${JSON.stringify(r17)}`);
   // Now mark dead and seed the vault
   p17.alive = false;

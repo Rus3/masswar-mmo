@@ -278,12 +278,20 @@ class Game {
       // (no player owns it; it's a map feature). We use owner=-1
       // so the `if (b.owner !== player.id)` check in repairBuilding
       // rejects player repairs.
-      const b = makeBuilding('wall', w.gridX, w.gridY, /* ownerId */ -1, 'scout', {
+      // v0.3.0-pre26: also forward `cornerId` from the static
+      // map entry to the building record so `isWallPassableForPlayer`
+      // can match a freshly-spawned player (colorAngle === null)
+      // by their `homeBaseIdx` instead. Without this, a new
+      // player is trapped inside their own corner base by
+      // the system-wall ring until they pick up a crystal.
+      const extras = {
         hp: String(w.hp),
         hpMax: String(w.hpMax),
         angle: (w.angleDeg || 0) * Math.PI / 180,
         systemWall: true,
-      });
+      };
+      if (Number.isInteger(w.cornerId)) extras.cornerId = w.cornerId;
+      const b = makeBuilding('wall', w.gridX, w.gridY, /* ownerId */ -1, 'scout', extras);
       this.volumetricBuildings.push(b);
       this.buildings.push(b);
     };
@@ -823,6 +831,70 @@ class Game {
   // docblock for the {ok, ...} / {ok: false, reason} contract).
   repairBuilding(player, buildingId, hpDelta) {
     return repairBuildingFn(this, player, buildingId, hpDelta);
+  }
+
+  // v0.3.0-pre26: explicit corner selection (TZ §3.5.3). The client
+  // shows a corner-selection modal on first connect; the player clicks
+  // one of 4 corners and the client sends `{op: 16, corner: N}`.
+  // This method (re-)initialises the player's chromodynamics fields
+  // and snaps them to the chosen corner's spawn cell.
+  //
+  // Idempotent: if `player.chosenCorner === cornerId` the call is a
+  // no-op (the player has already initialised their corner). This
+  // matters because the client may send JOIN_CORNER redundantly
+  // (e.g. after a page reload where localStorage was cleared but the
+  // server-side state still has the old corner).
+  //
+  // No-op if the player is dead (respawn is the path to a new corner).
+  // The new player's color matches the corner's angle:
+  //   corner 0 = Red (0°)
+  //   corner 1 = Green (120°)
+  //   corner 2 = Blue (240°)
+  //   corner 3 = Cyan (180°)
+  //
+  // The 100k-crystal seed is the standard PLAYER_STARTING_CRYSTALS.
+  // On a re-pick, this RESETS the player's chromodynamics state —
+  // a deliberate "switching corners is a hard reset" choice so the
+  // pre25 spec is preserved (the modal is for first-connect only;
+  // re-pick is not user-facing yet).
+  //
+  // Returns true on success, false on any rejection (dead player,
+  // invalid corner). The wire transport doesn't need a return value
+  // — the snapshot will reflect the new state on the next tick.
+  setPlayerCorner(player, cornerId) {
+    if (!player) return false;
+    if (!player.alive) return false;
+    if (!Number.isInteger(cornerId) || cornerId < 0 || cornerId > 3) return false;
+    if (player.chosenCorner === cornerId) return true;  // idempotent
+    // Re-init chromodynamics. `initChromodynamics` is the single
+    // source of truth for setting up the color fields (it also
+    // re-seeds PLAYER_STARTING_CRYSTALS of the corner's color and
+    // sets mTank from the player's tier).
+    initChromodynamics(player, cornerId, PLAYER_STARTING_CRYSTALS);
+    // Move the player to the corner's spawn cell. The 4 corner
+    // bases are stored as `this.staticMap.bases[0..3]` in NW/NE/SW/SE
+    // order — same order as cornerId 0..3. Snap to a cell inside
+    // the 10×10 base interior (base.x/TILE + 1, base.y/TILE + 1).
+    if (this.staticMap && Array.isArray(this.staticMap.bases) && this.staticMap.bases[cornerId]) {
+      const base = this.staticMap.bases[cornerId];
+      player.homeBaseIdx = cornerId;
+      if (typeof this.snapPlayerToGrid === 'function') {
+        this.snapPlayerToGrid(player, { gridX: base.x / GRID + 1, gridY: base.y / GRID + 1 });
+      }
+    }
+    if (typeof this.emitEvent === 'function') {
+      this.emitEvent({
+        t: EV.CORNER_CHOSEN,
+        by: player.id,
+        corner: cornerId,
+        angle: player.colorAngle,
+        // Additive discriminator so the client can tell this
+        // came from an explicit JOIN_CORNER vs the initial
+        // addPlayer random pick. (Old clients ignore it.)
+        explicit: true,
+      });
+    }
+    return true;
   }
 
   // ─── Tick (orchestrator) ────────────────────────────────────────────

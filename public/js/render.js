@@ -38,6 +38,16 @@ export class Renderer {
     this.lastT = t;
     const ctx = this.ctx;
     this.viewW = window.innerWidth; this.viewH = window.innerHeight;
+    // v0.3.0-pre26: skip the entire render pass when the
+    // document is hidden (alt-tab, minimised). RAF keeps firing
+    // (the spec says it should pause but Chromium / Firefox both
+    // throttle, not stop), so the per-frame work would still
+    // happen at ~1 Hz. Returning early is cheaper and avoids
+    // wakeups on the render thread. Also skip when the local
+    // player hasn't joined yet (no snapshot, no camera target) —
+    // drawing a blank canvas every frame is wasted work.
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.state.me || !this.state.me()) return;
 
     // v0.3.0-pre14: camera works in WORLD units. worldViewW/H is
     // innerWidth / worldScale = 2× screen for the default 0.5 scale,

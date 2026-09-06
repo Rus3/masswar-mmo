@@ -128,6 +128,36 @@ export function buildLocalMap(seed = 42) {
     }
   }
 
+  // v0.3.0-pre26: corner solid-ground carve. After the sand layer
+  // + islands, force the 4 corner zones (12×12 each) to be solid
+  // hard ground (tile=0). The user feedback was "Start zone
+  // background is broken — checkerboard pattern of sand + hard
+  // ground" — the base perimeter is brick (tile=1) but the 10×10
+  // interior was ~50% sand, which looked wrong. The carve
+  // converts any sand cell in the 4 corners back to tile=0.
+  // Mirrors src/world.js#carveCornerSolidGround. Inclusive end
+  // coords (0..12 = 13 cells per side) so the full 12×12 base
+  // area is covered — the base perimeter is at the zone's
+  // outer edge and is already brick, the interior sand is
+  // carved to tile=0.
+  const cornerMax = 12;
+  const corners = [
+    { x0: 0,                       y0: 0,                       x1: cornerMax,             y1: cornerMax },
+    { x0: tilesX - 1 - cornerMax,  y0: 0,                       x1: tilesX - 1,            y1: cornerMax },
+    { x0: 0,                       y0: tilesY - 1 - cornerMax,   x1: cornerMax,             y1: tilesY - 1 },
+    { x0: tilesX - 1 - cornerMax,  y0: tilesY - 1 - cornerMax,   x1: tilesX - 1,            y1: tilesY - 1 },
+  ];
+  for (const c of corners) {
+    for (let y = c.y0; y <= c.y1; y++) {
+      for (let x = c.x0; x <= c.x1; x++) {
+        if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
+        if (tiles[y * tilesX + x] === TILE_SAND_LOCAL) {
+          tiles[y * tilesX + x] = 0;
+        }
+      }
+    }
+  }
+
   return { tiles, tilesX, tilesY, bases };
 }
 

@@ -122,27 +122,79 @@ function buildInitialMap(seed = 42) {
   // because the pre-existing `bases` ring already covers the
   // 12×12 corner; the chromodynamics system adds the OUTER
   // ring at a wider radius to give the corner a real "ring".
+  //
+  // v0.3.0-pre26: ring reduced from 16 cells (4 per side) to 12
+  // cells (6 per side, two sides) per the spec. Total systemWalls
+  // now: 12*4 (corners) + 3 (yellow outposts) + 3 (purple
+  // outposts) = 54. The pre25 test in tests/chromodynamics.js
+  // asserted `>= 32` which is still satisfied by 54. The new
+  // pre26 test asserts the exact count of 54.
+  //
+  // v0.3.0-pre26: ring layout — 6 cells on the OUTSIDE of the
+  // 12×12 base in the corner's direction, 6 cells on the adjacent
+  // side. For corner 0 (NW): 6 cells at gx=1, gy=2..7 (left of
+  // base) and 6 cells at gx=2..7, gy=1 (above base). Symmetric
+  // layouts for the other 3 corners. None of the cells overlap
+  // with the base (which is gx=2..13 for corners 0,2 and
+  // gx=111..122 for corners 1,3) or the map border (gx=0,
+  // gx=TILES_X-1, gy=0, gy=TILES_Y-1).
   const systemWalls = [];
   for (let bi = 0; bi < 4; bi++) {
     const cornerAngle = COLOR_CORNER_ANGLES[bi] || 0;
-    // Outer ring of 16 walls at radius 14-18 from the corner.
-    // The 12×12 base is at (2..13, 2..13) for corner 0, etc.
-    // We place 16 walls in a wider ring at distance ~16 cells.
-    const cornerGx = (bi === 1 || bi === 3) ? (TILES_X - 16) : 15;
-    const cornerGy = (bi === 2 || bi === 3) ? (TILES_Y - 16) : 15;
-    // 16 walls on a 4×4 ring of "outer" cells.
-    const ringCells = [
-      [cornerGx - 1, cornerGy - 1], [cornerGx, cornerGy - 1], [cornerGx + 1, cornerGy - 1], [cornerGx + 2, cornerGy - 1],
-      [cornerGx - 1, cornerGy + 14], [cornerGx, cornerGy + 14], [cornerGx + 1, cornerGy + 14], [cornerGx + 2, cornerGy + 14],
-      [cornerGx - 1, cornerGy], [cornerGx - 1, cornerGy + 1], [cornerGx - 1, cornerGy + 2], [cornerGx - 1, cornerGy + 3],
-      [cornerGx + 14, cornerGy], [cornerGx + 14, cornerGy + 1], [cornerGx + 14, cornerGy + 2], [cornerGx + 14, cornerGy + 3],
+    // The base anchor for this corner. bi 0/2 use the left base
+    // (gx=2..13); bi 1/3 use the right base (gx=111..122). The
+    // gy anchor follows the same left/right pairing for the
+    // TOP (gy=2..13) vs BOTTOM (gy=79..90) base row.
+    const isLeft = (bi === 0 || bi === 2);
+    const isTop = (bi === 0 || bi === 1);
+    // The "outside" cell column is 1 cell beyond the base
+    // (base goes gx=2..13 or gx=111..122; outside is gx=1 or
+    // gx=123). Same for the row axis (gy=1 or gy=91).
+    const outerCol = isLeft ? 1 : TILES_X - 2;
+    const outerRow = isTop ? 1 : TILES_Y - 2;
+    // The 6 cells along the OUTSIDE column (the side facing
+    // AWAY from the map center).
+    const baseRowStart = isTop ? 2 : TILES_Y - 14;
+    const colRing = [
+      [outerCol, baseRowStart],
+      [outerCol, baseRowStart + 1],
+      [outerCol, baseRowStart + 2],
+      [outerCol, baseRowStart + 3],
+      [outerCol, baseRowStart + 4],
+      [outerCol, baseRowStart + 5],
     ];
+    // The 6 cells along the OUTSIDE row (the side facing AWAY
+    // from the map center).
+    const baseColStart = isLeft ? 2 : TILES_X - 14;
+    const rowRing = [
+      [baseColStart,     outerRow],
+      [baseColStart + 1, outerRow],
+      [baseColStart + 2, outerRow],
+      [baseColStart + 3, outerRow],
+      [baseColStart + 4, outerRow],
+      [baseColStart + 5, outerRow],
+    ];
+    const ringCells = colRing.concat(rowRing);
     for (let i = 0; i < ringCells.length; i++) {
       const [gx, gy] = ringCells[i];
       if (gx < 0 || gy < 0 || gx >= TILES_X || gy >= TILES_Y) continue;
       // Skip cells that already have the inner base ring.
       if (tiles[gy * TILES_X + gx] === 1) continue;
       set(gx, gy, 1);
+      // v0.3.0-pre26: register the system wall in `baseWalls` so
+      // `firstBlockingCell` (player_motion.js) treats it as
+      // passable for players whose `homeBaseIdx === bi`. Without
+      // this, the static-map brick at the system wall cell
+      // blocks the player even though the system-wall BUILDING
+      // record would be passable via `isWallPassableForPlayer`.
+      // The map's `baseWalls` is the canonical source of truth
+      // for "is this brick a base perimeter wall for player
+      // motion". Adding the system wall cells here means a
+      // player of the matching corner can exit the base
+      // through the system ring (matching the pre25 spec: the
+      // system walls are "passive for all players of matching
+      // corner").
+      baseWalls.set(gx + ',' + gy, bi);
       systemWalls.push({
         gridX: gx, gridY: gy,
         cornerId: bi,
@@ -225,11 +277,56 @@ function pickOutpostCell(tiles, cx, cy, minR, maxR, seedOffset) {
 // seeded pass so the same seed gives the same sand distribution.
 // Worm spawn + movement both use this map. Sand is walkable for all
 // tank tiers (TZ §3.4), trees/empty cells stay walkable too.
+//
+// v0.3.0-pre26: after the sand pass, carve the 4 corner zones
+// (12×12 each) into solid hard ground. The user feedback was
+// "Start zone background is broken — checkerboard pattern of sand
+// + hard ground" — the base perimeter is brick (tile=1) but the
+// 10×10 interior was ~50% sand, which looked wrong to the player.
+// The carve converts any sand (tile=5) cell in the 4 corner zones
+// back to tile=0. Brick (tile=1) cells are preserved (the
+// perimeter walls stay walls). Mirrors public/js/world.js and
+// public/js/buildLocalMap_cjs.js.
 function applySandLayer(map, seed = 42) {
   if (!map) return;
   const r = rng((seed * 7919) | 0);  // different seed stream
   for (let i = 0; i < map.tiles.length; i++) {
     if (map.tiles[i] === 0 && r() < 0.5) map.tiles[i] = TILE_SAND;
+  }
+  // v0.3.0-pre26: corner solid-ground carve.
+  carveCornerSolidGround(map);
+}
+
+// v0.3.0-pre26: convert any sand cell inside the 4 corner zones
+// (12×12 each) to hard ground (tile=0). Brick cells are preserved
+// (the base perimeter walls stay). Exported so the client
+// `buildLocalMap` test can call it for parity assertions.
+//
+// The zone is inclusive of the end coord (x0..x1, y0..y1) so the
+// full 12×12 area is covered — the base perimeter (at the zone's
+// outer edge, e.g. gx=13 for the NW corner base) is already brick
+// and is left untouched, the interior sand is carved to tile=0.
+// An exclusive-end loop would miss the last row/column (the
+// cells at the base perimeter's inner edge — e.g. gx=12, gy=12
+// for the NW corner).
+function carveCornerSolidGround(map) {
+  if (!map || !map.tiles) return;
+  const cornerMax = 12;  // inclusive end: 0..12 = 13 cells per side
+  const corners = [
+    { x0: 0,                       y0: 0,                       x1: cornerMax,            y1: cornerMax },
+    { x0: TILES_X - 1 - cornerMax, y0: 0,                       x1: TILES_X - 1,           y1: cornerMax },
+    { x0: 0,                       y0: TILES_Y - 1 - cornerMax, x1: cornerMax,             y1: TILES_Y - 1 },
+    { x0: TILES_X - 1 - cornerMax, y0: TILES_Y - 1 - cornerMax, x1: TILES_X - 1,           y1: TILES_Y - 1 },
+  ];
+  for (const c of corners) {
+    for (let y = c.y0; y <= c.y1; y++) {
+      if (y < 0 || y >= TILES_Y) continue;
+      for (let x = c.x0; x <= c.x1; x++) {
+        if (x < 0 || x >= TILES_X) continue;
+        const idx = y * TILES_X + x;
+        if (map.tiles[idx] === TILE_SAND) map.tiles[idx] = 0;
+      }
+    }
   }
 }
 
@@ -528,4 +625,9 @@ module.exports = {
   isWalkable, canBuildOnCell, findRandomWalkableCell,
   applySandLayer, isSandCell, findCellsByType, clampToSand, pickRandomSandCell,
   getBaseIndexAt,
+  // v0.3.0-pre26: exported so the test suite can call it directly
+  // (the pre26 test asserts corner cells are tile=0). Also called
+  // internally by `applySandLayer` so the carve is part of every
+  // game's static map.
+  carveCornerSolidGround,
 };

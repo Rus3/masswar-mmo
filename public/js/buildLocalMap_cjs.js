@@ -114,6 +114,29 @@ function buildLocalMap(seed = 42) {
       break;
     }
   }
+  // v0.3.0-pre26: corner solid-ground carve. Force the 4 corner
+  // zones (12×12 each) to be solid hard ground. Mirrors the
+  // public/js/world.js change in the pre26 phase. Inclusive
+  // end coords so the full 12×12 area is covered (the base
+  // perimeter at the outer edge is already brick; the carve
+  // converts the interior sand to hard ground).
+  const cornerMax = 12;  // inclusive end: 0..12 = 13 cells per side
+  const corners = [
+    { x0: 0,                       y0: 0,                       x1: cornerMax,             y1: cornerMax },
+    { x0: tilesX - 1 - cornerMax,  y0: 0,                       x1: tilesX - 1,            y1: cornerMax },
+    { x0: 0,                       y0: tilesY - 1 - cornerMax,   x1: cornerMax,             y1: tilesY - 1 },
+    { x0: tilesX - 1 - cornerMax,  y0: tilesY - 1 - cornerMax,   x1: tilesX - 1,            y1: tilesY - 1 },
+  ];
+  for (const c of corners) {
+    for (let y = c.y0; y <= c.y1; y++) {
+      for (let x = c.x0; x <= c.x1; x++) {
+        if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
+        if (tiles[y * tilesX + x] === TILE_SAND_LOCAL) {
+          tiles[y * tilesX + x] = 0;
+        }
+      }
+    }
+  }
   return { tiles, tilesX, tilesY, bases };
 }
 
