@@ -68,10 +68,14 @@ export class Renderer {
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     // World drawing — wrapped in ctx.save()/scale/restore() so the
-    // pre14 0.5× scale applies only to the world. HUD (DOM) is
-    // outside the canvas and not affected. drawParticles is a
-    // screen-space effect (muzzle flash, sparks) and is drawn AFTER
-    // the ctx.restore() so it stays full-size.
+    // pre14 0.5× scale applies uniformly. drawParticles is INSIDE
+    // the scale block because particle positions are stored in
+    // world coordinates (set by muzzleFlash from me.x/me.y which
+    // are world coords). Drawing them outside the scale would
+    // place the muzzle flash 2× farther from the tank at 0.5×
+    // (the world coord 500 would render at screen x=500 instead
+    // of (500 - camera) * 0.5). HUD (DOM) is outside the canvas
+    // and not affected.
     ctx.save();
     ctx.scale(this.worldScale, this.worldScale);
     drawWorld(ctx, this.camera, this.state);
@@ -96,8 +100,12 @@ export class Renderer {
     // Damage floats are world-coord (they pop up where a hit landed)
     // and must be scaled.
     drawDmgFloats(ctx, this.camera, dt);
-    ctx.restore();
-    // Particles (muzzle flash, sparks) are screen-space — full size.
+    // Particles (muzzle flash, sparks) are world-coord too. Drawing
+    // them inside the scale block keeps them aligned with the tank
+    // at any zoom level. v0.3.0-pre18 fix: was rendered outside the
+    // scale block, which made them appear 2x farther from the tank
+    // at 0.5× world scale.
     drawParticles(ctx, dt);
+    ctx.restore();
   }
 }
