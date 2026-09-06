@@ -11,6 +11,14 @@ export const OP = {
   // server-side handler. The client sends this from main.js on the
   // U (upgrade tier) and B (cycle branch) keys.
   UPGRADE: 14,
+  // v0.3.0-pre22: building repair. Wire shape:
+  //   { op: 15, buildingId: <id>, hpDelta: <positive-int> }
+  // Sends an L3 (volumetric) building's id and the amount of hp
+  // to restore. The server deducts the equivalent res from the
+  // player's inventory (1 res = 1 hp, U → P → T cascade) and
+  // emits EV.BUILDING_REPAIR on success. The client triggers this
+  // from the R key when a hovered building is selected.
+  REPAIR: 15,
 };
 
 // v0.3.0-pre21: highest tier a bot is allowed to reach (TZ §5.2).
@@ -51,6 +59,20 @@ export const EV = {
   // X markers. The event type is kept for future server-internal
   // analytics / score events. Additive — pre20 clients ignore it.
   BROKEN_BRICK: 'broken_brick',
+  // v0.3.0-pre22: building repair. Emitted on each successful repair
+  // tick from `repairBuilding` in src/systems/buildings.js. Carries
+  // the building id, kind, owner, hpBefore / hpAfter, hpDelta, and
+  // the {uranium, plutonium, thorium} breakdown actually paid. The
+  // client uses this to log the repair in the HUD ("Repaired 100
+  // hp on wall for 100 res"). Additive — pre22 clients ignore it.
+  BUILDING_REPAIR: 'building_repair',
+  // v0.3.0-pre22: flat-destroyed event. Emitted when an L2 (flat)
+  // building is removed by an L3 (volumetric) being placed on top
+  // of it. Carries the removed flat's id, kind, the placement cell
+  // (gridX/gridY), and the player that triggered the overwrite.
+  // Client uses it for a brief HUD log ("Your spawn was destroyed
+  // by a wall!"). Additive — pre22 clients ignore it.
+  FLAT_DESTROYED: 'flat_destroyed',
 };
 export const INPUT = { UP: 1, DOWN: 2, LEFT: 4, RIGHT: 8, FIRE: 16, BUILD: 32, PLACE_MINE: 64, AUTO_FIRE: 128 };
 // Phase 4a: legacy 0..3 still work for the v0.1 wall path. New 4..8
@@ -187,3 +209,11 @@ export const BOT_TYPE_BUILDER = 'builder';
 export const BUILDER_BOT_HP = 300;
 export const BUILDER_BOT_COLOR = '#FFA726';
 export const BROKEN_BRICK_MEMORY_MS = 30 * 60 * 1000;
+
+// v0.3.0-pre22: building repair cost + L3 HP. Mirror of server
+// src/constants.js. The client uses these for the repair HUD
+// ("Repair: 100 res" label) and the HP bar on factory / bot_factory.
+// Server is authoritative — these are display-only.
+export const REPAIR_COST_PER_HP = 1;
+export const FACTORY_HP = '500';
+export const BOT_FACTORY_HP = '1000';

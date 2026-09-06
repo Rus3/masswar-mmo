@@ -56,6 +56,26 @@ function attach(game, ws) {
         }
         break;
       }
+      case OP.REPAIR: {
+        // v0.3.0-pre22: building repair. Wire shape:
+        //   { op: 15, buildingId: <string|number>, hpDelta: <positive-int> }
+        // Only the owner can repair; L2 (flat) buildings are rejected
+        // with `{ok: false, reason: 'flat-building'}`. Cost is 1 res
+        // per 1 hp (U → P → T cascade), paid from the player's
+        // inventory. Success emits `EV.BUILDING_REPAIR` with the
+        // breakdown of resources actually paid.
+        if (!player) return;
+        const buildingId = msg && msg.buildingId;
+        const hpDelta = msg && Number(msg.hpDelta);
+        if (typeof buildingId === 'string' || Number.isInteger(buildingId)) {
+          if (Number.isFinite(hpDelta) && hpDelta > 0) {
+            if (typeof game.repairBuilding === 'function') {
+              game.repairBuilding(player, buildingId, hpDelta);
+            }
+          }
+        }
+        break;
+      }
     }
   });
 

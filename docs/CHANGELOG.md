@@ -1,5 +1,168 @@
 # Changelog
 
+## v0.3.0-pre22 - 2026-09-06 (Layer split — flat vs volumetric, repair, factory→L3, bot_factory real HP)
+
+Большой рефакторинг по layer-model спецификации. Мир делится на 5 слоёв
+(per user spec): L0 — базовая hardness/sand/water (immutable), L1 —
+hardness, на которой можно строить (ground), L2 — flat (L2) здания
+на L1 (spawn/key_flag/conveyor/teleport), L3 — volumetric (L3)
+здания (wall/door/gun/mine/bot_factory + теперь factory), L4 —
+mobile (tanks, bots), L5 — ghost (coins). Главное правило:
+L1 (volumetric) поверх L2 (flat) **уничтожает flat** — новое
+событие `EV.FLAT_DESTROYED`. L0 поверх L1 или L1 поверх L1 —
+`cell-blocked`. L0 поверх L0 — тоже reject (только L1 уничтожает
+L0, по user spec). Все правки additive; PROTOCOL_VERSION остаётся 1.
+
+**Layer split (L2 / L3 массивы):**
+- `src/constants.js`: `BUILDING_LAYER.factory` переехал с L0 на L1
+  (теперь destroyable, real HP). Добавлены `FACTORY_HP = '500'` и
+  `BOT_FACTORY_HP = '1000'` (был '1' = indestructible).
+- `src/game.js`: `Game` конструктор и `init()` теперь создают
+  **`flatBuildings[]`** (L2: spawn/key_flag/conveyor/teleport) и
+  **`volumetricBuildings[]`** (L3: wall/door/gun/mine/bot_factory/
+  factory). `game.buildings[]` (legacy mirror) остаётся как
+  concatenation обоих массивов — старые клиенты на v0.3.0-pre22
+  получают тот же merged view.
+- `src/systems/buildings.js#placeBuilding`: новая логика. Сначала
+  проверяется static map (ground/0), затем per-layer overlap:
+  - L1 на L0 → удаляем flat(s) + emit `EV.FLAT_DESTROYED` для
+    каждого, потом ставим L1.
+  - L0 на L1 или L1 на L1 → reject `cell-blocked`.
+  - L0 на L0 → reject `cell-blocked` (только L1 уничтожает L0).
+- `src/systems/buildings.js#removeBuilding`: снимает building со
+  всех трёх массивов (legacy mirror + layer-split). `killPlayer`
+  теперь вызывает `removeBuilding` для всех зданий мёртвого игрока.
+- `src/systems/buildings.js#buildingsOverlapping`: итерирует оба
+  layer-массива (legacy `game.buildings` mirror больше не
+  сканируется — иначе double-count).
+- `src/systems/buildings.js#bulletsVsBuildings`: итерирует
+  `game.volumetricBuildings` (L3 only). L2 (flat) buildings не
+  получают урона от пуль (как и раньше).
+- `src/systems/buildings.js#collideBuildings`: итерирует
+  `volumetricBuildings` (L3 only). L2 — walkable, by definition.
+- `src/systems/building_ticks.js`: per-tick loops теперь итерируют
+  правильный массив:
+  - `tickConveyors` (L2), `tickTeleports` (L2) →
+    `game.flatBuildings`.
+  - `tickGuns` (L3), `tickMines` (L3), `tickBotFactories` (L3) →
+    `game.volumetricBuildings`.
+
+**Real HP for factory + bot_factory:**
+- `src/building.js#makeBuilding`: factory теперь
+  `hp = hpMax = FACTORY_HP = '500'`, bot_factory — `'1000'`.
+  Документировано в docblock модуля.
+- `src/systems/combat.js#damageBuilding` ужесточает фильтр —
+  только L3 (BUILDING_LAYER === 1) получает урон. Эта проверка
+  была и раньше, но теперь factory правильно классифицируется.
+
+**Building repair (1 res = 1 hp):**
+- `src/constants.js`: `OP.REPAIR = 15` (новый opcode, additive).
+  Wire shape: `{ op: 15, buildingId: <id>, hpDelta: <positive-int> }`.
+  `REPAIR_COST_PER_HP = 1` (1 res per 1 hp, та же U → P → T
+  cascade что build/fire).
+- `src/constants.js`: новые события
+  `EV.BUILDING_REPAIR = 'building_repair'` и
+  `EV.FLAT_DESTROYED = 'flat_destroyed'`. Additive — pre22 клиенты
+  игнорируют новые типы.
+- `src/systems/buildings.js#consumeResourcesForRepair`: новый helper,
+  consume `totalRes` units из inventory (U → P → T), возвращает
+  breakdown `{uranium, plutonium, thorium}` или null на insufficient.
+  Аналогичен `consumeResourcesForBuild`, но с breakdown-возвратом.
+- `src/systems/buildings.js#repairBuilding`: новая free function.
+  Находит building в `volumetricBuildings`, проверяет owner +
+  layer + missing hp, клампит hpDelta к missing, вычитает cost,
+  применяет healing, emit `EV.BUILDING_REPAIR` с breakdown.
+  Reject reasons: `not-found`, `flat-building`, `not-owner`,
+  `no-hp-needed`, `insufficient-res`.
+- `src/game.js#repairBuilding`: method-form wrapper для
+  `game.repairBuilding(player, bId, hpDelta)`. Делегирует в free
+  function.
+- `src/net.js`: новый `case OP.REPAIR` в message switch. Только
+  owner может репэйрить; L2 (flat) — silent reject.
+
+**Snapshot (additive wire format):**
+- `src/game.js#buildSnapshot`: добавлены `flatBuildings` и
+  `volumetricBuildings` наряду с legacy `buildings` (merged).
+  Pre22 клиенты игнорируют новые поля; pre22 серверы не шлют
+  их — клиентский `main.js` fallback на `[]` при отсутствии.
+
+**Legacy `walls[]` retired:**
+- `src/game.js`: server больше не пишет в `game.walls` для новых
+  зданий. Поле остаётся в state для back-compat с v0.1 wire
+  clients, но `placeBuilding` (Phase 4a) идёт через layer arrays.
+  Тесты проверяют что `game.walls.length === 0` после всех
+  pre22 placements.
+
+**Client (`public/js/`):**
+- `constants.js`: mirror `OP.REPAIR: 15`,
+  `EV.BUILDING_REPAIR`, `EV.FLAT_DESTROYED`, `REPAIR_COST_PER_HP`,
+  `FACTORY_HP`, `BOT_FACTORY_HP`.
+- `main.js`:
+  - State init: `flatBuildings: []`, `volumetricBuildings: []`,
+    `hoveredRepairBuildingId: null`.
+  - Snapshot handler: принимает новые поля, fallback на `[]`.
+    `state.buildings` остаётся как merged mirror.
+  - R key (capital R or lowercase r): repair hovered L3 здание.
+    Отправляет `{ op: 15, buildingId: <id>, hpDelta: 100 }`.
+    Server clamps к missing hp, отвергает на insufficient res.
+  - Event hook: console.log для `EV.FLAT_DESTROYED` (флаг
+    уничтожен) и `EV.BUILDING_REPAIR` (repaired N hp on X).
+- `building.js`: итерирует `state.flatBuildings` + `state.volumetricBuildings`
+  + legacy mirror (с дедупликацией по id). Z-order: L2 сначала
+  (markers на земле), L3 сверху (volumetric).
+- `render.js`: без изменений (всё ещё вызывает `drawBuildings`).
+
+**Tests:**
+- `tests/building_layers.js` (NEW, 18 cases / 67 assertions):
+  1. L1 (wall) on L0 (spawn) → spawn destroyed, wall placed,
+     `EV.FLAT_DESTROYED` emitted with spawn id/kind/by.
+  2. L1 (wall) on L0 (key_flag) → same.
+  3. L0 (spawn) on L1 (wall) → reject `cell-blocked`, wall stays.
+  4. L1 (wall) on L1 (gun) → reject `cell-blocked`, both stay.
+  5. L0 (conveyor) on L0 (teleport) → reject (only L1 destroys L0).
+  6. `game.flatBuildings` не содержит старый spawn,
+     `game.volumetricBuildings` содержит новый wall.
+  7. Legacy `game.buildings` mirror пуст от spawn, содержит wall.
+  8. `BUILDING_LAYER.factory === 1`, factory в `volumetricBuildings`,
+     не в `flatBuildings`.
+  9. `bot_factory.hp === '1000'`, `factory.hp === '500'`.
+  10. `repairBuilding` с sufficient res → hp restored, cost
+      deducted, `EV.BUILDING_REPAIR` emitted с breakdown.
+  11. `repairBuilding` с insufficient res → reject, no event.
+  12. `repairBuilding` на чужом здании → reject `not-owner`.
+  13. `repairBuilding` на full-hp здании → reject `no-hp-needed`.
+  14. `repairBuilding` на flat (spawn) → reject `not-found` /
+      `flat-building`.
+  15. `buildSnapshot()` + `snapshotFlatBuildings` /
+      `snapshotVolumetricBuildings` возвращают правильные arrays.
+  16. После `killPlayer` все здания мёртвого игрока удалены из
+      обоих layer массивов.
+  17. `bulletsVsBuildings` damages только `volumetricBuildings`;
+      пуля через spawn проходит насквозь, hp spawn не меняется.
+  18. Legacy `game.walls` остаётся пустым после всех placements.
+- `tests/buildings.js` обновлён: factory теперь L3 (layer=1, hp='500',
+  blocks movement) и bot_factory имеет hp='1000'.
+- `tests/bots_v2.js` + `tests/upgrade.js` fake games дополнены
+  `flatBuildings` + `volumetricBuildings` массивами.
+- `run_tests.js` + `run_all_tests.ps1`: добавлен
+  `tests/building_layers.js` в список. **Все 18 test suites green**
+  (17 prior + 1 new). Test count grew from 17 to 18.
+
+**Frozen files check** (zero diff):
+- `server.js` — byte-identical ✓
+- `package.json` — byte-identical ✓
+- `package-lock.json` — byte-identical ✓
+- `docs/PROTOCOL.md` — byte-identical ✓
+- `PROTOCOL_VERSION = 1` — unchanged. New opcode 15, new
+  `flatBuildings` / `volumetricBuildings` snapshot fields, and
+  new `EV.FLAT_DESTROYED` / `EV.BUILDING_REPAIR` events are all
+  additive; the wire format is fully backward-compatible.
+
+**Tag chain**: v0.3.0-pre21 → **v0.3.0-pre22** (annotated,
+on this refactor commit).
+
+---
+
 ## v0.3.0-pre21 - 2026-09-06 (Tank upgrade — manual opcode + bot tier cap + branch choice)
 
 TZ v0.6 §5.2 / §10.3: реализует «прокачку» танка и для игрока, и

@@ -112,6 +112,11 @@ function makeFakeGame(player) {
   const g = {
     staticMap: miniMap(),
     buildings: [],
+    // v0.3.0-pre22: layer-split arrays. placeBuilding lazily
+    // initialises them, but the tests assert `g.buildings.length`
+    // AFTER placement, so we want the same shape as the real Game.
+    flatBuildings: [],
+    volumetricBuildings: [],
     players: new Map(),
     items: [],
     bullets: [],
@@ -176,13 +181,16 @@ function main() {
   check(kf.layer === 0, 'kf-layer', `got ${kf.layer}`);
   check(kf.hp === '1', 'kf-hp', `got ${kf.hp}`);
 
-  // ── Case 6: factory (2×2)
-  console.log('[buildings] case 6: makeBuilding shape — factory (2×2)');
+  // ── Case 6: factory (2×2) — v0.3.0-pre22 moved factory from L2 to
+  //     L3 (volumetric). Real HP (FACTORY_HP='500') instead of '1'.
+  console.log('[buildings] case 6: makeBuilding shape — factory (2×2, L3)');
   const fa = makeBuilding('factory', 40, 40, 1, 'scout');
   check(fa.kind === 'factory', 'fa-kind', `got ${fa.kind}`);
   check(fa.size === 2, 'fa-size', `got ${fa.size}`);
-  check(fa.layer === 0, 'fa-layer', `got ${fa.layer}`);
-  check(fa.hp === '1', 'fa-hp', `got ${fa.hp}`);
+  // v0.3.0-pre22: factory is now L3 (layer=1) with real hp='500'.
+  check(fa.layer === 1, 'fa-layer', `got ${fa.layer}`);
+  check(fa.hp === '500', 'fa-hp', `got ${fa.hp}`);
+  check(fa.hpMax === '500', 'fa-hpMax', `got ${fa.hpMax}`);
 
   // ── Case 7: serializeBuilding wire format
   console.log('[buildings] case 7: serializeBuilding wire format');
@@ -332,12 +340,13 @@ function main() {
   check(p19.spawnBuildingId === null, 'remove-clears-spawn-id', `got ${p19.spawnBuildingId}`);
 
   // ── Case 20: isBuildingBlocking per kind
+  // v0.3.0-pre22: factory moved to L3 → now blocks movement.
   console.log('[buildings] case 20: isBuildingBlocking per kind');
   check(isBuildingBlocking(makeBuilding('wall', 0, 0, 1, 'scout')) === true, 'block-wall', 'wall should block');
   check(isBuildingBlocking(makeBuilding('door', 0, 0, 1, 'scout')) === true, 'block-door', 'door should block');
   check(isBuildingBlocking(makeBuilding('spawn', 0, 0, 1, 'scout')) === false, 'block-spawn', 'spawn should not block');
   check(isBuildingBlocking(makeBuilding('key_flag', 0, 0, 1, 'scout')) === false, 'block-kf', 'key_flag should not block');
-  check(isBuildingBlocking(makeBuilding('factory', 0, 0, 1, 'scout')) === false, 'block-factory', 'factory should not block');
+  check(isBuildingBlocking(makeBuilding('factory', 0, 0, 1, 'scout')) === true, 'block-factory', 'factory should now block (L3 in pre22)');
 
   // ── Case 21: canBuildOnCell on ground
   console.log('[buildings] case 21: canBuildOnCell on ground');
@@ -498,7 +507,10 @@ function main() {
   check(bf36.kind === 'bot_factory', 'bf-kind', `got ${bf36.kind}`);
   check(bf36.size === 3, 'bf-size-3x3', `got ${bf36.size}`);
   check(bf36.layer === 1, 'bf-layer', `got ${bf36.layer}`);
-  check(bf36.hp === '1', 'bf-hp-1', `got ${bf36.hp}`);
+  // v0.3.0-pre22: bot_factory now has real HP (BOT_FACTORY_HP='1000'),
+  // not the legacy indestructible '1'.
+  check(bf36.hp === '1000', 'bf-hp-1000', `got ${bf36.hp}`);
+  check(bf36.hpMax === '1000', 'bf-hpMax-1000', `got ${bf36.hpMax}`);
   check(bf36.lastBotAt === 0, 'bf-initial-lastBotAt', `got ${bf36.lastBotAt}`);
 
   // ── Case 37: placeBuilding conveyor — 50 res, layer 0

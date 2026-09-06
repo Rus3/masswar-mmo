@@ -59,10 +59,14 @@ function conveyorDirVec(dir) {
 // `gridX`/`gridY` (leftmost cell) plus `size` to scan the rectangle.
 //
 // Returns the number of impulses applied (mostly for tests).
+// v0.3.0-pre22: iterate `game.flatBuildings` (L2 array) — conveyor
+// is an L2 (flat/walkable) kind. The legacy `game.buildings` mirror
+// would also work, but using the layer array makes the L2-only
+// semantics explicit.
 function tickConveyors(game, dt) {
-  if (!game || !game.buildings || !game.players) return 0;
+  if (!game || !game.flatBuildings || !game.players) return 0;
   let applied = 0;
-  for (const b of game.buildings) {
+  for (const b of game.flatBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'conveyor') continue;
     const v = conveyorDirVec(b.conveyorDirection);
@@ -96,11 +100,13 @@ function tickConveyors(game, dt) {
 // immediately enable the pair). Cooldown + combat-lock gate the warp.
 //
 // Returns the number of successful warps.
+// v0.3.0-pre22: iterate `game.flatBuildings` (L2 array) — teleport
+// is an L2 (flat) kind.
 function tickTeleports(game) {
-  if (!game || !game.buildings || !game.players) return 0;
+  if (!game || !game.flatBuildings || !game.players) return 0;
   const now = Date.now();
   // Pre-index teleports by owner for the "find nearest" lookup.
-  const teleports = game.buildings.filter(b => !b.destroyedAt && b.kind === 'teleport');
+  const teleports = game.flatBuildings.filter(b => !b.destroyedAt && b.kind === 'teleport');
   if (teleports.length < 2) return 0;  // need at least 2 to warp
   let warped = 0;
   for (const p of game.players.values()) {
@@ -165,12 +171,14 @@ function tickTeleports(game) {
 // through the gun's 4-cell scan radius and lands a hit.
 //
 // Returns the number of shots fired.
+// v0.3.0-pre22: iterate `game.volumetricBuildings` (L3 array) — gun
+// is an L3 (volumetric) kind.
 function tickGuns(game) {
-  if (!game || !game.buildings || !game.players || !game.bullets) return 0;
+  if (!game || !game.volumetricBuildings || !game.players || !game.bullets) return 0;
   const now = Date.now();
   let fired = 0;
   const rangePx = GUN_RANGE_CELLS * GRID;
-  for (const b of game.buildings) {
+  for (const b of game.volumetricBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'gun') continue;
     if (now - (b.lastFireAt || 0) < GUN_FIRE_INTERVAL_MS) continue;
@@ -217,11 +225,15 @@ function tickGuns(game) {
 // available resource type to the owner's inventory (U → P → T) and
 // reset the timer. No resources are consumed from the owner — the
 // mine is a generator.
+// v0.3.0-pre22: iterate `game.volumetricBuildings` (L3 array) — mine
+// is an L3 (volumetric) kind. (Previously iterated `game.buildings`
+// and filtered by kind — same result with the new array, but the
+// L3-only semantics are now explicit.)
 function tickMines(game) {
-  if (!game || !game.buildings || !game.players) return 0;
+  if (!game || !game.volumetricBuildings || !game.players) return 0;
   const now = Date.now();
   let generated = 0;
-  for (const b of game.buildings) {
+  for (const b of game.volumetricBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'mine') continue;
     if (now - (b.lastIncomeAt || 0) < MINE_INCOME_INTERVAL_MS) continue;
@@ -255,11 +267,14 @@ function tickMines(game) {
 // Scout bot for the owner. The bot is a regular player record with
 // bot=true and ownerId=building.owner — combat's friendly-fire check
 // uses ownerId to skip self-hits.
+//
+// v0.3.0-pre22: iterate `game.volumetricBuildings` (L3 array) —
+// bot_factory is an L3 (volumetric) kind.
 function tickBotFactories(game) {
-  if (!game || !game.buildings || !game.players) return 0;
+  if (!game || !game.volumetricBuildings || !game.players) return 0;
   const now = Date.now();
   let spawned = 0;
-  for (const b of game.buildings) {
+  for (const b of game.volumetricBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'bot_factory') continue;
     if (now - (b.lastBotAt || 0) < BOT_FACTORY_SPAWN_INTERVAL_MS) continue;

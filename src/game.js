@@ -92,9 +92,13 @@ const { updatePlayer } = require('./systems/player_motion');
 const {
   stepBullets, bulletsVsWalls, bulletsVsPlayers, bulletsVsWorms, tickMines,
 } = require('./systems/combat');
+const buildingsModule = require('./systems/buildings');
 const {
   placeBuilding, bulletsVsBuildings, snapshotBuildings,
-} = require('./systems/buildings');
+  snapshotFlatBuildings, snapshotVolumetricBuildings,
+} = buildingsModule;
+const repairBuildingFn = buildingsModule.repairBuilding;
+const removeBuildingFn = buildingsModule.removeBuilding;
 const { tickDoors } = require('./systems/doors');
 const {
   tickConveyors, tickTeleports, tickGuns,
@@ -117,8 +121,15 @@ class Game {
     this.players = new Map();   // id -> player
     this.bySocket = new Map();  // ws -> playerId
     this.bullets = [];
-    this.walls = [];            // dynamic player-built walls (legacy v0.1)
-    this.buildings = [];        // Phase 4a: wall/door/spawn/key_flag/factory
+    this.walls = [];            // dynamic player-built walls (legacy v0.1, retired in pre22)
+    // v0.3.0-pre22: layer-split building arrays. `buildings` is kept
+    // as a legacy mirror of the two layer-specific arrays. The wire
+    // format adds `flatBuildings` and `volumetricBuildings` as new
+    // fields; the old `buildings` field stays for back-compat. Combat
+    // / tick code now iterates the layer-specific arrays.
+    this.buildings = [];            // LEGACY mirror of flat + volumetric
+    this.flatBuildings = [];        // L2: spawn / key_flag / conveyor / teleport
+    this.volumetricBuildings = [];  // L3: wall / door / gun / mine / bot_factory / factory
     this.staticMap = null;      // tiles
     this.items = [];            // coin items (Phase 2+) — empty for now
     this.gridObj = null;
@@ -156,6 +167,11 @@ class Game {
     applySandLayer(this.staticMap, this.seed);
     this.items = [];
     this.buildings = [];    // Phase 4a: fresh building list per init
+    // v0.3.0-pre22: layer-split arrays. Wiped here so a fresh
+    // game (or a shard re-init) starts with no buildings on any
+    // layer. The legacy `buildings` mirror is reset above.
+    this.flatBuildings = [];
+    this.volumetricBuildings = [];
     this.lastCoinSpawnAt = 0;
     // Phase 2: seed the coin pool with COIN_POOL_TARGET coins on
     // walkable cells. Pool top-up after pickups/respawns is handled
@@ -628,6 +644,16 @@ class Game {
     return null;
   }
 
+  // v0.3.0-pre22: building repair. Method form (vs the free
+  // `repairBuilding` in src/systems/buildings.js) so net.js can
+  // dispatch via `game.repairBuilding(player, buildingId, hpDelta)`.
+  // Thin wrapper: delegates to the free function with `this` as the
+  // game. Returns the same shape as the free function (see its
+  // docblock for the {ok, ...} / {ok: false, reason} contract).
+  repairBuilding(player, buildingId, hpDelta) {
+    return repairBuildingFn(this, player, buildingId, hpDelta);
+  }
+
   // ─── Tick (orchestrator) ────────────────────────────────────────────
   tick(now) {
     const dt = Math.min(0.1, (now - this.lastTickAt) / 1000);
@@ -787,6 +813,18 @@ class Game {
     for (const type of RESOURCE_TYPES) {
       if (vaulted[type] > 0) addToVault(p, type, vaulted[type]);
     }
+    // v0.3.0-pre22: clear all of the dead player's buildings. The
+    // legacy `game.buildings` mirror and the layer-split arrays
+    // (`flatBuildings` + `volumetricBuildings`) are kept in sync by
+    // `removeBuilding` (which is the same function the combat
+    // bullet-vs-buildings step uses). Iterate by reference from
+    // `player.buildings` (the per-player Map) so we don't have to
+    // filter the layer arrays separately.
+    if (p.buildings) {
+      for (const b of Array.from(p.buildings.values())) {
+        removeBuildingFn(this, b);
+      }
+    }
   }
 
   // v0.3.0-pre20: respawn a dead builder bot. Resets HP, picks a
@@ -943,7 +981,19 @@ class Game {
       // `serializeBuilding` (id, kind, layer, size, owner, gridX/Y, hp,
       // hpMax, color, buildAt) with hp / hpMax as JSON strings per
       // TZ §11.5.
+      //
+      // v0.3.0-pre22: legacy mirror of flat + volumetric. Kept for
+      // back-compat — old clients that only know the merged array
+      // still get a valid view. New `flatBuildings` / `volumetricBuildings`
+      // fields below are the source of truth.
       buildings: snapshotBuildings(this),
+      // v0.3.0-pre22: layer-split arrays (L2 / L3). Additive on
+      // the wire. Pre22 clients ignore the new fields but still see
+      // the merged `buildings` above. New clients can choose to
+      // render layer-split (the L0 markers — spawn / key_flag — get
+      // drawn on the flat layer; walls/doors on the volumetric).
+      flatBuildings: snapshotFlatBuildings(this),
+      volumetricBuildings: snapshotVolumetricBuildings(this),
       // Phase 8: worms on the map. Each entry is the wire shape from
       // `snapshotWorms` in src/systems/worm_ai.js. Field set is purely
       // additive — old clients ignore the array. PROTOCOL_VERSION stays

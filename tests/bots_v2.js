@@ -390,6 +390,11 @@ function case5() {
   const g = {
     staticMap: makeEmptyMap(),
     buildings: [],
+    // v0.3.0-pre22: layer-split arrays. The fake game mirrors the
+    // real Game init() shape so the building ticks (which now
+    // iterate the layer array) work in tests.
+    flatBuildings: [],
+    volumetricBuildings: [],
     players: new Map([[p.id, p]]),
     items: [],
     bullets: [],

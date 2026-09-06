@@ -60,6 +60,11 @@ function makeFakeGame(opts) {
     players: new Map(),
     items: [],
     buildings: [],
+    // v0.3.0-pre22: layer-split arrays. The fake game mirrors the
+    // real Game init() shape so the building ticks (which now
+    // iterate the layer array) work in tests.
+    flatBuildings: [],
+    volumetricBuildings: [],
     bullets: [],
     walls: [],
     _events: [],
@@ -354,11 +359,15 @@ function case12() {
   g.players.set(owner.id, owner);
 
   // Add a bot_factory building owned by the heavy player.
+  // v0.3.0-pre22: push to BOTH the legacy `g.buildings` mirror
+  // AND `g.volumetricBuildings` (the L3 array that the new
+  // tickBotFactories iterates).
   const b = {
     id: 1, kind: 'bot_factory', owner: owner.id, destroyedAt: 0,
     gridX: 6, gridY: 6, size: 3, layer: 1, lastBotAt: 0,
   };
   g.buildings.push(b);
+  g.volumetricBuildings.push(b);
 
   // Force the spawn to fire by setting lastBotAt to long ago.
   b.lastBotAt = Date.now() - BOT_FACTORY_SPAWN_INTERVAL_MS - 1000;
@@ -402,6 +411,7 @@ function case13() {
     gridX: 6, gridY: 6, size: 3, layer: 1, lastBotAt: 0,
   };
   g.buildings.push(b);
+  g.volumetricBuildings.push(b);
   b.lastBotAt = Date.now() - BOT_FACTORY_SPAWN_INTERVAL_MS - 1000;
   tickBotFactories(g, Date.now());
 

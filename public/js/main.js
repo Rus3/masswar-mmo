@@ -5,7 +5,7 @@ import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
-import { OP, INPUT, BRANCH_TYPES } from './constants.js';
+import { OP, EV, INPUT, BRANCH_TYPES } from './constants.js';
 import { getOrCreatePid, createReconnectController } from './reconnect.js';
 import { applyEventFx } from './event_fx.js';
 import { muzzleFlash } from './particle.js';
@@ -36,6 +36,14 @@ const state = {
   // Each entry: { id, kind, layer, size, gridX, gridY, px, py, owner,
   // builderTier, hp, hpMax, color, buildAt } with hp/hpMax as strings.
   buildings: [],
+  // v0.3.0-pre22: layer-split arrays. The legacy `buildings` field
+  // is kept as the union (flat + volumetric) for back-compat with
+  // any code that hasn't been updated to the new shape. New code
+  // should iterate `state.flatBuildings` for L2 (spawn/key_flag/
+  // conveyor/teleport) and `state.volumetricBuildings` for L3
+  // (wall/door/gun/mine/bot_factory/factory).
+  flatBuildings: [],
+  volumetricBuildings: [],
   // v0.3.0-pre20: broken-brick memory. Filled by the snapshot handler
   // (additive on the wire). Each entry is `{tx, ty, x, y, brokenAt}` —
   // the cells whose static-map brick was destroyed in the last
@@ -43,6 +51,10 @@ const state = {
   // brick X-marker overlay in world.js to show the player where
   // the builder bots are headed.
   brokenBricks: [],
+  // v0.3.0-pre22: hovered L3 building id. Set by the building
+  // renderer's mouseover check (or the build-mode hover state).
+  // The R key reads this to decide which building to repair.
+  hoveredRepairBuildingId: null,
   stats: null,
   me() { return this.players.get(this.myId); },
   alive() { const m = this.me(); return m && m.alive; },
@@ -130,6 +142,13 @@ net.on('snapshot', (msg) => {
   // Phase 4a: new building system (BigInt-hp walls/doors + flat
   // spawn/key-flag/factory). Falls back to [] on older snapshots.
   state.buildings = msg.buildings || [];
+  // v0.3.0-pre22: layer-split arrays. The server adds these as
+  // additive fields on the snapshot. Pre22 servers won't send them
+  // — fall back to empty arrays. `state.buildings` above stays as
+  // the legacy mirror (the server emits it as the concatenation of
+  // flat + volumetric) for any code that hasn't been migrated.
+  state.flatBuildings = msg.flatBuildings || [];
+  state.volumetricBuildings = msg.volumetricBuildings || [];
   // v0.3.0-pre20: broken-brick memory (additive — falls back to []).
   state.brokenBricks = msg.brokenBricks || [];
   // v0.3.0-pre15: sync the client's input.ammoType to the server's
@@ -148,6 +167,18 @@ net.on('snapshot', (msg) => {
 
 net.on('event', (msg) => {
   for (const ev of msg.ev || []) {
+    // v0.3.0-pre22: console-log the new pre22 events so the player
+    // can see "your flag was destroyed" / "you repaired 100 hp" in
+    // a place the existing HUD supports. Pre22 clients don't see
+    // these types — `hud.onEvent` and `applyEventFx` both fall
+    // through on unknown event types, so this is purely additive.
+    // The HUD log itself comes from the existing chat/HUD channel
+    // (hud.onEvent ev.type inspection).
+    if (ev && ev.t === EV.FLAT_DESTROYED) {
+      try { console.log('[pre22] flat destroyed:', ev.kind, 'at', ev.gridX, ev.gridY, 'by', ev.by); } catch {}
+    } else if (ev && ev.t === EV.BUILDING_REPAIR) {
+      try { console.log('[pre22] repaired', ev.hpDelta, 'hp on', ev.kind, 'for', JSON.stringify(ev.costPaid)); } catch {}
+    }
     hud.onEvent(ev);
     applyEventFx(state, ev);
   }
@@ -257,6 +288,20 @@ $('chat-input').addEventListener('keydown', (e) => {
 // player, or B for a scout/medium/heavy).
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
+  // v0.3.0-pre22: R = repair the currently-hovered L3 building. The
+  // building renderer (public/js/building.js) writes the mouseover
+  // id into `state.hoveredRepairBuildingId` on every frame. If no
+  // building is hovered, R is a no-op. Repair cost is 1 res = 1 hp;
+  // we ask for a fixed 100 hp per press (the server clamps to the
+  // missing hp and rejects on insufficient resources).
+  if (e.key === 'r' || e.key === 'R') {
+    const me = state.me();
+    if (!me || !me.alive) return;
+    const bid = state.hoveredRepairBuildingId;
+    if (bid == null) return;
+    net.send({ op: OP.REPAIR, buildingId: bid, hpDelta: 100 });
+    return;
+  }
   if (e.key !== 'u' && e.key !== 'U' && e.key !== 'b' && e.key !== 'B') return;
   const me = state.me();
   if (!me || !me.alive) return;

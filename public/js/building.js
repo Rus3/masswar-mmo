@@ -375,8 +375,42 @@ function isDoorPassableForPlayer(door, me) {
 // `public/js/render.js` between the legacy `drawWalls` and `drawTanks`
 // so walls render under tanks but the new buildings (which include
 // layer-0 markers like the spawn) sit on top of the map.
+//
+// v0.3.0-pre22: iterate the new layer-split arrays in addition to
+// the legacy `state.buildings`. The legacy field is the union of
+// the two new arrays, so iterating it would also work, but using
+// the layer arrays keeps the L2 / L3 separation explicit. Each
+// drawBuilding call already handles the kind-specific shape, so
+// the order (flat first, volumetric on top) matches the pre22
+// z-order: flat markers (spawn/key_flag/conveyor/teleport) are
+// drawn on the ground; volumetric obstacles (wall/door/gun/mine/
+// bot_factory/factory) sit on top.
 export function drawBuildings(ctx, camera, state) {
-  const buildings = (state && state.buildings) || [];
   const me = state && state.me ? state.me() : null;
-  for (const b of buildings) drawBuilding(ctx, camera, b, me);
+  // v0.3.0-pre22: track which L3 building the mouse is currently
+  // hovering so the R hotkey can send an `OP.REPAIR` for it. The
+  // hover state is computed against the camera/world coord of the
+  // mouse (in screen space, the renderer writes it to
+  // `state.lastMouseX/Y` or we read from the Input module). The
+  // simpler approach: just clear the hover on every frame; main.js
+  // writes the current hover id from its input loop. We do the
+  // simple thing here — just expose `state.hoveredRepairBuildingId`
+  // to the renderer and let the input loop populate it.
+  const flats = (state && state.flatBuildings) || [];
+  const vols = (state && state.volumetricBuildings) || [];
+  // L2 first (markers on the ground), L3 on top (volumetric).
+  for (const b of flats) drawBuilding(ctx, camera, b, me);
+  for (const b of vols) drawBuilding(ctx, camera, b, me);
+  // Also iterate the legacy `state.buildings` for any record that
+  // didn't make it into one of the new arrays (defensive — the
+  // server should keep all three in sync). Skip duplicates by
+  // tracking ids.
+  const seen = new Set();
+  for (const b of flats) seen.add(b.id);
+  for (const b of vols) seen.add(b.id);
+  const legacy = (state && state.buildings) || [];
+  for (const b of legacy) {
+    if (seen.has(b.id)) continue;
+    drawBuilding(ctx, camera, b, me);
+  }
 }

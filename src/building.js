@@ -8,18 +8,18 @@
 // (this module) coexist on the server; the snapshot emits them as
 // separate arrays (`walls` and `buildings`).
 //
-// Building kinds in Phase 4a + 4b
-// ------------------------------
+// Building kinds in Phase 4a + 4b + pre22
+// ---------------------------------------
 //   wall        1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
 //   door        1×1  layer=1  BigInt hp_max = TANK_TIER_WALL_HPMAX[builderTier]
 //   spawn       1×1  layer=0  hp = 1 (indestructible except overlap)
 //   key_flag    3×3  layer=0  hp = 1 (auto-created on first build)
-//   factory     2×2  layer=0  hp = 1 (multi, mine income in Phase 4b)
+//   factory     2×2  layer=1  BigInt hp = 500 (FACTORY_HP, v0.3.0-pre22: was L0/indestructible)
 //   conveyor    1×1  layer=0  hp = 1, has conveyorDirection (N/S/E/W)
 //   teleport    1×1  layer=0  hp = 1, warps tanks to nearest unpaired peer
 //   gun         1×1  layer=1  BigInt hp = 500 (GUN_HP), auto-fires
 //   mine        2×2  layer=1  BigInt hp = 1000 (MINE_HP), +1 res/60s
-//   bot_factory 3×3  layer=1  hp = 1, spawns Scout bot every 30s
+//   bot_factory 3×3  layer=1  BigInt hp = 1000 (BOT_FACTORY_HP, v0.3.0-pre22: was hp=1)
 //
 // Cost
 // ----
@@ -30,6 +30,13 @@
 //   factory : 1000 res (fixed)
 //   conveyor : 50 res, teleport : 200 res, gun : 500 res,
 //   mine : 2000 res, bot_factory : 10000 res — all fixed.
+//
+// Repair (v0.3.0-pre22)
+// ---------------------
+//   Only L3 (volumetric) buildings can be repaired. The owner pays
+//   1 res per 1 hp (REPAIR_COST_PER_HP), in the same U → P → T
+//   cascade as build / fire. See `repairBuilding` in
+//   src/systems/buildings.js.
 //
 // Serialization (wire)
 // --------------------
@@ -43,6 +50,7 @@ const {
   BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
   BUILDING_COLORS,
   GUN_HP, MINE_HP, CONVEYOR_DIRECTIONS,
+  FACTORY_HP, BOT_FACTORY_HP,
 } = require('./constants');
 
 let _id = 0;
@@ -97,11 +105,18 @@ function buildingDef(kind) {
 }
 
 // Make a new Building record. `gridX, gridY` is the top-left cell. For
-// wall/door/gun/mine the `hp` and `hpMax` start equal (the TZ-stated
-// initial state); for layer-0 buildings hp = hpMax = '1' (string,
-// indestructible except via removeBuilding). Returns the new object.
-// `extras` is an optional bag of per-kind fields (conveyorDirection, …)
-// — unknown fields pass through into the building record.
+// wall/door/gun/mine/factory/bot_factory the `hp` and `hpMax` start
+// equal (the TZ-stated initial state); for the remaining layer-0
+// buildings (spawn/key_flag/conveyor/teleport) hp = hpMax = '1'
+// (string, indestructible except via removeBuilding). Returns the new
+// object. `extras` is an optional bag of per-kind fields (conveyorDirection,
+// …) — unknown fields pass through into the building record.
+//
+// v0.3.0-pre22: factory and bot_factory are now L3 buildings with real
+// BigInt HP (FACTORY_HP='500' / BOT_FACTORY_HP='1000'). They can be
+// damaged by bullets and repaired via OP.REPAIR. The "indestructible
+// hp=1" branch only applies to the true flat kinds (spawn/key_flag/
+// conveyor/teleport).
 function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   if (!isValidKind(kind)) throw new Error(`invalid building kind: ${kind}`);
   const size = BUILDING_SIZE[kind];
@@ -117,10 +132,18 @@ function makeBuilding(kind, gridX, gridY, ownerId, builderTier, extras) {
   } else if (kind === 'mine') {
     hp = MINE_HP;
     hpMax = MINE_HP;
+  } else if (kind === 'factory') {
+    // v0.3.0-pre22: factory moved from L2 to L3, real HP.
+    hp = FACTORY_HP;
+    hpMax = FACTORY_HP;
+  } else if (kind === 'bot_factory') {
+    // v0.3.0-pre22: bot_factory gets a real HP value (was '1' in 4a/4b).
+    hp = BOT_FACTORY_HP;
+    hpMax = BOT_FACTORY_HP;
   } else {
-    // Flat layer-0 buildings (spawn/key_flag/factory/conveyor/teleport)
-    // and bot_factory are functionally indestructible except via
-    // removeBuilding. hp = 1 in BigInt.
+    // Flat layer-0 buildings (spawn/key_flag/conveyor/teleport) are
+    // functionally indestructible except via removeBuilding or being
+    // overwritten by a volumetric (L1) build. hp = 1 in BigInt.
     hp = '1';
     hpMax = '1';
   }

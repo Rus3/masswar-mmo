@@ -209,8 +209,13 @@ const BUILDING_SIZE = {
 };
 
 // Layer: 0 = flat/walkable, 1 = volumetric/blocking (TZ §6.1).
+// v0.3.0-pre22: factory moved from L2 to L3 (now destroyable, real hp).
+// Only `factory` changed layer; everything else is unchanged. The
+// "build on flat destroys flat" rule (see src/systems/buildings.js)
+// applies to L1-on-L0 only; L0-on-L1 and L1-on-L1 both reject with
+// `cell-blocked` as before.
 const BUILDING_LAYER = {
-  wall: 1, door: 1, spawn: 0, key_flag: 0, factory: 0,
+  wall: 1, door: 1, spawn: 0, key_flag: 0, factory: 1,
   // Phase 4b: conveyor + teleport are flat (you can walk on them);
   // gun + mine + bot-factory are volumetric obstacles like walls/doors.
   conveyor: 0, teleport: 0, gun: 1, mine: 1, bot_factory: 1,
@@ -220,6 +225,26 @@ const BUILDING_LAYER = {
 // being overwritten). hp=1 keeps the BigInt path exercised but means
 // "destroyed" can only happen via removeBuilding().
 const BUILDING_FLAT_HP = 1;
+
+// v0.3.0-pre22: real HP for the two L3 buildings that used to be
+// indestructible in Phase 4a/4b. `factory` (moved from L2 to L3) and
+// `bot_factory` now have meaningful HP — bullets can damage them, and
+// the owner can repair them via `OP.REPAIR: 15`.
+//
+// `FACTORY_HP = 500` — same as `GUN_HP` (500). A single scout bullet
+//   (dmg 40) needs 13 hits to drop it. The factory is now a real piece
+//   of base infrastructure, not a "place once, forget" structure.
+// `BOT_FACTORY_HP = 1000` — same as `MINE_HP` (1000). A 5×5 heavy
+//   owner can absorb scout bullets and keep spawning bots.
+const FACTORY_HP = '500';
+const BOT_FACTORY_HP = '1000';
+
+// v0.3.0-pre22: repair cost. 1 res = 1 hp. The cost is paid in the
+// same U → P → T cascade as `consumeResourceForShot` and
+// `consumeResourcesForBuild`. The constant exists for the client
+// (which needs to render the "Repair: 100 res" HUD label) and the
+// tests (which assert the cost / hp ratio).
+const REPAIR_COST_PER_HP = 1;
 
 // Client-side colour hint per kind (additive — server stores hex, the
 // renderer fills the rect with this colour when the snapshot doesn't
@@ -397,6 +422,15 @@ const OP = {
   // Additive on the wire — old clients ignore the opcode, old
   // servers reject unknown opcodes. PROTOCOL_VERSION stays 1.
   UPGRADE: 14,
+  // v0.3.0-pre22: building repair (L3 volumetric only, owner only).
+  // Wire shape:
+  //   { op: 15, buildingId: <string|number>, hpDelta: <positive-int> }
+  // The owner of the building spends `hpDelta` resources from inventory
+  // (U → P → T cascade) at 1 res = 1 hp. Only the owner can repair; flat
+  // (L2) buildings are rejected. Emits `EV.BUILDING_REPAIR` on success.
+  // Additive on the wire — old clients ignore the opcode, old servers
+  // reject unknown opcodes. PROTOCOL_VERSION stays 1.
+  REPAIR: 15,
 };
 
 // v0.3.0-pre21: highest tier a bot is allowed to reach. Bots
@@ -468,6 +502,23 @@ const EV = {
   // The wire format is the same as the auto-upgrade emit; manual
   // upgrades add `kind: 'manual'` so the client can play a different
   // SFX / log "Player upgraded to LIGHT" with a [manual] tag.
+  // v0.3.0-pre22: building repair. Emitted on each successful repair
+  // tick from `repairBuilding` in src/systems/buildings.js. Carries
+  // `id`, `kind`, `owner`, `hpBefore` / `hpAfter` (strings — BigInt
+  // wire format), `hpDelta` (the actually-applied delta — may be less
+  // than the requested amount if the building was almost full), and
+  // `costPaid` (the {uranium, plutonium, thorium} breakdown actually
+  // deducted from the inventory). Additive — pre22 clients see the
+  // new event type and ignore it. PROTOCOL_VERSION stays 1.
+  BUILDING_REPAIR: 'building_repair',
+  // v0.3.0-pre22: a flat (L2) building was destroyed by a volumetric
+  // (L3) building being placed on top of it. Emitted from
+  // `placeBuilding` in src/systems/buildings.js when a wall/door/gun/
+  // mine/bot_factory/factory placement overwrites a spawn/key_flag/
+  // conveyor/teleport at the same cell. Carries `id` + `kind` of the
+  // removed flat, `gridX` / `gridY` (where the new volumetric landed),
+  // and `by` (the player that triggered the overwrite). Additive.
+  FLAT_DESTROYED: 'flat_destroyed',
 };
 
 // ─── Phase 8: Worms (additive) ────────────────────────────────────────
@@ -568,6 +619,10 @@ module.exports = {
   MAX_BUILDINGS_PER_PLAYER, BUILDING_PLACE_RANGE_PX,
   BUILDING_FIXED_COST, BUILDING_SIZE, BUILDING_LAYER, BUILDING_FLAT_HP,
   BUILDING_COLORS,
+  // v0.3.0-pre22 (additive — real HP for factory + bot_factory +
+  // repair cost). Pre22 clients ignore the new exports; pre22 servers
+  // reject unknown opcodes, so the new `OP.REPAIR` is a clean add.
+  FACTORY_HP, BOT_FACTORY_HP, REPAIR_COST_PER_HP,
   // Phase 4b (additive — tick-driven building constants)
   CONVEYOR_PUSH_CELLS_PER_SEC, CONVEYOR_DIRECTIONS,
   TELEPORT_COOLDOWN_MS, TELEPORT_COMBAT_LOCK_MS,
