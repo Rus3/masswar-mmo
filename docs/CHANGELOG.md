@@ -1,9 +1,98 @@
 # Changelog
 
+## v0.3.0-pre17 - 2026-09-06 (Unify ammo with inventory: U/P/T = ammo)
+
+User feedback after v0.3.0-pre16: the resources (U/P/T) the
+player collects on the map are tracked SEPARATELY from the
+ammo count. «это одно и то же должно быть» — they should be
+the same thing. The pre16 ammo system was a parallel counter
+with no pickup source: ammo only decreased (by firing), never
+increased. The user's mental model is "I have U/P/T ammo;
+pick up more, spend it by firing."
+
+**Fix: AMMO_TYPES are now the resource names directly.**
+- `uranium`  = green  (cheap, 3× fire rate, 1× range, 1× dmg)
+- `plutonium` = blue   (long range: 2×)
+- `thorium`  = red    (heavy: 10× dmg, 3× range, 0.1× fire rate)
+- `black` (free fallback when all 3 are empty)
+
+The player's `p.inventory.{uranium,plutonium,thorium}` IS the
+ammo source — the separate `p.ammo` field is GONE. Coin
+pickups (which call `addToInventory`) directly refill ammo.
+Firing deducts from the selected type's inventory count. The
+wire format carries `me.inventory` (already there) and
+`me.ammoType` (the current selection); no separate `ammo`
+field on the snapshot.
+
+**Server (src/):**
+- `src/constants.js`: `AMMO_TYPES = ['uranium','plutonium','thorium']`;
+  `AMMO_STATS` keys renamed; per-type color/radius embedded
+  in stats; `AMMO_INITIAL_INVENTORY = { uranium: 200,
+  plutonium: 30, thorium: 1 }`; `AMMO_DEFAULT_TYPE = 'uranium'`.
+  Removed redundant `AMMO_BULLET_COLORS` / `AMMO_BULLET_RADIUS`
+  exports (now in `AMMO_STATS`).
+- `src/player.js#makePlayer`: `inventory` initialised from
+  `AMMO_INITIAL_INVENTORY` (was 0/0/0 — tanks now spawn with
+  bullets loaded). Removed `p.ammo` field.
+- `src/bullet.js#makeBullet`: reads `AMMO_STATS[ammoType].color`
+  and `.radius`; falls back to `owner.color` / `BULLET_RADIUS`
+  for legacy shape bullets.
+- `src/game.js#tryFire`: reads from `p.inventory` (was `p.ammo`).
+- `src/game.js#resolveAmmoType`: reads from `p.inventory`.
+- `src/game.js#applyInput`: validates `ammoType` in the new
+  vocabulary (uranium/plutonium/thorium/black).
+- `src/game.js#buildSnapshot`: no separate `ammo` field; the
+  inventory is already serialised as `inventory`.
+
+**Client (public/js/):**
+- `public/js/constants.js`: mirror of server `AMMO_TYPES` /
+  `AMMO_STATS`.
+- `public/js/bullet.js`: ammo-type inner-core colour keys
+  renamed (thorium/plutonium/uranium/black).
+- `public/js/hud.js`: reads `me.inventory.{uranium,plutonium,thorium}`
+  for the ammo panel counts.
+- `public/js/input.js`: `setAmmoType` accepts
+  {uranium,plutonium,thorium}; hotkeys G/H/J map to
+  uranium/plutonium/thorium (mnemonic preserved: G=green=uranium,
+  H=blue=plutonium, J=red=thorium).
+- `public/index.html`: ammo buttons `data-ammo="uranium/plutonium/thorium"`,
+  ids renamed to `ammo-uranium / ammo-plutonium / ammo-thorium`.
+- `public/style.css`: `.ammo-dot-{uranium,plutonium,thorium}` renamed.
+- `public/js/main.js`: snapshot sync (`input.ammoType = me.ammoType`)
+  — unchanged in spirit, now over the new vocabulary.
+
+**Tests (updated):**
+- `tests/tiers.js`: case 4/5/6/7/8/9 now zero out the initial
+  inventory before setting test values, since `makePlayer`
+  seeds it with `AMMO_INITIAL_INVENTORY` (200/30/1) under
+  v0.3.0-pre17. The pre-existing test values (9999/10000,
+  99999/100000, etc.) assume a clean slate; without zeroing,
+  the initial ammo pushes totals above the cost thresholds
+  and the tests trigger false upgrades.
+- `tests/ammo_smoke.js`: rewritten for the unified vocabulary.
+  Asserts `me.inventory.uranium/plutonium/thorium` (was
+  `me.ammo.green/blue/red`), checks `me.ammoType in
+  ['uranium','plutonium','thorium','black']`, and verifies
+  `me.ammo === undefined` (the old separate `ammo` field is
+  gone — pre17 unification). All 16 assertions pass.
+
+**Frozen files check** (zero diff):
+- `server.js`, `package.json`, `package-lock.json`,
+  `docs/PROTOCOL.md`. `PROTOCOL_VERSION=1`, opcodes 1-13, port
+  8080. The wire format is backward-compatible: old clients
+  that read `me.ammo` (pre15) just see undefined and treat it
+  as empty; they fall back to `me.inventory` via the
+  fallback path in `hud.js`. New clients read `me.inventory`
+  directly. No new opcodes, no `PROTOCOL_VERSION` bump.
+
+**Tag chain**: v0.3.0-pre16 → **v0.3.0-pre17** (annotated,
+on this fix commit).
+
 ## Index (по убыванию версии)
 
 > Полные записи — только для последних 5 релизов ниже. Старые — одной строкой. Детали по коммитам: `git log --oneline`.
 
+- **v0.3.0-pre17** (2026-09-06) — Unify ammo with inventory: U/P/T = ammo — _Fix for «ресурсы что я собираю по карте... это одно и то же». AMMO_TYPES renamed to ['uranium','plutonium','thorium']; separate `p.ammo` field REMOVED; inventory is now the ammo source. Coin pickups refill ammo directly (addToInventory). `p.inventory` starts with `AMMO_INITIAL_INVENTORY = {uranium:200, plutonium:30, thorium:1}`. Wire format drops the `ammo` field; `inventory` + `ammoType` are the source of truth. Hotkeys G/H/J still map (G=uranium=green, H=plutonium=blue, J=thorium=red). 13 files changed, +245/-223._
 - **v0.3.0-pre10c** (2026-09-04) — Phase 10c: multi-shard stress test 100 split, default N=60 — _Closes the Phase 10c deliverable from `IMPLEMENTATION_PLAN.md`: "Multi-shard stress_
 - **v0.3.0-pre12** (2026-09-05) — Base walls passable: «выехать с базы» — _User-feedback after v0.3.0-pre11: «базовая локация есть флаг стены аокруг этой локации должны быть дверями котрые открыты для игрока который наедете на флаг». T…_
 - **v0.3.0-pre11** (2026-09-04) — UX hotfix: bullet range, muzzle position, wall damage cracks, bullet-wall impact feedback — _Live-browser user feedback after Phase 10b release. Four visual/feedback bugs that made_
