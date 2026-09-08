@@ -247,7 +247,21 @@ export function drawWorld(ctx, camera, state) {
       // map (built from seed) but the server has marked them tile=0
       // (no longer in state.staticBricks). Without this skip, the
       // client keeps showing the wall even after it's been shot away.
-      if (t === 1 && aliveBricks && !aliveBricks.has(tx + ',' + ty)) continue;
+      // v0.3.0-pre27: render the destroyed cell as HARD GROUND
+      // (TILE_COLORS[0] = saddle brown), not as the pre-fill sand-tan
+      // background. The user request «при уничтожении стены под ней
+      // не может оказаться песок никак» — a wall, once destroyed,
+      // reveals the floor underneath; the floor is hard ground (tile=0),
+      // never sand. A naïve `continue` would let the OOB sand-tan
+      // pre-fill show through, which is exactly the "песок под
+      // уничтоженной стеной" the user complained about.
+      if (t === 1 && aliveBricks && !aliveBricks.has(tx + ',' + ty)) {
+        const sx2 = tx * TILE - camera.x;
+        const sy2 = ty * TILE - camera.y;
+        ctx.fillStyle = TILE_COLORS[0];  // hard-ground saddle brown
+        ctx.fillRect(sx2, sy2, TILE, TILE);
+        continue;
+      }
       const color = TILE_COLORS[t];
       if (!color) continue;
       const sx = tx * TILE - camera.x;
