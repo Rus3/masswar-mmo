@@ -18,6 +18,11 @@ const TILE = 32;
 const TILES_X = Math.floor(4000 / TILE);  // 125
 const TILES_Y = Math.floor(3000 / TILE);  // 93
 const TILE_SAND = 5;
+// v0.3.0-pre27: mirror of src/constants.js#SAND_FRACTION. The
+// CJS mirror exists ONLY for tests/buildLocalMap.js to require()
+// the procedural map generator. 0.0 = no in-map sand; worms still
+// spawn in the OOB desert (infinite-sand model).
+const SAND_FRACTION = 0.0;
 
 // Deterministic LCG (mirrors src/world.js#rng + public/js/world.js#rng).
 function rng(seed) {
@@ -78,6 +83,13 @@ function buildLocalMap(seed = 42) {
         if (x === bx || x === bx + 11 || y === by || y === by + 11) set(x, y, 1);
   }
   // v0.3.0-pre23: mirror src/world.js#applySandLayer.
+  // v0.3.0-pre27: SAND_FRACTION-driven. The user request «стартовая
+  // локация — от 0 0 до 10000 10000 там должна быть твердая земля
+  // на уровне 0, а не песок» means the visible map carries no in-map
+  // sand pass at SAND_FRACTION=0. The hard-ground islands loop
+  // below becomes a no-op (no in-map sand cells to anchor on), but
+  // it's kept for future bumps of SAND_FRACTION and to mirror the
+  // server exactly.
   const sandRng = (function() {
     let s = ((seed * 7919) | 0) | 0;
     return () => {
@@ -86,8 +98,10 @@ function buildLocalMap(seed = 42) {
     };
   })();
   const TILE_SAND_LOCAL = TILE_SAND;
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i] === 0 && sandRng() < 0.5) tiles[i] = TILE_SAND_LOCAL;
+  if (SAND_FRACTION > 0) {
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i] === 0 && sandRng() < SAND_FRACTION) tiles[i] = TILE_SAND_LOCAL;
+    }
   }
   // v0.3.0-pre23: hard-ground islands.
   const islandRng = (function() {

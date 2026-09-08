@@ -393,6 +393,16 @@ const WORM_DEATH_DROP = 5000;
 // "empty" cells to sand; the rest stay "empty" (ground). Documented as
 // an autonomous decision in src/worm.js and CHANGELOG v0.3.0-pre8.
 const TILE_SAND = 5;
+// v0.3.0-pre27: start-zone hard-ground carve. SAND_FRACTION controls
+// how much of the in-map "empty" (tile=0) cells get converted to sand
+// by the applySandLayer pass. 0 = no sand on the visible map at all
+// (whole map is flat hard ground, worms only spawn in the OOB desert);
+// 0.5 = the historical ~50% desert mix; 1 = fully cover every empty
+// cell with sand. User feedback «стартовая локация — там должна быть
+// твердая земля на уровне 0, а не песок» → dropped the in-map sand
+// pool to 0.0; worms still spawn in the infinite OOB sand plane
+// (see isSandCell OOB = true + pickRandomSandCell outsideOnly=true).
+const SAND_FRACTION = 0.0;
 
 const RESPAWN_DELAY_MS = 30000;
 // Phase 6 (§10.3): vault → inventory transfer rates by spawn tier.
@@ -773,7 +783,7 @@ module.exports = {
   WORM_SPEED_CELLS_PER_SEC, WORM_DETECTION_RADIUS_CELLS,
   WORM_TARGET_SWITCH_INTERVAL_MS, WORM_DROP_AMOUNT, WORM_DROP_COOLDOWN_MS,
   WORM_DEATH_DROP,
-  TILE_SAND, WORM_DAMAGE_SOURCE,
+  TILE_SAND, SAND_FRACTION, WORM_DAMAGE_SOURCE,
   // Phase 9 (additive — sand speed penalty + sand DOT)
   SAND_SPEED_MULT, SAND_DOT_PER_SEC, SAND_DAMAGE_SOURCE,
   // v0.3.0-pre20 (additive — 6th bot type + broken-brick memory)

@@ -44,71 +44,51 @@ function case1() {
     `got ${m.bases ? m.bases.length : 'no bases'}`);
 }
 
-// ── Case 2: hard-ground islands in the sand ─────────────────────────
-// A hard-ground island is a connected tile=0 region whose bounding
-// box is surrounded (or nearly so) by tile=5 (sand). The 4 corner
-// bases are excluded from this check (they're a "wall" of brick + a
-// 10×10 interior of mostly-tile=0, not islands). We count a "sand
-// island" as a tile=0 cell whose 4-neighborhood contains AT LEAST
-// 3 sand cells (5) — that's a reasonable proxy for "surrounded by
-// sand". The spec asks for >= 2 such cells.
+// ── Case 2: no in-map sand (v0.3.0-pre27) ────────────────────────────
+// Replaces the pre27 "hard-ground islands in the sand" test. With
+// SAND_FRACTION=0 the visible map carries no sand at all, so the
+// concept of an "island surrounded by sand" is vacuous. We assert
+// the map is a single solid hard-ground region (modulo the brick
+// border + scattered brick/steel/water/tree + 4 base walls).
 function case2() {
-  console.log('[buildLocalMap] case 2: hard-ground islands in the sand');
+  console.log('[buildLocalMap] case 2: no in-map sand (v0.3.0-pre27)');
   const m = buildLocalMap(42);
   const tx = m.tilesX, ty = m.tilesY;
-  // Exclude the 4 corner base footprints (12×12 each) so the base
-  // interior — which is mostly tile=0 — doesn't get counted as an
-  // island. Bases are at (2,2), (tilesX-14, 2), (2, tilesY-14),
-  // (tilesX-14, tilesY-14).
-  const inBase = (x, y) => {
-    return (x >= 2 && x <= 13 && y >= 2 && y <= 13) ||
-           (x >= tx - 14 && x <= tx - 3 && y >= 2 && y <= 13) ||
-           (x >= 2 && x <= 13 && y >= ty - 14 && y <= ty - 3) ||
-           (x >= tx - 14 && x <= tx - 3 && y >= ty - 14 && y <= ty - 3);
-  };
-  let surrounded = 0;
-  for (let y = 0; y < ty; y++) {
-    for (let x = 0; x < tx; x++) {
-      if (inBase(x, y)) continue;
-      if (m.tiles[y * tx + x] !== 0) continue;
-      // Skip cells adjacent to the border (where "surrounded by sand"
-      // can't be true because the border is brick).
-      if (x === 0 || y === 0 || x === tx - 1 || y === ty - 1) continue;
-      let sandN = 0;
-      if (m.tiles[y * tx + (x - 1)] === TILE_SAND) sandN++;
-      if (m.tiles[y * tx + (x + 1)] === TILE_SAND) sandN++;
-      if (m.tiles[(y - 1) * tx + x] === TILE_SAND) sandN++;
-      if (m.tiles[(y + 1) * tx + x] === TILE_SAND) sandN++;
-      if (sandN >= 3) surrounded++;
+  // Count cells by tile type outside the brick border so we can
+  // verify "no sand anywhere" + "there IS hard ground (tile=0)
+  // outside the bases" (the desert floor the player drives on).
+  const counts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (let y = 1; y < ty - 1; y++) {
+    for (let x = 1; x < tx - 1; x++) {
+      counts[m.tiles[y * tx + x]] = (counts[m.tiles[y * tx + x]] || 0) + 1;
     }
   }
-  check(surrounded >= 2,
-    'island-cells',
-    `expected >= 2 hard-ground cells surrounded by sand, got ${surrounded}`);
+  check(counts[5] === 0, 'no-in-map-sand',
+    `expected 0 in-map sand cells, got ${counts[5]}`);
+  check(counts[0] > 0, 'has-hard-ground',
+    `expected hard-ground (tile=0) cells outside the bases, got 0`);
 }
 
 // ── Case 3: sand fraction ────────────────────────────────────────────
 function case3() {
-  console.log('[buildLocalMap] case 3: sand fraction ~50%');
+  console.log('[buildLocalMap] case 3: sand fraction = 0 (v0.3.0-pre27)');
   const m = buildLocalMap(42);
   let sandCount = 0;
   for (let i = 0; i < m.tiles.length; i++) {
     if (m.tiles[i] === TILE_SAND) sandCount++;
   }
-  // Sand fraction of the in-map cells (some cells are brick/steel/
-  // water/tree and some are base wall). The server's applySandLayer
-  // converts ~50% of the original tile=0 cells to sand. The base
-  // interior tile=0 cells (10×10 × 4 = 400 cells) ALSO get the 50%
-  // pass, so the "expected ~50%" of tile=0 is for the tile=0 pool
-  // BEFORE the sand pass — but here we measure the overall sand
-  // fraction which depends on the map's tile=0 pool size. We allow
-  // a wide band (40%..60% of ALL in-map cells) to absorb the
-  // variance from the procedural brick/steel/water/tree generators.
+  // v0.3.0-pre27: SAND_FRACTION=0 → no in-map sand pass. The user
+  // request «стартовая локация — от 0 0 до 10000 10000 там должна
+  // быть твердая земля на уровне 0, а не песок» means the visible
+  // map carries no sand. Worms still spawn in the OOB desert
+  // (infinite-sand model: isSandCell OOB = true, pickRandomSandCell
+  // uses the angle/distance fallback). The pre27 40-60% band is
+  // replaced with a strict "no in-map sand" assertion.
   const total = m.tiles.length;
   const frac = sandCount / total;
-  check(frac >= 0.40 && frac <= 0.60,
-    'sand-fraction',
-    `expected 40-60% sand, got ${(frac * 100).toFixed(1)}% (${sandCount}/${total})`);
+  check(sandCount === 0,
+    'sand-fraction-zero',
+    `expected 0 in-map sand cells, got ${sandCount} (${(frac * 100).toFixed(1)}% of ${total})`);
 }
 
 // ── Case 4: determinism ──────────────────────────────────────────────

@@ -114,8 +114,12 @@ function case5() {
   check(r === 'medium', 'light-100k-upgrades', `got ${r}`);
   check(p.tier === 'medium' && p.size === 4, 'light-100k-size4', `tier=${p.tier} size=${p.size}`);
   check(p.maxHp === 400 && p.hp === 400, 'light-100k-hp', `hp=${p.hp} maxHp=${p.maxHp}`);
-  // Branch is preserved (light→medium doesn't re-roll).
-  check(p.branch === 'blue', 'light-100k-branch-preserved', `branch=${p.branch}`);
+  // v0.3.0-pre30: light→medium clears the branch (TZ §4.2 — branch
+  // is light-tier-only). The pre30 code kept the branch alive, which
+  // violated the `branch !== null ⇒ tier === 'light'` invariant the
+  // client uses for the body tint. Now a light→medium tank leaves
+  // the branch system (medium/heavy don't branch).
+  check(p.branch === null, 'light-100k-branch-cleared', `branch=${p.branch}`);
 }
 
 // ── Case 6: tryAutoUpgrade — medium → heavy ─────────────────────────

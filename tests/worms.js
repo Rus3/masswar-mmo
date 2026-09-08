@@ -101,13 +101,21 @@ function snapPlayer(p, gx, gy) {
 
 // ── Case 1-3: spawn ─────────────────────────────────────────────────
 function caseSpawn() {
-  console.log('[worms] case 1-3: spawn');
+  console.log('[worms] case 1-3: spawn (OOB-only at SAND_FRACTION=0)');
   const world = buildInitialMap(42);
   applySandLayer(world, 42);
+  // v0.3.0-pre27: SAND_FRACTION=0 → no in-map sand. The pre27
+  // "spawn-sand-available" check (`sandCells.length >= 3`) is
+  // removed — the in-map pool is empty, but spawn() falls back to
+  // the OOB infinite-sand plane (see src/world.js#pickRandomSandCell
+  // + the angle/distance sampler), so the spawn still places all 3
+  // worms. We sanity-check the empty in-map pool below.
   const sandCells = findCellsByType(world, TILE_SAND);
+  check(sandCells.length === 0, 'spawn-no-in-map-sand-at-pre27',
+    `expected 0 in-map sand cells at SAND_FRACTION=0, got ${sandCells.length}`);
   const g = makeFakeGame(world);
 
-  // (1) spawn(3) creates 3 worms.
+  // (1) spawn(3) creates 3 worms (via OOB fallback).
   const placed = g.worms.spawn(3, world, [], g.players);
   check(placed === 3, 'spawn-3',
     `expected 3 worms placed, got ${placed}`);
@@ -115,7 +123,8 @@ function caseSpawn() {
     `expected worms map size 3, got ${g.worms.worms.size}`);
 
   // (2) no worm is on water/ground/building/tank. All worms must be
-  //     on a sand cell (tile=5).
+  //     on a sand cell (OOB cells are sand by isSandCell's
+  //     pre14 definition).
   let allOnSand = true;
   for (const w of g.worms.worms.values()) {
     const tx = Math.floor(w.x / TILE);
@@ -127,11 +136,9 @@ function caseSpawn() {
   }
   check(allOnSand, 'spawn-all-on-sand', 'a worm was spawned off-sand');
 
-  // (3) sand count > 3 means spawn worked as expected. We can't
-  //     strictly assert the count is the only thing that varies, but
-  //     on the seed=42 map with 50% sand fill we should have plenty.
-  check(sandCells.length >= 3, 'spawn-sand-available',
-    `expected at least 3 sand cells, got ${sandCells.length}`);
+  // (3) replaced the pre27 `sandCells.length >= 3` with the explicit
+  //     SAND_FRACTION=0 sanity check above. Worms come from the OOB
+  //     plane, not the (now empty) in-map pool.
 
   // (3b) spawn(0) returns 0
   const g0 = makeFakeGame(world);

@@ -2,6 +2,8 @@
 // We get tiles from server snapshot (or we compute on first welcome from a generated seed).
 // For simplicity: build tiles locally on welcome with same seed.
 
+import { SAND_FRACTION } from './constants.js';
+
 const TILE = 32;
 
 // Deterministic tile generator (mirrors server world.js)
@@ -46,10 +48,10 @@ export function buildLocalMap(seed = 42) {
     if (tiles[cy * tilesX + cx] === 0) set(cx, cy, 4);
   }
   const bases = [
-    { x: 2 * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
-    { x: (tilesX - 14) * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
-    { x: 2 * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
-    { x: (tilesX - 14) * TILE, y: (tilesY - 14) * TILE, w: 12 * TILE, h: 12 * TILE, owner: -1 },
+    { x: 2 * TILE,                y: 2 * TILE,                w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 0, color: '#ff3d3d' },
+    { x: (tilesX - 14) * TILE,    y: 2 * TILE,                w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 1, color: '#3dd13d' },
+    { x: 2 * TILE,                y: (tilesY - 14) * TILE,    w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 2, color: '#3d7dff' },
+    { x: (tilesX - 14) * TILE,    y: (tilesY - 14) * TILE,    w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 3, color: '#3dd1d1' },
   ];
   // bases borders = brick
   for (const b of bases) {
@@ -66,17 +68,14 @@ export function buildLocalMap(seed = 42) {
   // LCG byte-for-byte (1664525 / 1013904223 are the canonical
   // Numerical-Recipes constants). Cells that are still tile=0 after
   // the procedural map (i.e. not border, brick cluster, steel, water
-  // or tree) get converted to sand with 50% probability. The interior
-  // of the 4 corner bases (already set to tile=0 by the base border
-  // loop above) is NOT touched by the server's applySandLayer either
-  // (it iterates over the post-procedural tiles; corner-base cells
-  // were already tile=0 and remain tile=0 in the base interior, then
-  // 50% become sand, then 50% of the remaining tile=0 cells
-  // — including the base interior — would convert to sand. The server
-  // does this; we mirror it exactly. The base-interior sand is walkable
-  // for tanks (sand passes isWalkable) and the hard ground cells around
-  // the base walls are tile=1 brick, so the base still has its
-  // visual identity.
+  // or tree) get converted to sand with `SAND_FRACTION` probability
+  // (default 0.0 — v0.3.0-pre27; the user request was «стартовая
+  // локация — от 0 0 до 10000 10000 там должна быть твердая земля
+  // на уровне 0, а не песок», so the visible map (4000×3000 px,
+  // fully inside the requested 0..10000 box) carries NO sand pass
+  // at all — the base interior is one solid hard-ground region, no
+  // checkerboard). Worms still spawn in the OOB desert (the
+  // infinite-sand model: isSandCell OOB = true).
   const sandRng = (function() {
     let s = ((seed * 7919) | 0) | 0;
     return () => {
@@ -85,8 +84,10 @@ export function buildLocalMap(seed = 42) {
     };
   })();
   const TILE_SAND_LOCAL = 5;  // mirrors src/constants.js#TILE_SAND
-  for (let i = 0; i < tiles.length; i++) {
-    if (tiles[i] === 0 && sandRng() < 0.5) tiles[i] = TILE_SAND_LOCAL;
+  if (SAND_FRACTION > 0) {
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i] === 0 && sandRng() < SAND_FRACTION) tiles[i] = TILE_SAND_LOCAL;
+    }
   }
 
   // v0.3.0-pre23: carve 2-3 small "hard ground islands" out of the
@@ -158,7 +159,36 @@ export function buildLocalMap(seed = 42) {
     }
   }
 
+  // v0.6: same as src/world.js — force the base interior to be one
+  // solid hard-ground region. The carve above only handles sand; trees
+  // and water (placed earlier in this function) can still be in the
+  // base. Override them with hard ground.
+  solidifyBaseInteriors(tiles, tilesX, tilesY, bases);
+
   return { tiles, tilesX, tilesY, bases };
+}
+
+// v0.6: see comment in src/world.js#solidifyBaseInteriors. The base
+// interior (10×10 "floor" of the 12×12 base) must be one solid hard-
+// ground region — no sand, no trees, no water. The carve above only
+// converts sand, so we additionally force-set any non-brick cell in
+// the base interior to tile=0 here too (client must produce the same
+// map as the server, otherwise `aliveBricks` filters in drawWorld
+// would skip server-authoritative bricks that the client thinks are
+// sand/trees).
+function solidifyBaseInteriors(tiles, tilesX, tilesY, bases) {
+  for (const base of bases) {
+    const bx = base.x / TILE;
+    const by = base.y / TILE;
+    for (let y = by + 1; y < by + 11; y++) {
+      if (y < 0 || y >= tilesY) continue;
+      for (let x = bx + 1; x < bx + 11; x++) {
+        if (x < 0 || x >= tilesX) continue;
+        const idx = y * tilesX + x;
+        if (tiles[idx] !== 1) tiles[idx] = 0;
+      }
+    }
+  }
 }
 
 let _map = null;
@@ -295,16 +325,31 @@ export function drawWorld(ctx, camera, state) {
     }
   }
   // bases
+  // v0.6: colour the base perimeter bricks in the corner's colour so
+  // the player can tell which corner is theirs at a glance. The base
+  // footprint is 12×12 tiles; only the 12×4 border cells (perimeter)
+  // are brick — those get overdrawn in the corner's colour. The
+  // interior (10×10) was forced to tile=0 in buildLocalMap, so
+  // drawing the corner colour over the perimeter is purely additive.
   for (const b of m.bases) {
     const sx = b.x - camera.x;
     const sy = b.y - camera.y;
     if (sx + b.w < 0 || sy + b.h < 0 || sx > camera.viewW || sy > camera.viewH) continue;
+    if (b.color) {
+      ctx.fillStyle = b.color;
+      // top row + bottom row (full width)
+      ctx.fillRect(sx, sy, b.w, TILE);
+      ctx.fillRect(sx, sy + b.h - TILE, b.w, TILE);
+      // left col + right col (between the top/bottom rows)
+      ctx.fillRect(sx, sy + TILE, TILE, b.h - 2 * TILE);
+      ctx.fillRect(sx + b.w - TILE, sy + TILE, TILE, b.h - 2 * TILE);
+    }
     // base outline
     ctx.strokeStyle = '#ffeb3b';
     ctx.lineWidth = 2;
     ctx.strokeRect(sx, sy, b.w, b.h);
     // flag
-    ctx.fillStyle = '#ff5252';
+    ctx.fillStyle = b.color || '#ff5252';
     ctx.beginPath();
     ctx.moveTo(sx + b.w/2, sy + b.h/2 - 12);
     ctx.lineTo(sx + b.w/2 + 14, sy + b.h/2 - 6);

@@ -1,6 +1,6 @@
 // MassWar — map / world state
 const {
-  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP, TILE_SAND,
+  WORLD_W, WORLD_H, TILE, TILES_X, TILES_Y, BRICK_HP, TILE_SAND, SAND_FRACTION,
   // v0.3.0-pre25: chromodynamics — corner wall + outpost params.
   SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
   CENTRAL_OUTPOST_HP, CENTRAL_OUTPOST_COUNT, COLOR_CORNER_ANGLES,
@@ -289,12 +289,58 @@ function pickOutpostCell(tiles, cx, cy, minR, maxR, seedOffset) {
 // public/js/buildLocalMap_cjs.js.
 function applySandLayer(map, seed = 42) {
   if (!map) return;
+  // v0.3.0-pre27: drive the in-map sand coverage from
+  // constants.SAND_FRACTION (default 0.0). The user feedback
+  // «стартовая локация — от 0 0 до 10000 10000 там должна быть
+  // твердая земля на уровне 0, а не песок» means the visible map
+  // (the hard-ground zone, 4000×3000 px = 125×93 cells, fully
+  // inside the requested 0..10000 box) should NOT carry any sand
+  // pass — worms and the desert are now OOB-only (the
+  // infinite-sand model still works because isSandCell OOB = true
+  // and pickRandomSandCell uses the angle/distance fallback).
+  // SAND_FRACTION=0 short-circuits the inner loop to a no-op.
   const r = rng((seed * 7919) | 0);  // different seed stream
-  for (let i = 0; i < map.tiles.length; i++) {
-    if (map.tiles[i] === 0 && r() < 0.5) map.tiles[i] = TILE_SAND;
+  if (SAND_FRACTION > 0) {
+    for (let i = 0; i < map.tiles.length; i++) {
+      if (map.tiles[i] === 0 && r() < SAND_FRACTION) map.tiles[i] = TILE_SAND;
+    }
   }
   // v0.3.0-pre26: corner solid-ground carve.
   carveCornerSolidGround(map);
+  // v0.6: force the 4 corner-base INTERIORS to be one solid hard-ground
+  // (tile=0) area. The carve above only converts SAND cells back to
+  // hard ground, but the procedural pass (trees=4, water=3, steel=2)
+  // ran BEFORE the sand layer and could place a tree / water pond /
+  // steel cell inside the base interior. The user feedback was
+  // "песок посреди базы — односвязная область должна быть" (the hard
+  // ground is supposed to be one connected region). The carve preserved
+  // trees/water/steel inside the base, breaking the connected hard-
+  // ground area AND looking visually broken (random tree inside a
+  // military base). The brick perimeter (the 12×12 border) is
+  // preserved by the `if (map.tiles[idx] !== 1)` check.
+  solidifyBaseInteriors(map);
+}
+
+// v0.6: see comment above. The base interior is the 10×10 "floor" of
+// each corner base, x=3..12 y=3..12 inside the 12×12 base footprint.
+// Everything inside that's not already brick (tile=1) becomes hard
+// ground (tile=0). After this + carveCornerSolidGround, the base
+// interior is GUARANTEED to be one solid hard-ground region with
+// brick walls around it.
+function solidifyBaseInteriors(map) {
+  if (!map || !map.tiles || !map.bases) return;
+  for (const base of map.bases) {
+    const bx = Math.floor(base.x / TILE);
+    const by = Math.floor(base.y / TILE);
+    for (let y = by + 1; y < by + 11; y++) {
+      if (y < 0 || y >= TILES_Y) continue;
+      for (let x = bx + 1; x < bx + 11; x++) {
+        if (x < 0 || x >= TILES_X) continue;
+        const idx = y * TILES_X + x;
+        if (map.tiles[idx] !== 1) map.tiles[idx] = 0;
+      }
+    }
+  }
 }
 
 // v0.3.0-pre26: convert any sand cell inside the 4 corner zones
@@ -624,7 +670,7 @@ module.exports = {
   buildInitialMap, tileAt, isSolid, isWater, damageTile, collideStaticCircle,
   isWalkable, canBuildOnCell, findRandomWalkableCell,
   applySandLayer, isSandCell, findCellsByType, clampToSand, pickRandomSandCell,
-  getBaseIndexAt,
+  getBaseIndexAt, solidifyBaseInteriors,
   // v0.3.0-pre26: exported so the test suite can call it directly
   // (the pre26 test asserts corner cells are tile=0). Also called
   // internally by `applySandLayer` so the carve is part of every
