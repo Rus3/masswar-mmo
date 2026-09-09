@@ -70,6 +70,21 @@ const BULLET_DMG_PER_SIZE = 10;
 // infinite ammo and skip the check (TZ §9.1).
 const RESOURCE_PER_SHOT = 1;
 
+// ─── Muzzle position (v0.3.1-pre2) ───────────────────────────────────
+// The visible barrel in `public/js/tank.js#drawTanks` is drawn with
+//   ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5)
+// where `r = p.size * TILE / 2` (= halfSize). The barrel tip is therefore
+// at `r * 0.5 + r * 1.05 = r * 1.55` from the tank centre, NOT at
+// `r + 6` (the legacy formula that put the muzzle ~11 px inside the
+// visible barrel for a scout and made the flash look "stuck in the
+// middle of the gun"). Both server (bullet spawn in src/game.js) and
+// client (muzzle flash in public/js/main.js) use this constant.
+// `MUZZLE_GAP_PX` is the tiny visual offset past the barrel tip so the
+// flash centre sits a couple of pixels in front of the barrel, not
+// exactly on the line — reads as "just fired" rather than "glued to it".
+const BARREL_TIP_FACTOR = 1.55;
+const MUZZLE_GAP_PX = 2;
+
 // ─── Server loop ──────────────────────────────────────────────────────────
 const TICK_HZ = 30;            // server tick rate
 const TICK_MS = 1000 / TICK_HZ;
@@ -743,6 +758,11 @@ module.exports = {
   TANK_TIERS, DEFAULT_TANK_TIER,
   BRANCH_TYPES, BRANCH_RESOURCE, BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_COLORS,
   BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE, RESOURCE_PER_SHOT,
+  // v0.3.1-pre2: shared muzzle position math. See comment block above
+  // the const definitions; server (src/game.js) and client
+  // (public/js/main.js) both use these so the bullet and the flash
+  // come out of the same world coord, at the visible barrel tip.
+  BARREL_TIP_FACTOR, MUZZLE_GAP_PX,
   TICK_HZ, TICK_MS, SNAPSHOT_HZ, SNAPSHOT_MS, MAX_PLAYERS,
   TANK_W, TANK_H, TANK_RADIUS, TANK_BASE_SPEED, TANK_SPEED_MULT, TURRET_TURN_RATE,
   START_MASS, START_HP, MAX_HP_FROM_MASS, HP_REGEN_PER_SEC,

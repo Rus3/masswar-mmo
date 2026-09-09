@@ -55,6 +55,15 @@ export const OP = {
 // and keep serving JSON text frames).
 export const PROTOCOL_VERSION_DEFAULT = 2;
 
+// v0.3.1-pre2: mirror of src/constants.js#BARREL_TIP_FACTOR / MUZZLE_GAP_PX.
+// Used by the client to spawn the muzzle flash particle at the actual
+// barrel tip (r * 1.55 from the tank centre, where the visible barrel
+// ends) instead of the legacy `halfSize + 6` (~11 px short for a scout).
+// Server (src/game.js) uses the same constants for bullet spawn so the
+// flash and the bullet come out of the same world coord.
+export const BARREL_TIP_FACTOR = 1.55;
+export const MUZZLE_GAP_PX = 2;
+
 // v0.3.0-pre17: default ammo type for new clients. Was 'green'
 // in v0.3.0-pre14; renamed to 'uranium' when ammo unified with
 // the resource inventory (TZ §4.3). Used by Input.ammoType init

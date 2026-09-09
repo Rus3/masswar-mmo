@@ -7,7 +7,10 @@
 //   blood(x, y, color)                        — red burst
 //   pickupBurst(x, y, color)                  — cyan/yellow sparkle w/ rising sparks
 //   particles()                               — returns the (live) particle list
-//   drawParticles(ctx, dt)                    — advances + draws; also evicts dead
+//   drawParticles(ctx, camera, dt)            — advances + draws; also evicts dead.
+//                                              `camera` is required since
+//                                              v0.3.1-pre2 (was missing — see
+//                                              BUG-2026-09-09-01).
 //
 // Each particle carries `kind` ∈ 'spark' | 'smoke' | 'fire' | 'ring' |
 // 'shockwave' | 'glow' | 'sparkle'. drawParticles dispatches on kind.
@@ -168,8 +171,28 @@ export function pickupBurst(x, y, color = '#ffeb3b') {
 
 export function particles() { return _live; }
 
+// Test helper: clear all live particles. Only used by the
+// tests/muzzle_position.js regression suite — not part of the public
+// API. Without it, the test would see particles from prior test cases
+// (case 1 → case 2 → …) bleed into the assertions.
+export function _resetForTest() { _live.length = 0; }
+
 // ─── Draw + physics (merged for simplicity; dt clamped by caller) ─────
-export function drawParticles(ctx, dt) {
+// v0.3.1-pre2 fix: takes `camera` and subtracts its position so particles
+// render at the right place on screen. Previously drawParticles drew at
+// absolute world coords while every other draw* function subtracted
+// `camera.x/camera.y` — combined with the camera lerp (`k=0.15` in
+// camera.js) this made muzzle flash / bullet-impact sparks appear
+// "far from the tank" and "move faster than the tank" relative to it.
+// v0.3.0-pre18 had only moved drawParticles inside the scale block; the
+// camera-offset was still missing.
+export function drawParticles(ctx, camera, dt) {
+  // Particle physics (integration) runs in world coords — the vx/vy are
+  // world px/sec. Position is also world. The draw step converts to
+  // camera-relative here, AFTER the integration, so vx/vy stay meaningful
+  // (e.g. a 300 px/sec spark drifts 5 px per frame regardless of camera).
+  const camX = camera ? camera.x : 0;
+  const camY = camera ? camera.y : 0;
   for (let i = _live.length - 1; i >= 0; i--) {
     const p = _live[i];
     p.age += dt;
@@ -189,6 +212,12 @@ export function drawParticles(ctx, dt) {
     ctx.globalAlpha = a;
     ctx.fillStyle = p.color;
 
+    // World → screen offset applied once per particle. Without this
+    // (legacy behaviour) the flash drew at the absolute world coord
+    // and the camera lerp dragged it visually forward of the tank.
+    const sx = p.x - camX;
+    const sy = p.y - camY;
+
     switch (p.kind) {
       case 'fire': {
         // Filled arc with shadowBlur for glow
@@ -196,7 +225,7 @@ export function drawParticles(ctx, dt) {
         ctx.shadowColor = p.color;
         ctx.shadowBlur = 8;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.shadowBlur = 0;
         break;
@@ -206,7 +235,7 @@ export function drawParticles(ctx, dt) {
         const r = p.size * (0.5 + t * 1.2); // grow over time
         ctx.globalAlpha = a * 0.55;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
         break;
       }
@@ -214,7 +243,7 @@ export function drawParticles(ctx, dt) {
         // 4-point star
         const r = p.size * (0.5 + a * 1.5);
         ctx.save();
-        ctx.translate(p.x, p.y);
+        ctx.translate(sx, sy);
         ctx.rotate(p.age * 8);
         ctx.beginPath();
         ctx.moveTo(0, -r);
@@ -232,7 +261,7 @@ export function drawParticles(ctx, dt) {
         ctx.shadowColor = p.color;
         ctx.shadowBlur = 16;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.shadowBlur = 0;
         break;
@@ -245,7 +274,7 @@ export function drawParticles(ctx, dt) {
         ctx.lineWidth = p.size;
         ctx.strokeStyle = p.color;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.lineWidth = 1;
         break;
@@ -254,7 +283,7 @@ export function drawParticles(ctx, dt) {
       default: {
         const r = p.size * (0.3 + a * 0.9);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
         break;
       }

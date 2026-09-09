@@ -28,6 +28,11 @@ const {
   BOT_STARTING_CRYSTALS, DEATH_DROP_COUNT_MIN, DEATH_DROP_COUNT_MAX,
   SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
   M_TANK_BY_SIZE,
+  // v0.3.1-pre2: barrel tip factor + muzzle gap, used to spawn bullets
+  // (and the client muzzle flash) at the actual visible barrel tip
+  // rather than at `halfSize + 4` (the legacy formula that put them
+  // ~10 px short of the tip for a scout).
+  BARREL_TIP_FACTOR, MUZZLE_GAP_PX,
 } = require('./constants');
 const { makePlayer, radiusForMass, addMass,
   takeInventoryFraction, addToVault,
@@ -41,7 +46,7 @@ const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
 const { tickBotFSM, findEmptySpawn } = require('./bot');
 const { WormManager } = require('./worm');
-const { tickWorms, spawnWorms, snapshotWorms } = require('./systems/worm_ai');
+const { tickWorms, spawnWorms } = require('./systems/worm_ai');
 const { WORM_COUNT_DEFAULT } = require('./constants');
 const { makeCoin, breakIntoDenoms, randomCellNear } = require('./coins');
 const { isValidKind, buildingCost, makeBuilding } = require('./building');
@@ -103,8 +108,7 @@ const {
 } = require('./systems/combat');
 const buildingsModule = require('./systems/buildings');
 const {
-  placeBuilding, bulletsVsBuildings, snapshotBuildings,
-  snapshotFlatBuildings, snapshotVolumetricBuildings,
+  placeBuilding, bulletsVsBuildings,
 } = buildingsModule;
 const repairBuildingFn = buildingsModule.repairBuilding;
 const removeBuildingFn = buildingsModule.removeBuilding;
@@ -116,6 +120,12 @@ const {
 const { tickPickups, seedCoinPool } = require('./systems/items');
 const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
+// v0.6: interest management — per-player snapshot filtering. The
+// default buildSnapshot() (no args) is now a thin wrapper that
+// calls this with no `player` (= no filtering, sends the full
+// world). server.js calls game.buildSnapshot(player) per WS so
+// each socket only receives the nearby entities it can see.
+const { buildSnapshotForPlayer } = require('./systems/interest');
 
 class Game {
   constructor(io, opts = {}) {
@@ -700,15 +710,20 @@ class Game {
     // (5 s by default). Bots don't gate teleports so this is harmless on
     // them, but the field is set anyway for symmetry with applyDamage().
     player.lastCombatAt = now;
-    // Muzzle spawn point. The bullet must originate AT the front edge of
-    // the tank, not inside it (where it would self-collide). The legacy
-    // formula used `radiusForMass + 4` which is the visual radius (~17
-    // px for a scout) — the bullet was spawning 17 px from the center,
-    // well INSIDE the 32-px-halfSize body. New formula uses the tier's
-    // halfSize (full cell extent) + a small offset so the bullet starts
-    // just past the tank's edge.
+    // Muzzle spawn point. The bullet must originate at the visible
+    // BARREL TIP, not at the hull edge. The barrel in public/js/tank.js
+    // is drawn with `ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5)`, so the
+    // tip is at `r * 1.55` from the tank centre. The legacy formula
+    // used `halfSize + 4` which put the bullet ~10 px short of the
+    // visible barrel tip for a scout (r = 32, tip = 49.6, muzzleOffset
+    // = 36). MUZZLE_GAP_PX adds a tiny visual offset so the bullet
+    // appears to leave the barrel, not be glued to its end.
+    // v0.3.1-pre2: BARREL_TIP_FACTOR / MUZZLE_GAP_PX exported from
+    // src/constants.js; client (public/js/main.js) uses the same
+    // values so the muzzle flash and the server bullet come out of
+    // the same world coord.
     const halfSize = (TANK_TIERS[player.tier]?.size || 2) * GRID / 2;
-    const muzzleOffset = halfSize + 4;
+    const muzzleOffset = halfSize * BARREL_TIP_FACTOR + MUZZLE_GAP_PX;
     const mx = player.x + Math.cos(player.turret) * muzzleOffset;
     const my = player.y + Math.sin(player.turret) * muzzleOffset;
     // Phase 3: tier-locked damage + range (with branch multiplier for
@@ -1225,188 +1240,20 @@ class Game {
   }
 
   // ─── Snapshot (state serialization for client) ────────────────────
-  buildSnapshot() {
-    const players = [];
-    for (const p of this.players.values()) {
-      if (p.disconnected) continue;
-      players.push({
-        id: p.id, name: p.name, color: p.color,
-        // Phase 1 (additive): tier, branch, gridX, gridY, size, maxHp.
-        // Existing x/y/radius fields are kept for backward compatibility
-        // with the legacy pixel-based client interpolation path — they
-        // are now derived from the grid each tick.
-        tier: p.tier,
-        branch: p.branch || null,
-        size: p.size,
-        gridX: p.gridX, gridY: p.gridY,
-        x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10,
-        hp: Math.round(p.hp), maxHp: p.maxHp,
-        mass: Math.round(p.mass),
-        kills: p.kills, deaths: p.deaths, score: p.score,
-        turret: p.turret, facing: p.facing, alive: p.alive,
-        spectateId: p.spectateId || null,
-        effects: { ...p.effects },
-        invul: p.invulUntil - Date.now(),
-        // v0.3.0-patchX: client-side respawn countdown. The tick loop
-        // stamps p.respawnAt on death; the client renders "Респаун
-        // через N с" from this delta. The previous build only exposed
-        // `invul` (post-spawn invulnerability) and the client mixed
-        // that up with the respawn timer, so the overlay always read 0.
-        respawnIn: p.alive ? 0 : Math.max(0, (p.respawnAt || 0) - Date.now()),
-        buildMode: p.buildMode, buildSlots: p.buildSlots, maxWalls: p.maxWalls,
-        autoFire: !!p.autoFire,    // NEW — diep.io-style continuous fire toggle
-        // Phase 2 (additive): per-resource inventory + vault. Both are
-        // flat {uranium,plutonium,thorium} integer counters; PROTOCOL
-        // stays 1 because the field set is purely additive.
-        inventory: { ...p.inventory },
-        vault:     { ...p.vault },
-        // Phase 5 (additive): the player ids of door-owners whose key_flag
-        // this tank is currently overlapping. The client uses this to
-        // render passable doors in green (visual feedback for "you can
-        // walk through this door because you're on the owner's flag").
-        // Serialised as an array (Set is not JSON-safe).
-        allowedDoorOwners: p.allowedDoorOwners
-          ? Array.from(p.allowedDoorOwners)
-          : [],
-        // v0.3.0-pre14/17: ammo system. The player's inventory IS
-        // the ammo source (uranium/plutonium/thorium). ammoType is
-        // the current selection (one of 'uranium' | 'plutonium' |
-        // 'thorium' | 'black'). The client uses these to render
-        // the ammo HUD and the 3 selection buttons. The inventory
-        // is already serialised above as `inventory` — no separate
-        // `ammo` field on the wire.
-        ammoType: p.ammoType || AMMO_DEFAULT_TYPE,
-        // v0.3.0-pre20: bot type discriminator (null for human
-        // players). Phase 7 already set this for 'scout' /
-        // 'fighter' / 'turret' / 'hauler' / 'factory' bots but
-        // didn't serialise it — the client only saw `bot: true`
-        // and the random `color` hex. Now that 6 distinct
-        // bot types exist, the client needs the discriminator to
-        // render builder bots in orange (and to render the "B"
-        // badge). Human players get `null`; old clients ignore
-        // the extra field.
-        botType: p.bot ? (p.botType || 'scout') : null,
-        // v0.3.0-pre25: chromodynamics v0.7 — wire-format fields
-        // for the continuous color circle. All additive — pre25
-        // clients ignore the extra fields. PROTOCOL_VERSION
-        // stays 1.
-        //   colorAngle     — current θ_tank, radians, [0, 2π); null
-        //                    if colorTotalMass is 0.
-        //   chosenCorner   — 0..3, set on first join.
-        //   mTank          — current M_tank (inertia threshold).
-        //   crystals       — {angleDeg → mass} sparse map.
-        //   colorTotalMass — Σ m_i (for the HUD ring).
-        colorAngle: p.colorAngle,
-        chosenCorner: p.chosenCorner,
-        mTank: p.mTank,
-        crystals: p.crystals ? { ...p.crystals } : null,
-        colorTotalMass: p.colorTotalMass || 0,
-      });
-    }
-    const items = this.items.map(it => {
-      // Phase 2: a "coin" item is identified by {type, denom} on the
-      // server-side object. Picked-up coins have pickedUpAt > 0 and
-      // are hidden from the snapshot — they will respawn at a new
-      // walkable cell after COIN_RESPAWN_DELAY_MS.
-      if (it.pickedUpAt) return null;
-      if (it.type && it.denom) {
-        return {
-          id: it.id,
-          type: it.type,
-          denom: it.denom,
-          x: Math.round(it.x),
-          y: Math.round(it.y),
-        };
-      }
-      // Legacy diep.io item shape (unused since Phase 0 but kept for
-      // forward-compatibility with the old `{ k, t, m, hp, r }` row).
-      if (it.kind === 'alpha' && it.consumedAt) return null;
-      const out = { id: it.id, k: it.kind, x: Math.round(it.x), y: Math.round(it.y), r: it.radius, m: it.mass || 0, hp: it.hp || 0, t: it.type };
-      if (it.kind === 'crasher') out.a = it.angle;
-      return out;
-    }).filter(Boolean);
-    const walls = this.walls.map(w => ({ id: w.id, type: w.type, x: w.x, y: w.y, hp: w.hp, maxHp: w.maxHp }));
-    const bullets = this.bullets.map(b => ({
-      id: b.id,
-      x: Math.round(b.x * 10) / 10,
-      y: Math.round(b.y * 10) / 10,
-      owner: b.owner,
-      // v0.3.0-pre14: `color` and `radius` come from the bullet's
-      // own field (set by makeBullet from AMMO_BULLET_COLORS /
-      // AMMO_BULLET_RADIUS). Fall back to ownerColor / BULLET_RADIUS
-      // for legacy shape bullets that don't carry an ammoType.
-      color: b.color || b.ownerColor,
-      radius: b.radius,
-      // v0.3.0-pre14: ammoType drives the client's bullet renderer
-      // (fill colour, inner core tint, radius). Null for legacy
-      // shape bullets.
-      ammoType: b.ammoType || null,
-      hp: b.hp, maxHp: b.maxHp,
-    }));
-    // Static (map) bricks — needed by client to draw damage cracks.
-    const staticBricks = [];
-    if (this.staticMap) {
-      const tiles = this.staticMap.tiles;
-      const bhp = this.staticMap.bhp;
-      for (let i = 0; i < tiles.length; i++) {
-        if (tiles[i] !== 1) continue;
-        const tx = i % TILES_X;
-        const ty = (i / TILES_X) | 0;
-        staticBricks.push({ tx, ty, hp: bhp[i], maxHp: BRICK_HP });
-      }
-    }
-    return {
-      op: OP.SNAPSHOT,
-      t: Date.now(),
-      serverStart: this.startedAt,
-      players,
-      items,
-      walls,
-      bullets,
-      staticBricks,
-      // Phase 4a: new building system (TZ v0.6 §6.1). Serialized
-      // additively alongside the legacy `walls` array — clients on
-      // v0.1 ignore the new field. Each entry is the wire shape from
-      // `serializeBuilding` (id, kind, layer, size, owner, gridX/Y, hp,
-      // hpMax, color, buildAt) with hp / hpMax as JSON strings per
-      // TZ §11.5.
-      //
-      // v0.3.0-pre22: legacy mirror of flat + volumetric. Kept for
-      // back-compat — old clients that only know the merged array
-      // still get a valid view. New `flatBuildings` / `volumetricBuildings`
-      // fields below are the source of truth.
-      buildings: snapshotBuildings(this),
-      // v0.3.0-pre22: layer-split arrays (L2 / L3). Additive on
-      // the wire. Pre22 clients ignore the new fields but still see
-      // the merged `buildings` above. New clients can choose to
-      // render layer-split (the L0 markers — spawn / key_flag — get
-      // drawn on the flat layer; walls/doors on the volumetric).
-      flatBuildings: snapshotFlatBuildings(this),
-      volumetricBuildings: snapshotVolumetricBuildings(this),
-      // Phase 8: worms on the map. Each entry is the wire shape from
-      // `snapshotWorms` in src/systems/worm_ai.js. Field set is purely
-      // additive — old clients ignore the array. PROTOCOL_VERSION stays
-      // 1.
-      worms: snapshotWorms(this),
-      // v0.3.0-pre20: recent broken-brick cells. Each entry is
-      // `{tx, ty, x, y, brokenAt}` (oldest first, trimmed to
-      // BROKEN_BRICK_MAX by `onBrokenBrick`). Builder bots read
-      // this to pick their next target; the client uses it to
-      // draw X markers on broken cells. Additive on the wire;
-      // pre20 clients ignore the new field. PROTOCOL_VERSION
-      // stays 1.
-      brokenBricks: (this.brokenBricks || []).slice(),
-      // v0.3.0-pre24: ghost-wall memory. Each entry is
-      // `{tx, ty, hp, hpMax, owner, builderTier, buildAt, kind}`
-      // for a wall that was built (and possibly destroyed). The
-      // ghost outlives the wall — builder bots restore from it
-      // via `Game.placeBuildingRestored`. Capped at GHOST_WALL_MAX
-      // (128) by `recordGhostWall` in src/systems/buildings.js.
-      // Additive on the wire — pre24 clients ignore the new field.
-      // PROTOCOL_VERSION stays 1.
-      ghostWalls: (this.ghostWalls || []).slice(),
-      stats: { ...this.stats },
-    };
+  // v0.6 "Interest management": per-player snapshot building. The
+  // server-side `buildSnapshot(player, opts)` now takes the LOCAL
+  // player as an argument and returns a frame where entities far
+  // from that player are replaced with a small `{id, x, y, size:null,
+  // minimal:true}` stub. The legacy call `buildSnapshot()` (no
+  // args) is preserved for back-compat (debug tools, the smoke
+  // test path) — it returns a snapshot with no interest filter
+  // applied (player=null, viewRadiusCells effectively infinite).
+  //
+  // The full filter logic lives in src/systems/interest.js.
+  // This method is a thin dispatcher; all the per-entity rules
+  // (in-radius / partial stub, special-case for self) live there.
+  buildSnapshot(player, opts) {
+    return buildSnapshotForPlayer(this, player || null, opts || {});
   }
 
   // ─── Event log (drained per snapshot) ──────────────────────────────

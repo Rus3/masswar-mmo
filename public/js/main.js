@@ -5,10 +5,16 @@ import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
-import { OP, EV, INPUT, BRANCH_TYPES } from './constants.js';
+import { OP, EV, INPUT, BRANCH_TYPES, BARREL_TIP_FACTOR, MUZZLE_GAP_PX } from './constants.js';
 import { getOrCreatePid, createReconnectController } from './reconnect.js';
 import { applyEventFx } from './event_fx.js';
 import { muzzleFlash } from './particle.js';
+// v0.6 "Web Worker for client prediction" — off-main-thread NPC
+// interpolation. The Host owns the Worker and a sync inline fallback
+// (used when `Worker` is unavailable, e.g. very old browsers or the
+// Node test harness). See public/js/workers/predictor.worker.js for
+// the protocol and public/js/workers/PredictorHost.js for the API.
+import { PredictorHost } from './workers/PredictorHost.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -90,6 +96,38 @@ state.getDisplayY = (p) => {
   const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
   return p._prev.y + (p.y - p._prev.y) * alpha;
 };
+
+// v0.6 "Web Worker for client prediction" — main-thread host +
+// NPC display cache. The Host owns the Worker (or runs inline if
+// the browser doesn't have one). The pump below fires every render
+// frame: it sends a batch of NPC items to the host, and on response
+// populates `state._npcDisplay` (Map<playerId, {x, y, at}>).
+//
+// The local player deliberately bypasses the cache — `getDisplayX/Y`
+// above stay the fast sync path for `state.me()`. This avoids any
+// round-trip lag on the tank you control. The cache is read by
+// `state.getNpcDisplayX/Y` (used by renderers that opt into the
+// off-main-thread path).
+const predictorHost = new PredictorHost({
+  workerUrl: '/js/workers/predictor.worker.js',
+  snapshotMs: SNAPSHOT_MS,
+});
+// Expose for diagnostics — the v0.6 perf gate reads this.
+state.predictorHost = predictorHost;
+// id → { x, y, at } — last prediction for each NPC player.
+state._npcDisplay = new Map();
+state._npcDisplayVersion = 0;
+// One-time diagnostic so a tester can see whether the Worker
+// actually took over. Silent in production (the host itself stays
+// quiet on success).
+if (typeof window !== 'undefined') {
+  Promise.resolve().then(() => {
+    const s = predictorHost.stats();
+    // eslint-disable-next-line no-console
+    console.info(`[v0.6] prediction ${s.fallback ? 'inline-fallback' : 'Worker'}` +
+      ` (snapshotMs=${(1000/15).toFixed(2)})`);
+  });
+}
 
 const input = new Input(canvas, { onToggle: () => sendInputNow(), onAmmo: () => sendInputNow() });
 const net = new Net();
@@ -176,6 +214,7 @@ net.on('welcome', (msg) => {
 });
 
 net.on('snapshot', (msg) => {
+  const _snapT0 = performance.now();
   state.stats = msg.stats;
   state.players.clear();
   const now = performance.now();
@@ -254,6 +293,12 @@ net.on('snapshot', (msg) => {
       try { localStorage.setItem('masswar:corner', String(me.chosenCorner)); } catch {}
     }
   }
+  // v0.6 perf: record snapshot processing time so the overlay
+  // can see whether binary decode + state mutation is eating
+  // the frame budget.
+  if (PERF) {
+    PERF.parts.snap = performance.now() - _snapT0;
+  }
 });
 
 net.on('event', (msg) => {
@@ -329,12 +374,21 @@ function inputLoop() {
       const now = performance.now() / 1000;
       if (now - _lastMuzzleAt >= MUZZLE_FLASH_MIN_INTERVAL) {
         _lastMuzzleAt = now;
-        // Muzzle position: just past the FRONT EDGE of the tank, not
-        // 18 px from the center (which was inside the 32-px-halfSize
-        // body for a scout). halfSize = (size * GRID) / 2 from the
-        // server snapshot, +6 for the visual offset past the edge.
+        // Muzzle position: at the actual visible BARREL TIP, not just
+        // past the hull edge. The barrel in public/js/tank.js is drawn
+        //   ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5)
+        // (starts at r*0.5 from centre, length r*1.05), so the tip is at
+        //   r * (0.5 + 1.05) = r * BARREL_TIP_FACTOR
+        // from the tank centre. The legacy `halfSize + 6` formula put
+        // the muzzle ~11 px inside the visible barrel for a scout
+        // (r = 32 → tip = 49.6 vs muzzleR = 38). MUZZLE_GAP_PX adds a
+        // tiny visual offset so the flash centre sits a couple of
+        // pixels in front of the barrel — reads as "just fired".
+        // v0.3.1-pre2: BARREL_TIP_FACTOR and MUZZLE_GAP_PX mirrored from
+        // src/constants.js; server bullet spawn uses the same values
+        // so the flash and the bullet come out of the same world coord.
         const halfSize = ((me.size || 2) * 32) / 2;
-        const muzzleR = halfSize + 6;
+        const muzzleR = halfSize * BARREL_TIP_FACTOR + MUZZLE_GAP_PX;
         muzzleFlash(me.x + Math.cos(me.turret) * muzzleR, me.y + Math.sin(me.turret) * muzzleR, me.turret);
       }
     }
@@ -411,8 +465,165 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ─── Render loop ────────────────────────────────────────────────────
+// v0.6 prediction pump. Fires every render frame. Builds a batch
+// of every non-local player and posts it to the predictor host.
+// The host's supersede-cancel logic keeps at most one in-flight
+// batch; the response updates `state._npcDisplay` for the next
+// render to read.
+//
+// This function is called BEFORE `renderer.draw()` so the cache
+// is at most one frame stale — the render code reads
+// `state.getNpcDisplayX/Y` and falls back to inline math on a
+// cache miss.
+let _predictorInFlight = false;
+function pumpPredictor() {
+  // Skip if a batch is already on the wire (the host will
+  // supersede it). Skip if there are no NPCs. The local player
+  // (`state.me()`) is intentionally excluded — its position is
+  // served by the sync `getDisplayX/Y` to avoid round-trip lag.
+  if (_predictorInFlight) return;
+  const me = state.me();
+  if (!state.lastSnapshotAt) return;   // no snapshot yet, nothing to lerp
+  const items = [];
+  const ids = [];
+  const now = performance.now();
+  for (const p of state.players.values()) {
+    if (p === me) continue;
+    if (!p._prev || p._prev._initial) continue;  // brand-new NPC, no prev yet
+    if (typeof p.x !== 'number' || typeof p.y !== 'number') continue;
+    if (typeof p._prev.x !== 'number' || typeof p._prev.y !== 'number') continue;
+    items.push({
+      prevX: p._prev.x, prevY: p._prev.y,
+      currX: p.x, currY: p.y,
+      snapshotAt: state.lastSnapshotAt,
+      now,
+    });
+    ids.push(p.id);
+  }
+  if (items.length === 0) {
+    // Nothing to do; clear the cache so renderers fall back to
+    // inline math (which is fine for a single player too).
+    if (state._npcDisplay.size > 0) {
+      state._npcDisplay.clear();
+      state._npcDisplayVersion++;
+    }
+    return;
+  }
+  _predictorInFlight = true;
+  // Snapshot the current id set so the response handler can drop
+  // stale entries (players that left between batch and response).
+  const batchedIds = new Set(ids);
+  predictorHost.batchPredict(items).then((results) => {
+    _predictorInFlight = false;
+    if (!results || results.length !== ids.length) return;
+    // Drop entries for players that are no longer in the set.
+    for (const cachedId of state._npcDisplay.keys()) {
+      if (!batchedIds.has(cachedId)) state._npcDisplay.delete(cachedId);
+    }
+    for (let i = 0; i < ids.length; i++) {
+      const r = results[i];
+      if (r && isFinite(r.x) && isFinite(r.y)) {
+        state._npcDisplay.set(ids[i], { x: r.x, y: r.y, at: performance.now() });
+      }
+    }
+    state._npcDisplayVersion++;
+  }).catch((err) => {
+    _predictorInFlight = false;
+    // The host's promise shouldn't reject on the render path
+    // (timeouts and Worker errors are auto-resolved to sync
+    // fallback). If it does, log and move on.
+    // eslint-disable-next-line no-console
+    try { console.warn('[v0.6] predictor batch failed:', err && err.message); } catch {}
+  });
+}
+
+// NPC-position cache read. Renderers that want to offload the
+// per-frame lerp to the Worker call this for non-local players;
+// they get {x, y} from the cache or fall back to the inline
+// `getDisplayX/Y` on a miss (which is the same arithmetic, just
+// on the main thread). The local player should always use
+// `getDisplayX/Y` directly to avoid any round-trip latency.
+state.getNpcDisplayX = (p) => {
+  if (!p) return 0;
+  const c = state._npcDisplay.get(p.id);
+  return c ? c.x : state.getDisplayX(p);
+};
+state.getNpcDisplayY = (p) => {
+  if (!p) return 0;
+  const c = state._npcDisplay.get(p.id);
+  return c ? c.y : state.getDisplayY(p);
+};
+
+// ─── v0.6 perf-overlay (debug only; off unless ?debug=1) ─────────────
+// Sliding-window FPS + per-render-pass ms breakdown so we can see
+// which subsystem is the bottleneck (world, walls, tanks, bullets,
+// worms, particles, build preview). Disabled by default to keep
+// the prod bundle clean.
+const PERF = (() => {
+  if (typeof location === 'undefined') return null;
+  const params = new URLSearchParams(location.search);
+  if (params.get('debug') !== '1') return null;
+  const el = document.createElement('div');
+  el.id = 'perf-overlay';
+  el.style.cssText = 'position:fixed;top:8px;left:8px;background:rgba(0,0,0,0.78);color:#0f0;font:11px/1.3 monospace;padding:6px 8px;z-index:9999;pointer-events:none;white-space:pre;border-radius:4px;border:1px solid #333;min-width:380px';
+  (document.body || document.documentElement).appendChild(el);
+  const samples = [];
+  let lastT = performance.now();
+  const parts = { snap: 0, render: 0, predict: 0, idle: 0 };
+  // Detailed per-render-pass buckets (filled by renderer.lastDraw)
+  const subKeys = ['world','staticBricks','walls','mines','buildings','items','tanks','bullets','worms','dmgFloats','particles','buildPreview','bg'];
+  function frame(p) {
+    const now = performance.now();
+    const dt = now - lastT;
+    lastT = now;
+    samples.push({ dt, parts: p });
+    if (samples.length > 90) samples.shift();
+    if (samples.length % 15 === 0) {
+      const fps = 1000 / (samples.reduce((s, x) => s + x.dt, 0) / samples.length);
+      const avg = (k) => samples.reduce((s, x) => s + (x.parts[k] || 0), 0) / samples.length;
+      const max = (k) => samples.reduce((m, x) => Math.max(m, x.parts[k] || 0), 0);
+      // Sub-bucket breakdown (mean over window, only show non-trivial)
+      const subs = subKeys
+        .map(k => [k, samples.reduce((s, x) => s + (x.parts.sub?.[k] || 0), 0) / samples.length])
+        .filter(([, v]) => v > 0.1)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([k, v]) => `${k} ${v.toFixed(1)}`)
+        .join('  ');
+      el.textContent =
+        `FPS ${fps.toFixed(1)}  budget ${(1000/60).toFixed(1)}ms/frame\n` +
+        `  render: ${avg('render').toFixed(2)}ms (max ${max('render').toFixed(1)})\n` +
+        `  snap  : ${avg('snap').toFixed(2)}ms (max ${max('snap').toFixed(1)})\n` +
+        `  pred  : ${avg('predict').toFixed(2)}ms (max ${max('predict').toFixed(1)})\n` +
+        `  idle  : ${avg('idle').toFixed(2)}ms (RAF gap)\n` +
+        `  sub: ${subs}`;
+    }
+  }
+  return { frame, parts };
+})();
+
 function renderLoop() {
+  const t0 = performance.now();
+  pumpPredictor();
+  const t1 = performance.now();
   renderer.draw();
+  const t2 = performance.now();
+  if (PERF) {
+    // Compose a flat snapshot of the per-pass deltas for this frame.
+    const sub = {};
+    if (renderer.lastDraw) {
+      for (const k of Object.keys(renderer.lastDraw)) {
+        if (k !== 'total' && k !== '_last') sub[k] = renderer.lastDraw[k];
+      }
+    }
+    PERF.frame({
+      render: renderer.lastDraw?.total ?? (t2 - t1),
+      predict: t1 - t0,
+      snap: PERF.parts.snap,
+      idle: 0,
+      sub,
+    });
+  }
   requestAnimationFrame(renderLoop);
 }
 requestAnimationFrame(renderLoop);

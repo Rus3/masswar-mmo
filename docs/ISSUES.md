@@ -2,8 +2,8 @@
 
 > **Source**: автоматический bug-hunter (`masswar-dev` cron, every 6h), manual reports, live-тесты, user-directives.
 > **Format**: `BUG-YYYY-MM-DD-NN` / `REQ-YYYY-MM-DD-NN` (NN инкрементируется за день по всем категориям).
-> **Updated**: 2026-09-06 08:25 PKT (initial seed, snap 48).
-> **Project state**: v0.3.0 RELEASED (tag `v0.3.0` on `55abc06`, commit `bea823e` от 2026-09-06 07:59 PKT).
+> **Updated**: 2026-09-09 06:55 PKT (snap 50).
+> **Project state**: v0.3.0 RELEASED (tag `v0.3.0` on commit `bea823e` от 2026-09-06 07:59 PKT), идёт работа по post-release полишингу. v0.3.1-pre1 (housekeeping от Claude Code cron), v0.3.1-pre2 (muzzle fix, см. архив).
 
 ## Статусы
 
@@ -142,7 +142,22 @@
 
 > Сюда переносятся закрытые issues с указанием коммита.
 
-_(empty — начнёт заполняться когда первые issues закроются)_
+### BUG-2026-09-09-01: мюзл-вспышка рисуется далеко от танка и движется быстрее него [severity: P1] [status: FIXED]
+- **Discovered**: 2026-09-09 06:46 PKT (user-directive)
+- **Component**: `public/js/particle.js#drawParticles` (отсутствовал camera param), `public/js/main.js#inputLoop` (формула `halfSize + 6`), `src/game.js#tryFire` (формула `halfSize + 4`).
+- **Symptom**: «Анимация выстрелов всё ещё где-то далеко от танка рисуется. Движется быстрее танка. Масштабирование не то, может, или ещё что».
+- **Root cause** (два связанных дефекта):
+  1. `drawParticles(ctx, dt)` рисовал каждую частицу в **абсолютных world-coord**, тогда как все остальные draw-функции вычитали `camera.x / camera.y`. Канвас был `ctx.scale(worldScale)` без `ctx.translate(-camera.x, -camera.y)`. Плюс камера lerp с `k=0.15` (см. `public/js/camera.js#follow`) — отставание камеры от танка визуально «уносило» вспышку вперёд быстрее, чем сам танк двигался. v0.3.0-pre18 починил только попадание в `scale`-блок, camera-offset остался пропущен.
+  2. Формула мюзла `halfSize + N` не учитывала реальную длину ствола: `tank.js#drawTanks` рисует `ctx.fillRect(r * 0.5, -2.5, r * 1.05, 5)` → конец ствола = `r * 1.55` от центра, а вспышка и пуля спавнились на `r + 6` и `r + 4` соответственно — на ~11 px (scout) внутри ствола.
+- **Fix** (v0.3.1-pre2):
+  - `public/js/particle.js#drawParticles` теперь принимает `camera` и вычитает `camera.x / camera.y` из world-coord каждой частицы. Back-compat: `null`-камера = `{x:0, y:0}`.
+  - `public/js/render.js`: call site обновлён `drawParticles(ctx, this.camera, dt)`.
+  - `src/constants.js` + `public/js/constants.js`: добавлены общие `BARREL_TIP_FACTOR = 1.55` и `MUZZLE_GAP_PX = 2`. Сервер (`src/game.js#tryFire`) и клиент (`public/js/main.js#inputLoop`) используют одну формулу `halfSize * 1.55 + 2`. Пуля и вспышка вылетают из одной world-точки — на конце ствола.
+  - `tests/muzzle_position.js` (NEW, 17 cases): 4 кейса — per-tier мюзл math, drawParticles с camera, null-camera back-compat, client+server consistency.
+- **Suspect commit**: bug существовал с v0.3.0-pre14 (введён `worldScale=0.5`) и v0.3.0-pre18 (частичный fix), полностью закрыт в v0.3.1-pre2.
+- **Fix commit**: tagged `v0.3.1-pre2` (annotated).
+- **Regression test**: `node tests/muzzle_position.js` — все 17 assertions PASS.
+- **Bonus**: попутно починены ВСЕ остальные частицы (`explosion`, `blood`, `pickupBurst`, `spawnParticles` — все спавнятся в world-coord) — взрывы, кровь, искры от попадания в стену теперь тоже рисуются в правильном месте.
 
 ---
 
