@@ -83,6 +83,15 @@ export function applyEventFx(state, ev) {
         // when the local player is anywhere on screen as a baseline
         // UX cue. Cheaper than per-bullet audio gating.
         audio.playHit();
+        // v0.3.0-pre27: wall-hit FLASH. Push to state.wallHitFlashes
+        // so the world renderer draws a fading white disc at (x, y)
+        // for ~150 ms. The disc is centred on the cell (impact point)
+        // and is independent of the static / volumetric wall layer —
+        // it just shows the impact happened, with a temporal cue the
+        // player can read even when sparks overlap.
+        if (state.wallHitFlashes) {
+          state.wallHitFlashes.push({ x: ev.x, y: ev.y, t: performance.now() });
+        }
       }
     }
   } else if (ev.t === EV.BUILDING_DAMAGE) {

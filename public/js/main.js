@@ -57,6 +57,15 @@ const state = {
   // brick X-marker overlay in world.js to show the player where
   // the builder bots are headed.
   brokenBricks: [],
+  // v0.3.0-pre27: transient wall-hit flash. Pushed by event_fx on
+  // every EV.DAMAGE (kind: 'wall'|'static'|'mine'). Each entry is
+  // `{x, y, t: performance.now()}` — the world renderer reads this
+  // and draws a fading white disc at (x, y) for ~150 ms after the
+  // hit. The list is culled in drawWorld (entries older than
+  // WALL_HIT_FLASH_MS are dropped) so it stays tiny in steady state.
+  // Cheap: ~10 entries max even in heavy combat, since the cull
+  // runs every frame.
+  wallHitFlashes: [],
   // v0.3.0-pre24: ghost-wall memory. Filled by the snapshot handler
   // (additive on the wire). Each entry is
   // `{tx, ty, hp, hpMax, owner, builderTier, buildAt}` for a cell
@@ -240,6 +249,21 @@ net.on('snapshot', (msg) => {
   state.lastSnapshotAt = now;
   state.items = msg.items;
   state.walls = msg.walls;
+  // v0.3.0-pre27: stash the previous (x, y) of each bullet on the
+  // NEW bullet object so drawBullets can paint a motion trail from
+  // (prevX, prevY) to (x, y). Bullets move fast (200-300 px/s); a
+  // 15 Hz snapshot leaves a 16-20 px gap between successive positions,
+  // which the trail fills. New bullets (not in the old list) get
+  // _prevX/_prevY = current x/y so the first frame draws a zero-
+  // length trail (no smear, just the bullet).
+  const oldBullets = state.bullets;
+  const oldBulletById = new Map();
+  for (const ob of oldBullets) oldBulletById.set(ob.id, ob);
+  for (const nb of msg.bullets) {
+    const ob = oldBulletById.get(nb.id);
+    if (ob) { nb._prevX = ob.x; nb._prevY = ob.y; }
+    else    { nb._prevX = nb.x;  nb._prevY = nb.y; }
+  }
   state.bullets = msg.bullets;
   state.staticBricks = msg.staticBricks || [];
   // Phase 8: worms array (additive — old clients ignore the field).

@@ -348,6 +348,48 @@ export function drawWorld(ctx, camera, state) {
       srcX - camera.x, srcY - camera.y, srcW, srcH
     );
   }
+  // v0.3.0-pre27: wall-hit flash. EV.DAMAGE (kind: 'wall') pushes
+  // a {x, y, t} into state.wallHitFlashes in event_fx.js. We draw a
+  // fading white disc at each (x, y) for ~150 ms after the hit, so
+  // the player can see «попадание по стене» as a flash on the wall
+  // itself, not just as a spark at the impact point (sparks die
+  // fast on weak GPUs and the disc is a more durable cue). The
+  // radius is 1.0 tile (32 world units, 16 px screen at 0.5x) so
+  // the flash covers the cell the brick occupies. Culled to the
+  // visible viewport; entries older than WALL_HIT_FLASH_MS are
+  // dropped in-place so the list stays tiny in steady state.
+  const flashes = state.wallHitFlashes;
+  if (flashes && flashes.length > 0) {
+    const WALL_HIT_FLASH_MS = 150;
+    const now = performance.now();
+    let writeIdx = 0;
+    for (let i = 0; i < flashes.length; i++) {
+      const f = flashes[i];
+      const age = now - f.t;
+      if (age >= WALL_HIT_FLASH_MS) continue;  // cull
+      // Keep this entry (in-place compact).
+      if (writeIdx !== i) flashes[writeIdx] = f;
+      writeIdx++;
+      const sx = f.x - camera.x;
+      const sy = f.y - camera.y;
+      if (sx < -40 || sy < -40 || sx > camera.viewW + 40 || sy > camera.viewH + 40) continue;
+      // Linear fade: 1.0 at t=0, 0.0 at t=WALL_HIT_FLASH_MS.
+      const k = 1 - age / WALL_HIT_FLASH_MS;
+      const r = 32;  // 1 tile radius
+      // Halo: warm yellow, low alpha, big.
+      ctx.fillStyle = `rgba(255, 235, 59, ${0.35 * k})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      // Core: bright white, sharp falloff.
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.85 * k})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Trim the trailing stale entries.
+    if (writeIdx < flashes.length) flashes.length = writeIdx;
+  }
   // v0.3.0-pre20: broken-brick X markers. Each entry in
   // `state.brokenBricks` is `{tx, ty, x, y, brokenAt}` — a static-
   // map cell that was destroyed. We draw a small red X at the cell
