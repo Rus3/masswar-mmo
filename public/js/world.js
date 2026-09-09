@@ -206,171 +206,147 @@ const TILE_COLORS = {
   5: '#d2b48c',      // v0.3.0-pre14: sand (in-map cells converted to sand by the seed-42 layer)
 };
 
-export function drawWorld(ctx, camera, state) {
-  const m = getMap(state.worldSeed || 42);
-  const minTx = Math.max(0, Math.floor(camera.x / TILE) - 1);
-  const maxTx = Math.min(m.tilesX - 1, Math.ceil((camera.x + camera.viewW) / TILE) + 1);
-  const minTy = Math.max(0, Math.floor(camera.y / TILE) - 1);
-  const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
-  // v0.3.0-pre19: sand-tan background fill BEFORE the main tile loop.
-  // Covers the OOB region (anywhere outside the hard-ground zone) with
-  // the same sand tan as the in-map tile-5 cells, so the entire viewport
-  // is a single seamless sand colour underneath the overdraw of bricks /
-  // steel / water / trees / hard ground. The main renderer ALSO pre-
-  // fills the screen with this same hex in public/js/render.js#draw
-  // (outside the worldScale block, so it covers the full screen even
-  // at 0.5× zoom); the fill here is a defense-in-depth that keeps
-  // drawWorld consistent when called standalone (no pre-fill).
-  ctx.fillStyle = '#d2b48c';
-  ctx.fillRect(0, 0, camera.viewW, camera.viewH);
-  // v0.3.0-pre13 user-feedback: «взаимодействие стен и пуль поправь.
-  // стены должны повреждаться и разрушаться визуально. пули сквозь
-  // стены пролетать не должны». The local map is built from seed and
-  // doesn't know about server-side tile destruction. Build a Set of
-  // server-authoritative alive-brick keys from state.staticBricks and
-  // SKIP the local-map draw for any brick that's not in the set
-  // (i.e. was destroyed by the server). Pre-snapshot fallback: if
-  // state.staticBricks hasn't arrived yet, draw everything (initial
-  // render is OK to be "pre-destruction" — the first snapshot will
-  // reconcile).
-  const aliveBricks = state.staticBricks && state.staticBricks.length > 0
-    ? new Set(state.staticBricks.map(b => b.tx + ',' + b.ty))
-    : null;
-  for (let ty = minTy; ty <= maxTy; ty++) {
-    for (let tx = minTx; tx <= maxTx; tx++) {
+// v0.3.0-pre27: pre-rendered static-map canvas cache. drawWorld used
+// to iterate ~836 visible tiles per frame calling ctx.fillRect for
+// each, plus per-tile detail paths for brick/steel/water/tree/sand.
+// The user feedback «рендеринг все еще дерганый» pointed at exactly
+// this loop. The fix: pre-render the entire static map (WORLD_W ×
+// WORLD_H px = 4000×3000 = 12 MP) into an offscreen canvas ONCE per
+// seed, then on every frame blit the visible viewport with a single
+// drawImage() call. The pre-render includes ground, brick (base +
+// outline + center cross), steel, water, tree, sand, and the 4 corner
+// base perimeters + flags. Dynamic overlays (damage cracks, broken-
+// brick X, ghost-wall dot) are drawn AFTER the blit so they stay
+// correct. Dead bricks (no longer in state.staticBricks) are re-
+// painted to TILE_COLORS[0] (hard ground) in drawStaticBricks,
+// preserving the v0.3.0-pre27 invariant «под уничтоженной стеной —
+// hard ground, не песок». The cache is keyed on the staticMap object
+// (WeakMap) — when buildLocalMap returns a new map (new seed, or
+// island reset), the old cache entry is GC'd automatically.
+const staticMapCache = new WeakMap();
+
+function getStaticMapCanvas(m) {
+  const cached = staticMapCache.get(m);
+  if (cached) return cached;
+  const cv = document.createElement('canvas');
+  cv.width = m.tilesX * TILE;
+  cv.height = m.tilesY * TILE;
+  const cctx = cv.getContext('2d');
+  // Pre-fill: saddle-brown hard ground as the base, then overlay
+  // tile-specific fills. tile=0 cells are already saddle brown so we
+  // skip them in the main loop (they'd re-fill the same colour).
+  cctx.fillStyle = TILE_COLORS[0];
+  cctx.fillRect(0, 0, cv.width, cv.height);
+  for (let ty = 0; ty < m.tilesY; ty++) {
+    for (let tx = 0; tx < m.tilesX; tx++) {
       const t = m.tiles[ty * m.tilesX + tx];
-      // v0.3.0-pre14: tile 0 is now drawn as hard-ground texture
-      // (was skipped — dark gray background showed through). The
-      // explicit `if (!t) continue;` is gone; we let the colour map
-      // decide (TILE_COLORS[0] = '#8B4513').
-      // Skip destroyed static bricks — they were tile=1 in the local
-      // map (built from seed) but the server has marked them tile=0
-      // (no longer in state.staticBricks). Without this skip, the
-      // client keeps showing the wall even after it's been shot away.
-      // v0.3.0-pre27: render the destroyed cell as HARD GROUND
-      // (TILE_COLORS[0] = saddle brown), not as the pre-fill sand-tan
-      // background. The user request «при уничтожении стены под ней
-      // не может оказаться песок никак» — a wall, once destroyed,
-      // reveals the floor underneath; the floor is hard ground (tile=0),
-      // never sand. A naïve `continue` would let the OOB sand-tan
-      // pre-fill show through, which is exactly the "песок под
-      // уничтоженной стеной" the user complained about.
-      if (t === 1 && aliveBricks && !aliveBricks.has(tx + ',' + ty)) {
-        const sx2 = tx * TILE - camera.x;
-        const sy2 = ty * TILE - camera.y;
-        ctx.fillStyle = TILE_COLORS[0];  // hard-ground saddle brown
-        ctx.fillRect(sx2, sy2, TILE, TILE);
-        continue;
-      }
+      if (t === 0) continue;
       const color = TILE_COLORS[t];
       if (!color) continue;
-      const sx = tx * TILE - camera.x;
-      const sy = ty * TILE - camera.y;
-      ctx.fillStyle = color;
-      ctx.fillRect(sx, sy, TILE, TILE);
-      // tile-specific detail
-      if (t === 0) {
-        // v0.3.0-pre14: hard-ground solid saddle brown. The previous
-        // diagonal hatch was removed because at 0.5x world scale the
-        // 1px lines became sub-pixel-width and anti-aliased differently
-        // every frame as the camera lerped — producing visible strobing
-        // (photosensitive-epilepsy hazard). A solid fill is faster AND
-        // safer; the visual difference between tile 0 and sand 5 is
-        // still clear (dark brown vs tan).
-      } else if (t === 1) {
-        // brick detail
-        ctx.strokeStyle = '#6b3a1f';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy + TILE / 2); ctx.lineTo(sx + TILE, sy + TILE / 2);
-        ctx.moveTo(sx + TILE / 2, sy); ctx.lineTo(sx + TILE / 2, sy + TILE / 2);
-        ctx.stroke();
+      const sx = tx * TILE;
+      const sy = ty * TILE;
+      cctx.fillStyle = color;
+      cctx.fillRect(sx, sy, TILE, TILE);
+      if (t === 1) {
+        cctx.strokeStyle = '#6b3a1f';
+        cctx.lineWidth = 1;
+        cctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
+        cctx.beginPath();
+        cctx.moveTo(sx, sy + TILE / 2); cctx.lineTo(sx + TILE, sy + TILE / 2);
+        cctx.moveTo(sx + TILE / 2, sy); cctx.lineTo(sx + TILE / 2, sy + TILE / 2);
+        cctx.stroke();
       } else if (t === 2) {
-        // steel cross
-        ctx.strokeStyle = '#888';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx + 4, sy + 4); ctx.lineTo(sx + TILE - 4, sy + TILE - 4);
-        ctx.moveTo(sx + TILE - 4, sy + 4); ctx.lineTo(sx + 4, sy + TILE - 4);
-        ctx.stroke();
+        cctx.strokeStyle = '#888';
+        cctx.lineWidth = 1;
+        cctx.beginPath();
+        cctx.moveTo(sx + 4, sy + 4); cctx.lineTo(sx + TILE - 4, sy + TILE - 4);
+        cctx.moveTo(sx + TILE - 4, sy + 4); cctx.lineTo(sx + 4, sy + TILE - 4);
+        cctx.stroke();
       } else if (t === 3) {
-        // water ripple
-        ctx.fillStyle = 'rgba(255,255,255,0.18)';
-        ctx.fillRect(sx, sy, TILE, 4);
+        cctx.fillStyle = 'rgba(255,255,255,0.18)';
+        cctx.fillRect(sx, sy, TILE, 4);
       } else if (t === 4) {
-        // tree: bush cluster
-        ctx.fillStyle = '#388e3c';
-        ctx.beginPath();
-        ctx.arc(sx + 8, sy + 12, 7, 0, Math.PI * 2);
-        ctx.arc(sx + 22, sy + 14, 8, 0, Math.PI * 2);
-        ctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
-        ctx.fill();
+        cctx.fillStyle = '#388e3c';
+        cctx.beginPath();
+        cctx.arc(sx + 8, sy + 12, 7, 0, Math.PI * 2);
+        cctx.arc(sx + 22, sy + 14, 8, 0, Math.PI * 2);
+        cctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
+        cctx.fill();
       } else if (t === 5) {
-        // v0.3.0-pre19: sand dunes. Diagonal ripple lines + sand-grain
-        // dots, tied to WORLD coordinates (tx, ty) — not the camera-
-        // shifted (sx, sy) — so when the camera lerps, the lines stay
-        // glued to the world and the tank's motion reads as the tank
-        // travelling over the dunes (instead of the pattern sliding
-        // under a static tank). The deterministic per-tile seed
-        // (tx * 31 + ty * 17) keeps the pattern stable across redraws.
+        // sand dunes — pattern tied to WORLD coords (tx, ty), so the
+        // blit preserves the «tank travels over dunes» feel.
         const seed = (tx * 31 + ty * 17) & 0xff;
-        // 3 diagonal ripple lines.
-        ctx.strokeStyle = 'rgba(150, 100, 50, 0.18)';
-        ctx.lineWidth = 1;
+        cctx.strokeStyle = 'rgba(150, 100, 50, 0.18)';
+        cctx.lineWidth = 1;
         for (let i = 0; i < 3; i++) {
           const yOff = ((i * 10 + (seed & 0x7)) % TILE) | 0;
           const xOff = (((seed >> i) & 0x3)) | 0;
-          const x0 = tx * TILE + xOff - camera.x;
-          const y0 = ty * TILE + yOff - camera.y;
-          ctx.beginPath();
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(x0 + 12, y0 - 4);
-          ctx.stroke();
+          const x0 = tx * TILE + xOff;
+          const y0 = ty * TILE + yOff;
+          cctx.beginPath();
+          cctx.moveTo(x0, y0);
+          cctx.lineTo(x0 + 12, y0 - 4);
+          cctx.stroke();
         }
-        // 3 sand-grain dots at deterministic offsets.
-        ctx.fillStyle = 'rgba(120, 80, 40, 0.30)';
+        cctx.fillStyle = 'rgba(120, 80, 40, 0.30)';
         for (let i = 0; i < 3; i++) {
-          const px = tx * TILE + ((seed >> (i * 3)) & 0x1f) - camera.x;
-          const py = ty * TILE + ((seed >> (i * 3 + 5)) & 0x1f) - camera.y;
-          ctx.fillRect(px, py, 1, 1);
+          const px = tx * TILE + ((seed >> (i * 3)) & 0x1f);
+          const py = ty * TILE + ((seed >> (i * 3 + 5)) & 0x1f);
+          cctx.fillRect(px, py, 1, 1);
         }
       }
     }
   }
-  // bases
-  // v0.6: colour the base perimeter bricks in the corner's colour so
-  // the player can tell which corner is theirs at a glance. The base
-  // footprint is 12×12 tiles; only the 12×4 border cells (perimeter)
-  // are brick — those get overdrawn in the corner's colour. The
-  // interior (10×10) was forced to tile=0 in buildLocalMap, so
-  // drawing the corner colour over the perimeter is purely additive.
+  // 4 corner base perimeters + flags. Static map feature, painted
+  // once in the pre-render so we don't touch them every frame.
   for (const b of m.bases) {
-    const sx = b.x - camera.x;
-    const sy = b.y - camera.y;
-    if (sx + b.w < 0 || sy + b.h < 0 || sx > camera.viewW || sy > camera.viewH) continue;
     if (b.color) {
-      ctx.fillStyle = b.color;
-      // top row + bottom row (full width)
-      ctx.fillRect(sx, sy, b.w, TILE);
-      ctx.fillRect(sx, sy + b.h - TILE, b.w, TILE);
-      // left col + right col (between the top/bottom rows)
-      ctx.fillRect(sx, sy + TILE, TILE, b.h - 2 * TILE);
-      ctx.fillRect(sx + b.w - TILE, sy + TILE, TILE, b.h - 2 * TILE);
+      cctx.fillStyle = b.color;
+      cctx.fillRect(b.x, b.y, b.w, TILE);
+      cctx.fillRect(b.x, b.y + b.h - TILE, b.w, TILE);
+      cctx.fillRect(b.x, b.y + TILE, TILE, b.h - 2 * TILE);
+      cctx.fillRect(b.x + b.w - TILE, b.y + TILE, TILE, b.h - 2 * TILE);
     }
-    // base outline
-    ctx.strokeStyle = '#ffeb3b';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(sx, sy, b.w, b.h);
-    // flag
-    ctx.fillStyle = b.color || '#ff5252';
-    ctx.beginPath();
-    ctx.moveTo(sx + b.w/2, sy + b.h/2 - 12);
-    ctx.lineTo(sx + b.w/2 + 14, sy + b.h/2 - 6);
-    ctx.lineTo(sx + b.w/2, sy + b.h/2);
-    ctx.fill();
-    ctx.fillStyle = '#5d4037';
-    ctx.fillRect(sx + b.w/2 - 1, sy + b.h/2 - 12, 2, 24);
+    cctx.strokeStyle = '#ffeb3b';
+    cctx.lineWidth = 2;
+    cctx.strokeRect(b.x, b.y, b.w, b.h);
+    cctx.fillStyle = b.color || '#ff5252';
+    cctx.beginPath();
+    cctx.moveTo(b.x + b.w/2, b.y + b.h/2 - 12);
+    cctx.lineTo(b.x + b.w/2 + 14, b.y + b.h/2 - 6);
+    cctx.lineTo(b.x + b.w/2, b.y + b.h/2);
+    cctx.fill();
+    cctx.fillStyle = '#5d4037';
+    cctx.fillRect(b.x + b.w/2 - 1, b.y + b.h/2 - 12, 2, 24);
+  }
+  staticMapCache.set(m, cv);
+  return cv;
+}
+
+export function drawWorld(ctx, camera, state) {
+  const m = getMap(state.worldSeed || 42);
+  // v0.3.0-pre27: blit the pre-rendered static map. One drawImage
+  // replaces the ~836-tile (38×22 viewport at 0.5× scale) per-frame
+  // fillRect loop. Source rect: camera viewport in world coords;
+  // dest rect: same shape at (0,0). camera.x/y are world coords
+  // (top-left of the visible area in world units).
+  const staticCv = getStaticMapCanvas(m);
+  // Clamp the source rect to the actual world bounds so the camera
+  // doesn't try to read off the pre-rendered canvas. drawImage
+  // silently stretches OOB pixels — clamping keeps the blit
+  // geometrically honest. The OOB margin (camera outside world
+  // bounds) is covered by the renderer's pre-fill sand-tan in
+  // render.js#draw (outside the worldScale block).
+  let srcX = Math.max(0, camera.x);
+  let srcY = Math.max(0, camera.y);
+  const srcW = Math.min(staticCv.width, camera.x + camera.viewW) - srcX;
+  const srcH = Math.min(staticCv.height, camera.y + camera.viewH) - srcY;
+  if (srcW > 0 && srcH > 0) {
+    ctx.drawImage(
+      staticCv,
+      srcX, srcY, srcW, srcH,
+      srcX - camera.x, srcY - camera.y, srcW, srcH
+    );
   }
   // v0.3.0-pre20: broken-brick X markers. Each entry in
   // `state.brokenBricks` is `{tx, ty, x, y, brokenAt}` — a static-
@@ -428,9 +404,47 @@ export function drawWorld(ctx, camera, state) {
 // At 0.5x world scale the previous full-redraw was visible as a
 // stutter on weak GPUs; this brings the per-frame brick work to
 // near-zero in the common case.
+// v0.3.0-pre27 (pre-render refactor): drawWorld no longer iterates
+// per-tile to skip dead bricks; the pre-rendered canvas paints every
+// brick as alive. drawStaticBricks now also repaints destroyed
+// bricks to TILE_COLORS[0] (saddle brown hard ground) so the
+// «под уничтоженной стеной — hard ground, не песок» invariant holds.
+// Pre-snapshot fallback: if state.staticBricks hasn't arrived yet,
+// the local pre-render shows the wall as alive (initial render OK to
+// be "pre-destruction" — the first snapshot will reconcile via the
+// dead-brick repaint below).
 export function drawStaticBricks(ctx, camera, state) {
   const bricks = state.staticBricks;
   if (!bricks || !bricks.length) return;
+  // v0.3.0-pre27: build alive-brick set ONCE per frame (was rebuilt
+  // inside drawWorld). Reused both to detect dead bricks (cells in
+  // the pre-render but not in state.staticBricks) and to skip
+  // undamaged alive bricks (the perf win from pre14).
+  const alive = new Set();
+  for (let i = 0; i < bricks.length; i++) alive.add(bricks[i].tx + ',' + bricks[i].ty);
+  const m = getMap(state.worldSeed || 42);
+  // v0.3.0-pre27: dead-brick pass. For every brick cell in the local
+  // map that's NOT in state.staticBricks, repaint it as hard ground.
+  // This is the replacement for the per-frame tile-skip in the old
+  // drawWorld. Culled to the visible viewport.
+  const minTx = Math.max(0, Math.floor(camera.x / TILE) - 1);
+  const maxTx = Math.min(m.tilesX - 1, Math.ceil((camera.x + camera.viewW) / TILE) + 1);
+  const minTy = Math.max(0, Math.floor(camera.y / TILE) - 1);
+  const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
+  for (let ty = minTy; ty <= maxTy; ty++) {
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      if (m.tiles[ty * m.tilesX + tx] !== 1) continue;  // only bricks
+      if (alive.has(tx + ',' + ty)) continue;             // alive — leave as-is (pre-render is correct)
+      // Dead brick: repaint to hard ground (saddle brown). The user
+      // invariant «при уничтожении стены под ней не может оказаться
+      // песок никак» is preserved by using TILE_COLORS[0] instead of
+      // letting the OOB sand-tan pre-fill show through.
+      const sx = tx * TILE - camera.x;
+      const sy = ty * TILE - camera.y;
+      ctx.fillStyle = TILE_COLORS[0];
+      ctx.fillRect(sx, sy, TILE, TILE);
+    }
+  }
   for (const b of bricks) {
     // v0.3.0-pre14 perf: skip undamaged bricks (local map already
     // shows them as full HP). This is the single biggest win.
