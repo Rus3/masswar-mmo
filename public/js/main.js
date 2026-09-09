@@ -147,7 +147,14 @@ const reconnect = createReconnectController({ net, state, persistentPid, $ });
 
 // ─── Canvas sizing ──────────────────────────────────────────────────
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // v0.3.0-pre28: cap DPR at 2 on mobile. Retina iPhones report
+  // DPR=3 which would allocate 9× the pixel memory for a
+  // 1080×1920 viewport (= ~74 MB just for the back buffer) and
+  // halve the FPS. 2× is sharp enough on phones; only desktops
+  // with hi-DPI displays benefit from >2×.
+  const isCoarse = window.matchMedia('(pointer: coarse)').matches;
+  const dprMax = isCoarse ? 1.5 : 2;
+  const dpr = Math.min(window.devicePixelRatio || 1, dprMax);
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
   canvas.style.width = window.innerWidth + 'px';
@@ -678,6 +685,31 @@ function renderLoop() {
   requestAnimationFrame(renderLoop);
 }
 requestAnimationFrame(renderLoop);
+
+// v0.3.0-pre28: Screen Wake Lock — keep the phone screen on while
+// the game is visible. Without this, the OS dims + locks the
+// screen after the user's typical idle timeout (30-120 s on iOS,
+// 30 s on Android) and breaks gameplay. Re-acquired on visibility
+// change (the lock is auto-released when the tab/page goes to
+// background). The API is gated by `navigator.wakeLock` so desktop
+// browsers without the API simply skip it.
+let wakeLock = null;
+async function acquireWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  if (wakeLock) return;  // already held
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch (e) {
+    // Permission denied or no user gesture yet — silently skip.
+    // Browser will re-prompt on the next user interaction if needed.
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') acquireWakeLock();
+});
+window.addEventListener('pointerdown', acquireWakeLock, { once: true });
+window.addEventListener('keydown',     acquireWakeLock, { once: true });
 
 // Periodic ping + mute toggle
 setInterval(() => net.send({ op: OP.PONG, st: Date.now() }), 5000);

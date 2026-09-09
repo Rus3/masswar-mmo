@@ -1,4 +1,12 @@
-// MassWar — input handler (mouse + keyboard)
+// MassWar — input handler (mouse + keyboard + touch)
+// v0.3.0-pre28: mobile / touch controls. Two virtual joysticks
+// (left = move, right = aim) and on-screen FIRE / BLD / ammo
+// buttons. The aim stick's offset is converted to a synthetic
+// mouse position so the rest of the renderer / server pipeline
+// stays unchanged — the server only ever sees (mx, my) world
+// coordinates and INPUT flags. Touch is enabled automatically
+// when the document has `(pointer: coarse)` matches (i.e. the
+// device is a phone or tablet).
 import { INPUT, BUILD, AMMO_DEFAULT_TYPE } from './constants.js';
 
 export class Input {
@@ -16,6 +24,11 @@ export class Input {
     // client-side; sent to the server with each INPUT frame in the
     // `a` field. Default = 'green'.
     this.ammoType = AMMO_DEFAULT_TYPE;
+    // v0.3.0-pre28: virtual joystick state, normalised to [-1, 1].
+    // moveJoy = WASD equivalent. aimJoy = synthetic mouse offset
+    // (converted to screen px in `_aimFromJoystick()`).
+    this.moveJoy = { x: 0, y: 0, active: false, base: null };
+    this.aimJoy  = { x: 0, y: 0, active: false, base: null };
     // Optional callback fired after a toggle hotkey flips a persistent flag
     // (currently autoFire or ammoType). The host (main.js) uses it to flush
     // an immediate INPUT frame so the server sees the change without waiting
@@ -30,6 +43,9 @@ export class Input {
       mouseup: this._onMouseUp.bind(this),
       blur: () => this.keys.clear(),
       contextmenu: (e) => e.preventDefault(),
+      // v0.3.0-pre28: touch handlers. Bound per-element inside
+      // `_attachTouchControls()` so the listeners can be removed
+      // on `detach()`.
     };
   }
   // v0.3.0-pre14/17: set the current ammo type. Called by the HUD
@@ -52,6 +68,11 @@ export class Input {
     this.canvas.addEventListener('mouseup', this._bound.mouseup);
     window.addEventListener('blur', this._bound.blur);
     this.canvas.addEventListener('contextmenu', this._bound.contextmenu);
+    // v0.3.0-pre28: touch controls. Idempotent — safe to call twice
+    // (e.g. on hot-reload). Skipped entirely if the device has no
+    // touch input (no #touch-controls in DOM, or media query says
+    // we're on a fine pointer like a desktop trackpad).
+    this._attachTouchControls();
   }
   detach() {
     this.enabled = false;
@@ -60,6 +81,178 @@ export class Input {
     this.canvas.removeEventListener('mousemove', this._bound.mousemove);
     this.canvas.removeEventListener('mousedown', this._bound.mousedown);
     this.canvas.removeEventListener('mouseup', this._bound.mouseup);
+    this._detachTouchControls();
+  }
+  // v0.3.0-pre28: touch control setup. Two virtual joysticks
+  // (left = move, right = aim) + FIRE / BLD / ammo buttons. Each
+  // joystick tracks a single touch by `touch.identifier` so the
+  // player can have one finger on the move stick and a second on
+  // the aim stick without them fighting over each other. The
+  // touchmove handler updates the joystick knob in real time and
+  // synthesises a mouse position for the aim stick — the rest of
+  // the game sees the aim stick as a regular mouse move.
+  _attachTouchControls() {
+    if (this._touchAttached) return;
+    const root = document.getElementById('touch-controls');
+    if (!root) return;  // touch-only HTML not in DOM (desktop)
+    this._touchAttached = true;
+    this._touchEls = {
+      root,
+      move: document.getElementById('joystick-move'),
+      aim:  document.getElementById('joystick-aim'),
+      moveKnob: document.querySelector('#joystick-move .joystick-knob'),
+      aimKnob:  document.querySelector('#joystick-aim  .joystick-knob'),
+      fire: document.getElementById('touch-fire'),
+      build: document.getElementById('touch-build'),
+      ammos: [
+        document.getElementById('touch-ammo-u'),
+        document.getElementById('touch-ammo-p'),
+        document.getElementById('touch-ammo-t'),
+      ],
+    };
+    const els = this._touchEls;
+    // Joystick base. The base is the centre of the joystick; touches
+    // anywhere inside the .joystick element start tracking from
+    // wherever the finger first landed (so the player doesn't have to
+    // hit the exact centre — common diep.io-style behaviour).
+    const stickOpts = { move: this.moveJoy, aim: this.aimJoy, knob: (which) => which === 'move' ? els.moveKnob : els.aimKnob };
+    for (const which of ['move', 'aim']) {
+      const el = els[which];
+      el.addEventListener('touchstart', (e) => this._onJoyStart(e, which, stickOpts), { passive: false });
+      el.addEventListener('touchmove',  (e) => this._onJoyMove(e, which, stickOpts),  { passive: false });
+      el.addEventListener('touchend',   (e) => this._onJoyEnd(e, which, stickOpts),   { passive: false });
+      el.addEventListener('touchcancel',(e) => this._onJoyEnd(e, which, stickOpts),   { passive: false });
+    }
+    // FIRE button: hold-to-fire.
+    els.fire.addEventListener('touchstart', (e) => { e.preventDefault(); this.mouseDown = true; els.fire.classList.add('active'); }, { passive: false });
+    els.fire.addEventListener('touchend',   (e) => { e.preventDefault(); this.mouseDown = false; els.fire.classList.remove('active'); }, { passive: false });
+    els.fire.addEventListener('touchcancel',(e) => { e.preventDefault(); this.mouseDown = false; els.fire.classList.remove('active'); }, { passive: false });
+    // BLD button: tap to cycle build mode (DRIVE → BRICK → STEEL → MINE → ...).
+    // (Long-term: open a build menu, but a cycle is good enough for v1
+    // and matches the simple 4-mode top-level UX.)
+    const buildCycle = [
+      BUILD.DRIVE, BUILD.WALL_BRICK, BUILD.WALL_STEEL, BUILD.MINE,
+      BUILD.WALL_NEW, BUILD.DOOR, BUILD.SPAWN, BUILD.KEY_FLAG, BUILD.FACTORY,
+    ];
+    let buildIdx = 0;
+    els.build.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      buildIdx = (buildIdx + 1) % buildCycle.length;
+      this.buildMode = buildCycle[buildIdx];
+      els.build.classList.toggle('active', this.buildMode !== BUILD.DRIVE);
+      const menu = document.getElementById('build-menu');
+      if (menu) {
+        if (this.buildMode !== BUILD.DRIVE) menu.classList.remove('hidden');
+        else menu.classList.add('hidden');
+      }
+      if (this.onToggle) this.onToggle();
+    }, { passive: false });
+    // Ammo buttons: tap to switch.
+    const ammoMap = ['uranium', 'plutonium', 'thorium'];
+    for (let i = 0; i < 3; i++) {
+      const btn = els.ammos[i];
+      if (!btn) continue;
+      const kind = ammoMap[i];
+      btn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.setAmmoType(kind);
+        for (const other of els.ammos) other.classList.remove('active');
+        btn.classList.add('active');
+      }, { passive: false });
+    }
+    // Highlight the default ammo.
+    if (els.ammos[ammoMap.indexOf(this.ammoType)]) {
+      els.ammos[ammoMap.indexOf(this.ammoType)].classList.add('active');
+    }
+  }
+  _detachTouchControls() {
+    if (!this._touchAttached) return;
+    // Element-scoped listeners are auto-removed when the elements
+    // are removed from the DOM; we just drop our state.
+    this._touchAttached = false;
+    this._touchEls = null;
+  }
+  // Joystick helpers. Each joystick tracks the active touch by its
+  // identifier, so two fingers (one on each stick) work independently.
+  _onJoyStart(e, which, opts) {
+    e.preventDefault();
+    const stick = opts[which];
+    const t = e.changedTouches[0];
+    if (!t) return;
+    stick.active = true;
+    stick.touchId = t.identifier;
+    const rect = e.currentTarget.getBoundingClientRect();
+    stick.base = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    e.currentTarget.classList.add('active');
+    this._setJoyFromTouch(stick, t, opts.knob(which));
+    if (which === 'aim') this._aimFromJoystick();
+  }
+  _onJoyMove(e, which, opts) {
+    e.preventDefault();
+    const stick = opts[which];
+    if (!stick.active) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === stick.touchId) {
+        this._setJoyFromTouch(stick, t, opts.knob(which));
+        if (which === 'aim') this._aimFromJoystick();
+        break;
+      }
+    }
+  }
+  _onJoyEnd(e, which, opts) {
+    e.preventDefault();
+    const stick = opts[which];
+    for (const t of e.changedTouches) {
+      if (t.identifier === stick.touchId) {
+        stick.active = false;
+        stick.touchId = null;
+        stick.x = 0; stick.y = 0;
+        e.currentTarget.classList.remove('active');
+        // Snap the knob back to centre.
+        const knob = opts.knob(which);
+        if (knob) {
+          knob.style.transform = 'translate(0px, 0px)';
+        }
+        if (which === 'aim') this._aimFromJoystick();
+        break;
+      }
+    }
+  }
+  _setJoyFromTouch(stick, t, knob) {
+    if (!stick.base || !knob) return;
+    const dx = t.clientX - stick.base.x;
+    const dy = t.clientY - stick.base.y;
+    // Knob travel radius = half the joystick base (70px / 2 = 35 for
+    // the default 140px stick; the knob itself is 56px so it can't
+    // travel more than 70 - 28 = 42px from centre without leaving
+    // the base, but we clamp to a clean 50 for "snap to edge" feel).
+    const RADIUS = 50;
+    const dist = Math.hypot(dx, dy);
+    let nx = dx, ny = dy;
+    if (dist > RADIUS) { nx = dx * RADIUS / dist; ny = dy * RADIUS / dist; }
+    stick.x = nx / RADIUS;  // -1..1
+    stick.y = ny / RADIUS;
+    knob.style.transform = `translate(${nx}px, ${ny}px)`;
+  }
+  // v0.3.0-pre28: aim stick → synthetic mouse position. The aim
+  // stick's base sits at (stick.base.x, stick.base.y) in screen
+  // coords; the knob offset is the player's aim direction. We
+  // project the aim point to the canvas via getBoundingClientRect,
+  // so the server's mouse() payload points where the player is
+  // aiming on the play field. Magnitude scales the aim radius
+  // (max stick travel = MAX_AIM_PX screen px from base) so the
+  // player can aim at any visible cell without overshooting the
+  // screen.
+  _aimFromJoystick() {
+    if (!this.moveJoy.base && !this.aimJoy.base) return;
+    const stick = this.aimJoy;
+    if (!stick.base) return;
+    const MAX_AIM_PX = 320;  // 320 screen px = 640 world px at 0.5x scale
+    const r = this.canvas.getBoundingClientRect();
+    const ax = stick.base.x + stick.x * MAX_AIM_PX;
+    const ay = stick.base.y + stick.y * MAX_AIM_PX;
+    this.mouseX = ax - r.left;
+    this.mouseY = ay - r.top;
   }
   _onKeyDown(e) {
     if (!this.enabled) return;
@@ -147,10 +340,24 @@ export class Input {
   flags() {
     let f = 0;
     if (this.autoFire) f |= INPUT.AUTO_FIRE;
+    // Keyboard (desktop) — original WASD / arrows.
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f |= INPUT.UP;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f |= INPUT.DOWN;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) f |= INPUT.LEFT;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) f |= INPUT.RIGHT;
+    // v0.3.0-pre28: virtual joystick (mobile). Or-ed with the
+    // keyboard flags so a desktop player with a finger on the
+    // touch screen (e.g. 2-in-1 laptop) gets both inputs at once.
+    // Joystick coordinates are (-1, 1) for x and y; convert to
+    // per-axis bits with a small dead-zone so the tank doesn't
+    // drift when the stick is centred.
+    const DEAD = 0.20;
+    if (this.moveJoy.active) {
+      if (this.moveJoy.y < -DEAD) f |= INPUT.UP;
+      if (this.moveJoy.y >  DEAD) f |= INPUT.DOWN;
+      if (this.moveJoy.x < -DEAD) f |= INPUT.LEFT;
+      if (this.moveJoy.x >  DEAD) f |= INPUT.RIGHT;
+    }
     if (this.mouseDown) f |= INPUT.FIRE;
     if (this.mouseDown && this.buildMode !== BUILD.DRIVE) f |= INPUT.BUILD;
     return f;

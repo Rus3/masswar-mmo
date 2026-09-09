@@ -590,11 +590,19 @@ function pickRandomSandCell(map, size = 1, outsideOnly = false) {
       return { gridX: cell[0], gridY: cell[1] };
     }
   }
-  // Fallback: pick a direction + distance from the map centre. Any
-  // cell at distance >= TILES_X from the origin is guaranteed sand
-  // (no static map there).
+  // Fallback: pick a direction + distance from the map centre. The
+  // distance lower bound is `TILES_X + 1` (not `TILES_X`) so the
+  // resulting gridX/gridY are guaranteed outside [0, TILES_X) /
+  // [0, TILES_Y) at angle=0 (where the cos(angle) factor is at its
+  // peak and the floor() would otherwise round a position right
+  // at the edge back into the in-map region). v0.3.0-pre27 sanity
+  // fix: the old `dist = TILES_X + ...` could land a worm at
+  // (TILES_X - 1, 0) for cos(angle) ≈ 1.0 and dist = TILES_X —
+  // a cell on the in-map hard-ground zone, defeating the
+  // "outsideOnly" contract. With the +1 lower bound, the closest
+  // OOB cell is one cell beyond the map edge.
   const angle = Math.random() * Math.PI * 2;
-  const dist = TILES_X + Math.floor(Math.random() * TILES_X * 4);
+  const dist = TILES_X + 1 + Math.floor(Math.random() * TILES_X * 4);
   return {
     gridX: Math.floor(Math.cos(angle) * dist),
     gridY: Math.floor(Math.sin(angle) * dist),

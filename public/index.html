@@ -2,10 +2,24 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+<!-- v0.3.0-pre28: mobile viewport. `user-scalable=no` and
+     `maximum-scale=1` lock the zoom for game play (pinch-zoom
+     inside a tank shooter fights the player). `viewport-fit=cover`
+     lets the safe-area CSS env() values work on iOS notch / Android
+     cutout. Black background avoids the white "rubber-band" flash
+     when scrolling past the edges. -->
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<meta name="theme-color" content="#1a1a1a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="MassWar" />
+<!-- v0.3.0-pre28: PWA manifest (add to home screen, no browser chrome). -->
+<link rel="manifest" href="/manifest.json" />
 <title>MassWar — Tank Battle Royale</title>
 <link rel="stylesheet" href="/style.css" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='4' y='2' width='8' height='12' fill='%2366bb6a'/%3E%3Crect x='2' y='6' width='12' height='4' fill='%2326a69a'/%3E%3C/svg%3E" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' rx='30' fill='%231a1a1a'/%3E%3Crect x='50' y='25' width='80' height='130' fill='%2366bb6a' rx='4'/%3E%3Crect x='25' y='65' width='130' height='40' fill='%2326a69a' rx='4'/%3E%3C/svg%3E" />
 </head>
 <body>
 <div id="root">
@@ -129,6 +143,25 @@
     <div id="color-wheel-label">θ = 0°</div>
   </div>
   <div id="reconnect-status" class="hidden">Переподключение…</div>
+  <!-- v0.3.0-pre28: mobile touch controls. Hidden on desktop (CSS
+       @media (pointer: fine) hides .touch-controls). The two sticks
+       and the FIRE button are positioned with `env(safe-area-inset-*)`
+       so they sit above the iOS notch / Android gesture bar. -->
+  <div id="touch-controls" class="touch-only">
+    <div id="joystick-move" class="joystick">
+      <div class="joystick-base"></div>
+      <div class="joystick-knob"></div>
+    </div>
+    <div id="joystick-aim" class="joystick">
+      <div class="joystick-base"></div>
+      <div class="joystick-knob"></div>
+    </div>
+    <button id="touch-fire" class="touch-button fire">FIRE</button>
+    <button id="touch-build" class="touch-button build">BLD</button>
+    <button id="touch-ammo-u" class="touch-button ammo ammo-u">U</button>
+    <button id="touch-ammo-p" class="touch-button ammo ammo-p">P</button>
+    <button id="touch-ammo-t" class="touch-button ammo ammo-t">T</button>
+  </div>
   <!-- Phase 10b: in-process player migration overlay. Shown by main.js
        when the server asks the client to move to a different island
        (HTTP /api/migrate). The <span id="migrate-target"> is filled
