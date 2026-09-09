@@ -30,6 +30,20 @@ export function applyEventFx(state, ev) {
       else if (ev.on === me) color = '#ff5252';
       spawnDmgFloat(ev.x, ev.y, String(ev.dmg), color);
     }
+    // v0.3.0-pre27b: tank-hit FLASH. The user feedback «анимацию
+    // попадания пули в стену или танк (просто одно мигание при
+    // попадании)» — static walls already have wallHitFlashes (the
+    // disc at the impact point); tanks get a per-tank blink via
+    // `lastHitAt` (the same field buildings use, see building.js).
+    // The renderer reads lastHitAt and brightens the tank body for
+    // ~150 ms after a hit, so the impact is visible on the tank
+    // itself, not just at the impact point. Cheap (one number
+    // field), no new state, integrates with the existing
+    // lastHitAt pattern in the renderer.
+    if (state && state.players && ev.on != null) {
+      const victim = state.players.get(ev.on);
+      if (victim) victim.lastHitAt = performance.now();
+    }
   } else if (ev.t === EV.KILL && ev.on === -1) {
     // Alpha pentagon kill — on: -1 means world entity, big burst at world center.
     explosion(ALPHA_CX, ALPHA_CY, '#ffeb3b');

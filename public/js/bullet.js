@@ -2,14 +2,22 @@
 // v0.3.0-pre27 user feedback: «пули не видно». Previous drawBullets
 // used server-set radius (2-4 world units) without a screen-space
 // minimum, so at the 0.5x world scale the bullets were 1-2 px on a
-// 1080p monitor and effectively invisible. Two fixes:
+// 1080p monitor and effectively invisible. Three fixes:
 //   1. screen-space minimum — r_screen = max(2.0 px, r * worldScale).
 //      Even tiny black-ammo bullets are at least 2 px on screen.
-//   2. Motion trail — a short line from the previous position
-//      (`b._prevX/_prevY`, set by the snapshot handler in main.js)
-//      to the current one, with a thin core + thicker halo. The
-//      trail gives the bullet a "smear" that reads as motion, which
-//      is what makes bullets feel "alive" at small radii.
+//   2. multi-segment TRACER TRAIL (pre27b) — instead of a single
+//      1-step back, keep a 5-point rolling history of past positions
+//      on each bullet (set by main.js snapshot handler). The renderer
+//      strokes a polyline through the trail with decreasing alpha per
+//      segment, giving a comet-like tail the player can follow
+//      across the viewport. The pre27b history survives snapshot
+//      gaps, so a fast bullet (200-300 px/s) shows a 60-100 px tail
+//      instead of a single 16-20 px segment.
+//   3. motion trail (pre27a, kept as a fallback) — single 1-step
+//      line from (b._prevX/_prevY) to (b.x, b.y). Now redundant with
+//      the tracer but kept in the code path for safety (older
+//      snapshots that don't set _trail still get at least a 1-step
+//      tail).
 export function drawBullets(ctx, camera, state) {
   // worldScale matches Renderer.worldScale (0.5). Read off the
   // renderer if available so a future change to zoom doesn't break
@@ -39,24 +47,56 @@ export function drawBullets(ctx, camera, state) {
     // black-ammo bullet (r=2) collapses to a single pixel.
     const rScreen = Math.max(2.0, r * worldScale);
     const rInner = Math.max(1.0, rScreen * 0.6);
-    // ── Trail: from (prevX, prevY) to (sx, sy). Drawn BEFORE the
-    // bullet so the bullet's bright core sits on top of the tail.
-    // Skipped for the very first frame (no _prev yet) — the snapshot
-    // handler in main.js sets b._prevX/_prevY to the current x/y on
-    // first sight, so the trail is a single point and arc() is a
-    // no-op. dx==0 && dy==0 → no visible motion → skip.
-    if (typeof b._prevX === 'number' && typeof b._prevY === 'number') {
+    // Trail base colour: ammo colour or warm stamina.
+    const trailColor = lowStamina ? '#ff8800' : (b.color || '#fff');
+    // v0.3.0-pre27b: multi-segment TRACER. The trail is an array of
+    // 1-5 past positions, in order from oldest (index 0) to newest
+    // (last). The renderer strokes a polyline from the oldest
+    // segment to the bullet's current (sx, sy), drawing each
+    // segment with decreasing alpha so the tail fades to nothing.
+    // The first frame after a bullet spawns the trail is a single
+    // point (just the current position) so the polyline is a no-op.
+    const trail = b._trail;
+    if (Array.isArray(trail) && trail.length >= 2) {
+      // Decay: tail end (oldest) is ~0.05 alpha, head (newest) is
+      // 0.85 alpha. Linear ramp from (trail.length - 1) down to 0.
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      // Thick outer halo (one stroke per segment, alpha by index).
+      const trailThick = Math.max(2.0, rScreen * 1.1);
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const t0 = trail[i];
+        const t1 = (i === 0) ? { x: sx, y: sy } : trail[i - 1];
+        const a = 0.05 + (i / (trail.length - 1)) * 0.80;  // 0.05..0.85
+        ctx.strokeStyle = trailColor + (Math.round(a * 255).toString(16).padStart(2, '0'));
+        ctx.lineWidth = trailThick;
+        ctx.beginPath();
+        ctx.moveTo(t0.x - camera.x, t0.y - camera.y);
+        ctx.lineTo(t1.x - camera.x, t1.y - camera.y);
+        ctx.stroke();
+      }
+      // Thin bright core on top, same alpha ramp.
+      const coreThick = Math.max(1.0, rScreen * 0.5);
+      for (let i = trail.length - 1; i >= 0; i--) {
+        const t0 = trail[i];
+        const t1 = (i === 0) ? { x: sx, y: sy } : trail[i - 1];
+        const a = 0.10 + (i / (trail.length - 1)) * 0.85;
+        ctx.strokeStyle = '#ffffff' + (Math.round(a * 255).toString(16).padStart(2, '0'));
+        ctx.lineWidth = coreThick;
+        ctx.beginPath();
+        ctx.moveTo(t0.x - camera.x, t0.y - camera.y);
+        ctx.lineTo(t1.x - camera.x, t1.y - camera.y);
+        ctx.stroke();
+      }
+    } else if (typeof b._prevX === 'number' && typeof b._prevY === 'number') {
+      // pre27a fallback: 1-step tail (older snapshots that don't
+      // set _trail). Same look as before.
       const tsx = b._prevX - camera.x, tsy = b._prevY - camera.y;
       const dx = sx - tsx, dy = sy - tsy;
       const tlen2 = dx * dx + dy * dy;
       if (tlen2 > 1.0) {
-        // Trail thickness = 2x the inner core, so the trail reads as
-        // a "smear" rather than a thin line. Clamped the same way as
-        // the bullet radius so the trail can't disappear at high
-        // worldScale.
         const trailThick = Math.max(1.5, rScreen * 0.7);
-        ctx.strokeStyle = lowStamina ? 'rgba(255, 136, 0, 0.6)'
-          : ((b.color || '#ffffff') + '99');  // 60% alpha halo
+        ctx.strokeStyle = trailColor + '99';
         ctx.lineWidth = trailThick;
         ctx.lineCap = 'round';
         ctx.beginPath();

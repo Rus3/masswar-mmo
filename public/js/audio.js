@@ -65,23 +65,40 @@ class AudioEngine {
   }
 
   // ─── SHOT: 30ms noise burst (bandpass ~1.8kHz) + 50ms 120Hz square click.
-  playShot() {
+  // v0.3.0-pre27b: take an `ammoType` arg and vary the timbre so the
+  // player can hear which ammo they're firing. Default (no arg)
+  // matches the original sound for back-compat with test fixtures.
+  //   - uranium (default):  bandpass 1.8kHz, square 120→55Hz  (mid)
+  //   - plutonium:          bandpass 2.4kHz, square 160→70Hz  (bright)
+  //   - thorium:            bandpass 900Hz,  square 80→35Hz   (deep)
+  //   - black:              bandpass 3.0kHz, square 200→90Hz  (sharp)
+  // The pitch-by-ammo mapping is deliberately distinct enough that
+  // a player can identify the ammo from the audio alone.
+  playShot(ammoType) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
     if (now - this.lastShotAt < SHOT_MIN_INTERVAL) return;
     this.lastShotAt = now;
     const t0 = now;
 
+    // Per-ammo timbre. Keys match the server-side ammo kinds.
+    const timbre = (
+      ammoType === 'plutonium' ? { bp: 2400, q: 0.8, sq0: 160, sq1: 70, vol: 0.38 } :
+      ammoType === 'thorium'   ? { bp:  900, q: 0.6, sq0:  80, sq1: 35, vol: 0.42 } :
+      ammoType === 'black'     ? { bp: 3000, q: 0.9, sq0: 200, sq1: 90, vol: 0.32 } :
+      /* uranium (default) */    { bp: 1800, q: 0.7, sq0: 120, sq1: 55, vol: 0.35 }
+    );
+
     // Noise pop
     const n = this.ctx.createBufferSource();
     n.buffer = this.noiseBuf;
     const nFilter = this.ctx.createBiquadFilter();
     nFilter.type = 'bandpass';
-    nFilter.frequency.value = 1800;
-    nFilter.Q.value = 0.7;
+    nFilter.frequency.value = timbre.bp;
+    nFilter.Q.value = timbre.q;
     const nGain = this.ctx.createGain();
     nGain.gain.setValueAtTime(0.0001, t0);
-    nGain.gain.exponentialRampToValueAtTime(0.35, t0 + 0.004);
+    nGain.gain.exponentialRampToValueAtTime(timbre.vol, t0 + 0.004);
     nGain.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.05);
     n.connect(nFilter).connect(nGain).connect(this.masterGain);
     n.start(t0);
@@ -90,8 +107,8 @@ class AudioEngine {
     // Low square click
     const o = this.ctx.createOscillator();
     o.type = 'square';
-    o.frequency.setValueAtTime(120, t0);
-    o.frequency.exponentialRampToValueAtTime(55, t0 + 0.05);
+    o.frequency.setValueAtTime(timbre.sq0, t0);
+    o.frequency.exponentialRampToValueAtTime(timbre.sq1, t0 + 0.05);
     const oGain = this.ctx.createGain();
     oGain.gain.setValueAtTime(0.0001, t0);
     oGain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.004);

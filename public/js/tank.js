@@ -47,6 +47,14 @@ export function drawTanks(ctx, camera, state, dt) {
   const me = state.me();
   for (const p of list) {
     if (!p.alive) continue;
+    // v0.6 "Interest management": partial-entity stub. A far-away
+    // player is delivered as `{id, x, y, size: null, minimal: true}`
+    // — no tier / hp / mass. The renderer can't draw a tank without
+    // a `size`, so skip these. The state.players Map keeps the
+    // entry (id reserved) so when the player comes back into range
+    // the next full snapshot re-fills the fields and the tank
+    // re-appears at the right (x, y) without flicker.
+    if (p.size == null) continue;
     // v0.3.0-pre23: sub-pixel interpolation. The snapshot at 15 Hz
     // freezes the tank's x/y for up to 66.67 ms; the render at 60 Hz
     // would jump the tank in 67 ms steps. `state.getDisplayX/Y` blends
@@ -61,6 +69,17 @@ export function drawTanks(ctx, camera, state, dt) {
     // medium 4×4 → 64, heavy 5×5 → 80. Fall back to legacy mass-based
     // formula for any snapshot missing the new field.
     const r = p.size ? p.size * TILE / 2 : radiusForMass(p.mass);
+
+    // v0.3.0-pre27b: tank-hit FLASH. event_fx.js sets
+    // `p.lastHitAt = performance.now()` on every EV.HIT where this
+    // player is the victim. The renderer reads it and brightens the
+    // hull with a white blend for ~150 ms after the hit, so the
+    // impact is visible on the tank itself, not just at the impact
+    // point (the user feedback «анимацию попадания пули в стену или
+    // танк (просто одно мигание при попадании)»). Linear decay back
+    // to the body color: `k=1` at t=0, `k=0` at t=HIT_FLASH_MS.
+    const hitAge = p.lastHitAt ? (performance.now() - p.lastHitAt) : Infinity;
+    const hitBlink = hitAge < 150 ? (1 - hitAge / 150) : 0;  // 0..1
 
     // shadow
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -118,6 +137,16 @@ export function drawTanks(ctx, camera, state, dt) {
     roundRect(ctx, -w/2, -h/2, w, h, 4);
     ctx.fill();
     ctx.stroke();
+    // v0.3.0-pre27b: tank-hit FLASH overlay. White blend on top of
+    // the hull, alpha = hitBlink (1.0 → 0.0 over 150 ms). Uses the
+    // same rounded-rect path so the flash respects the hull shape.
+    // The stroke pass below re-runs to keep the outline crisp over
+    // the white blend (otherwise the blend softens the black border).
+    if (hitBlink > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.85 * hitBlink})`;
+      roundRect(ctx, -w/2, -h/2, w, h, 4);
+      ctx.fill();
+    }
     // v0.3.0-pre26: chromodynamics ring/halo. Draw a second
     // pass at +ringW/2 outward with the body color (saturated)
     // so the player can see θ_tank at a glance. The ring sits

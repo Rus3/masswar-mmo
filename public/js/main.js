@@ -256,13 +256,34 @@ net.on('snapshot', (msg) => {
   // which the trail fills. New bullets (not in the old list) get
   // _prevX/_prevY = current x/y so the first frame draws a zero-
   // length trail (no smear, just the bullet).
+  // v0.3.0-pre27b: TRACER TRAIL. The pre27 _prevX/_prevY is just one
+  // step back; that gave a 16-20 px tail which still vanished for
+  // fast bullets. For a visible tracer, keep a 5-point rolling history
+  // of positions. Each snapshot appends the OLD position to the head
+  // of the new bullet's _trail array (cap at 5). drawBullets then
+  // strokes a polyline through the trail with decreasing alpha,
+  // giving a comet-like tail the player can follow across the
+  // viewport. New bullets get a single-point trail (just the current
+  // position) so the first frame doesn't smear from (0, 0).
   const oldBullets = state.bullets;
   const oldBulletById = new Map();
   for (const ob of oldBullets) oldBulletById.set(ob.id, ob);
   for (const nb of msg.bullets) {
     const ob = oldBulletById.get(nb.id);
-    if (ob) { nb._prevX = ob.x; nb._prevY = ob.y; }
-    else    { nb._prevX = nb.x;  nb._prevY = nb.y; }
+    if (ob && Array.isArray(ob._trail)) {
+      // Carry forward the old trail, then prepend the OLD position
+      // (which is where the bullet was last snapshot) before the new
+      // current position is drawn by the renderer. Cap at 5 points.
+      const newTrail = [{ x: ob.x, y: ob.y }];
+      for (let i = 0; i < ob._trail.length && newTrail.length < 5; i++) {
+        newTrail.push(ob._trail[i]);
+      }
+      nb._trail = newTrail;
+    } else {
+      // New bullet: single-point trail (current pos). The renderer
+      // sees a 1-point array and draws no tail.
+      nb._trail = [{ x: nb.x, y: nb.y }];
+    }
   }
   state.bullets = msg.bullets;
   state.staticBricks = msg.staticBricks || [];
@@ -394,7 +415,13 @@ function inputLoop() {
       me.lastAmmoType = input.ammoType;
     }
     if (flags & INPUT.FIRE) {
-      audio.playShot();
+      // v0.3.0-pre27b: pass the current ammoType so the shot sound
+      // gets a per-ammo timbre (uranium/plutonium/thorium/black).
+      // The server's fire rate is 8 shots/sec, and SHOT_MIN_INTERVAL
+      // is set to match, so the audio plays exactly once per shot
+      // (no dropped shots from rate limiting) and the rhythm of
+      // clicks matches the rate of fire 1:1.
+      audio.playShot(input.ammoType);
       const now = performance.now() / 1000;
       if (now - _lastMuzzleAt >= MUZZLE_FLASH_MIN_INTERVAL) {
         _lastMuzzleAt = now;
