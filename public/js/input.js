@@ -102,7 +102,7 @@ export class Input {
       aim:  document.getElementById('joystick-aim'),
       moveKnob: document.querySelector('#joystick-move .joystick-knob'),
       aimKnob:  document.querySelector('#joystick-aim  .joystick-knob'),
-      fire: document.getElementById('touch-fire'),
+      // v0.3.0-pre28b: removed `fire` — the aim stick is the trigger.
       build: document.getElementById('touch-build'),
       ammos: [
         document.getElementById('touch-ammo-u'),
@@ -115,6 +115,12 @@ export class Input {
     // anywhere inside the .joystick element start tracking from
     // wherever the finger first landed (so the player doesn't have to
     // hit the exact centre — common diep.io-style behaviour).
+    // v0.3.0-pre28b: the AIM stick is also the FIRE button. Any
+    // touch on the aim stick fires (mouseDown=true on touchstart,
+    // false on touchend). No separate FIRE button is needed — the
+    // right stick is both aim direction AND fire trigger. This is
+    // the standard diep.io / agar.io mobile control scheme: move
+    // on the left, point-and-shoot on the right.
     const stickOpts = { move: this.moveJoy, aim: this.aimJoy, knob: (which) => which === 'move' ? els.moveKnob : els.aimKnob };
     for (const which of ['move', 'aim']) {
       const el = els[which];
@@ -123,10 +129,6 @@ export class Input {
       el.addEventListener('touchend',   (e) => this._onJoyEnd(e, which, stickOpts),   { passive: false });
       el.addEventListener('touchcancel',(e) => this._onJoyEnd(e, which, stickOpts),   { passive: false });
     }
-    // FIRE button: hold-to-fire.
-    els.fire.addEventListener('touchstart', (e) => { e.preventDefault(); this.mouseDown = true; els.fire.classList.add('active'); }, { passive: false });
-    els.fire.addEventListener('touchend',   (e) => { e.preventDefault(); this.mouseDown = false; els.fire.classList.remove('active'); }, { passive: false });
-    els.fire.addEventListener('touchcancel',(e) => { e.preventDefault(); this.mouseDown = false; els.fire.classList.remove('active'); }, { passive: false });
     // BLD button: tap to cycle build mode (DRIVE → BRICK → STEEL → MINE → ...).
     // (Long-term: open a build menu, but a cycle is good enough for v1
     // and matches the simple 4-mode top-level UX.)
@@ -185,7 +187,16 @@ export class Input {
     stick.base = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     e.currentTarget.classList.add('active');
     this._setJoyFromTouch(stick, t, opts.knob(which));
-    if (which === 'aim') this._aimFromJoystick();
+    // v0.3.0-pre28b: the aim stick is the FIRE trigger. Any touch
+    // on it sets mouseDown=true so the next INPUT frame has the
+    // FIRE flag set. The aim direction (mouseX, mouseY) is
+    // updated by _setJoyFromTouch + _aimFromJoystick above, so
+    // the server gets BOTH the fire command and the aim point
+    // in the same packet.
+    if (which === 'aim') {
+      this.mouseDown = true;
+      this._aimFromJoystick();
+    }
   }
   _onJoyMove(e, which, opts) {
     e.preventDefault();
@@ -213,7 +224,10 @@ export class Input {
         if (knob) {
           knob.style.transform = 'translate(0px, 0px)';
         }
-        if (which === 'aim') this._aimFromJoystick();
+        if (which === 'aim') {
+          this.mouseDown = false;  // v0.3.0-pre28b: release aim = release fire
+          this._aimFromJoystick();
+        }
         break;
       }
     }

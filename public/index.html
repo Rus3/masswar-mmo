@@ -145,8 +145,12 @@
   <div id="reconnect-status" class="hidden">Переподключение…</div>
   <!-- v0.3.0-pre28: mobile touch controls. Hidden on desktop (CSS
        @media (pointer: fine) hides .touch-controls). The two sticks
-       and the FIRE button are positioned with `env(safe-area-inset-*)`
-       so they sit above the iOS notch / Android gesture bar. -->
+       are positioned with `env(safe-area-inset-*)` so they sit above
+       the iOS notch / Android gesture bar. Landscape layout:
+       move stick on the left, aim stick on the right (which is also
+       auto-fire — any touch on the right stick fires). v0.3.0-pre28b:
+       explicit FIRE button removed; holding the aim stick = firing.
+       BLD + ammo live in the bottom-centre row between the sticks. -->
   <div id="touch-controls" class="touch-only">
     <div id="joystick-move" class="joystick">
       <div class="joystick-base"></div>
@@ -156,11 +160,21 @@
       <div class="joystick-base"></div>
       <div class="joystick-knob"></div>
     </div>
-    <button id="touch-fire" class="touch-button fire">FIRE</button>
     <button id="touch-build" class="touch-button build">BLD</button>
     <button id="touch-ammo-u" class="touch-button ammo ammo-u">U</button>
     <button id="touch-ammo-p" class="touch-button ammo ammo-p">P</button>
     <button id="touch-ammo-t" class="touch-button ammo ammo-t">T</button>
+  </div>
+  <!-- v0.3.0-pre28b: portrait warning. Shown when the device is a
+       coarse pointer AND the viewport is taller than wide (portrait).
+       MassWar is designed for landscape — the two sticks + BLD/ammo
+       row need horizontal space. The game canvas keeps rendering
+       behind the overlay, so the warning is non-blocking. -->
+  <div id="portrait-warning" class="touch-only">
+    <div class="portrait-box">
+      <div class="portrait-icon">📱 ↻</div>
+      <div class="portrait-msg">Поверни телефон горизонтально</div>
+    </div>
   </div>
   <!-- Phase 10b: in-process player migration overlay. Shown by main.js
        when the server asks the client to move to a different island

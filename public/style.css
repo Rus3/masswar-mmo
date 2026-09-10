@@ -215,12 +215,17 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
 #migrate-overlay #migrate-target { color: #66bb6a; font-weight: 700; }
 
 /* ─── v0.3.0-pre28: MOBILE / TOUCH UI ─────────────────────────────────
-   Touch controls (two virtual joysticks + FIRE / BLD / ammo buttons)
-   are hidden on desktop and shown on coarse-pointer devices. The
-   container uses env(safe-area-inset-*) so the controls sit above
-   the iOS notch and Android gesture bar. The canvas itself blocks
-   default touch behaviour (touch-action: none in canvas#game) so
-   pinch-zoom / double-tap-zoom never trigger inside the play area. */
+   Touch controls (two virtual joysticks + BLD / ammo buttons) are
+   hidden on desktop and shown on coarse-pointer devices. v0.3.0-pre28b:
+   removed the dedicated FIRE button — the AIM stick is the fire
+   trigger (touchstart = fire on, touchend = fire off). The layout
+   is landscape-oriented: move stick on the left, aim/fire stick
+   on the right, BLD + ammo in the bottom-centre row. A portrait
+   overlay warns the player to rotate the phone (the game keeps
+   rendering behind it so the warning is non-blocking). The canvas
+   itself blocks default touch behaviour (touch-action: none) so
+   pinch-zoom / double-tap-zoom never trigger inside the play area.
+*/
 
 /* Show touch controls on touch-primary / coarse-pointer devices. */
 @media (pointer: coarse), (hover: none) {
@@ -229,20 +234,26 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   #leaderboard { display: none; }
   #build-status { display: none; }
   #chat-box { display: none; }
-  /* Move the kill counter + ammo panel to the top center, smaller. */
-  #stats { font-size: 11px; }
-  /* Tighter HUD on the left. */
-  #hud { gap: 4px; left: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  #color-wheel-wrap { display: none; }
+  /* Tighter HUD on the top-left (was bottom-left in pre28; move to
+     the top so the bottom row stays clear for the sticks). */
+  #hud {
+    top: calc(8px + env(safe-area-inset-top));
+    bottom: auto; left: 8px;
+    gap: 4px;
+  }
   #hp-bar, #mass-bar { width: 160px; height: 14px; }
   #hp-text, #mass-text { line-height: 14px; font-size: 10px; }
+  #stats { font-size: 11px; }
   #inv-strip { font-size: 11px; padding: 3px 6px; }
   .ammo-btn { padding: 3px 6px; font-size: 10px; gap: 4px; }
   .ammo-dot { width: 8px; height: 8px; }
   .ammo-hotkey { display: none; }  /* hotkeys are useless on mobile */
-  /* Move minimap to the top-right, smaller. */
+  /* Minimap moves to the top-right, smaller. */
   #minimap { top: 8px; bottom: auto; right: 8px; }
   #minimap canvas { width: 100px !important; height: 75px !important; }
-  #color-wheel-wrap { display: none; }  /* wheel would overlap the sticks */
+  /* Mute button: top-right, next to minimap. */
+  #mute-btn { right: 116px; top: 8px; }
 }
 
 #touch-controls {
@@ -251,6 +262,37 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   pointer-events: none;  /* let the joysticks grab their own touches */
   z-index: 20;
 }
+
+/* v0.3.0-pre28b: portrait warning. Shown when the device is a
+   coarse pointer AND the orientation is portrait (viewport taller
+   than wide). The game canvas keeps rendering behind the overlay
+   so the warning is non-blocking — the player can still see the
+   world, they just can't drive. */
+#portrait-warning {
+  display: none;
+  position: fixed; inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+  z-index: 40;
+  align-items: center; justify-content: center;
+  pointer-events: none;  /* let touches pass through to the canvas */
+}
+#portrait-warning .portrait-box {
+  background: rgba(0, 0, 0, 0.85);
+  border: 2px solid #ffeb3b;
+  border-radius: 12px;
+  padding: 24px 32px;
+  text-align: center;
+  max-width: 80vw;
+}
+#portrait-warning .portrait-icon { font-size: 56px; margin-bottom: 12px; }
+#portrait-warning .portrait-msg {
+  color: #ffeb3b; font-size: 18px; font-weight: 700;
+  letter-spacing: 1px;
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  #portrait-warning { display: flex; }
+}
+
 /* Each joystick + button re-enables pointer-events on its own area
    and sits above the safe-area insets. The bases are translucent
    circles so the player sees what they're touching. */
@@ -269,6 +311,15 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   background: rgba(255,255,255,0.10);
   border: 2px solid rgba(255,255,255,0.25);
 }
+/* v0.3.0-pre28b: aim stick base turns red when active (it IS the
+   fire trigger — the red fill gives the player instant feedback
+   that bullets are leaving the gun). */
+#joystick-aim .joystick-base { border-color: rgba(255,82,82,0.45); }
+#joystick-aim.active .joystick-base {
+  background: rgba(255,82,82,0.22);
+  border-color: #ff5252;
+  box-shadow: 0 0 20px rgba(255,82,82,0.35);
+}
 .joystick-knob {
   position: absolute;
   left: 50%; top: 50%;
@@ -284,6 +335,11 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   background: rgba(255,235,59,0.65);
   border-color: #ffeb3b;
 }
+#joystick-aim.active .joystick-knob {
+  background: rgba(255,82,82,0.85);
+  border-color: #fff;
+}
+
 .touch-button {
   position: fixed;
   pointer-events: auto;
@@ -303,47 +359,31 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   color: #000;
   transform: scale(0.92);
 }
-/* FIRE: big red button, right side, below the aim stick. */
-#touch-fire {
-  right: calc(20px + env(safe-area-inset-right));
-  bottom: calc(180px + env(safe-area-inset-bottom));
-  width: 84px; height: 84px;
-  background: rgba(255,82,82,0.55);
-  border-color: rgba(255,82,82,0.85);
-  font-size: 16px; letter-spacing: 1px;
-}
-#touch-fire:active, #touch-fire.active {
-  background: rgba(255,82,82,0.95);
-  color: #fff;
-}
-/* BLD: smaller, between FIRE and ammo. */
+
+/* v0.3.0-pre28b: BLD + ammo live in the bottom-centre row, between
+   the two sticks. Centred with a fixed gap so the layout is the
+   same on any landscape viewport. */
 #touch-build {
-  right: calc(120px + env(safe-area-inset-right));
-  bottom: calc(120px + env(safe-area-inset-bottom));
+  left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(calc(-50% - 100px));  /* sit to the left of centre */
   width: 56px; height: 56px;
   font-size: 13px;
   background: rgba(38,166,154,0.55);
   border-color: rgba(38,166,154,0.85);
 }
-/* Ammo switcher: three small buttons stacked between sticks. */
+#touch-build:active, #touch-build.active {
+  background: rgba(38,166,154,0.95);
+  color: #fff;
+}
 .touch-button.ammo {
   width: 48px; height: 48px;
   font-size: 18px; font-weight: 900;
   bottom: calc(20px + env(safe-area-inset-bottom));
 }
-#touch-ammo-u { left: calc(180px + env(safe-area-inset-left)); background: rgba(102,187,106,0.55); border-color: rgba(102,187,106,0.85); }
-#touch-ammo-p { left: calc(240px + env(safe-area-inset-left)); background: rgba(41,182,246,0.55); border-color: rgba(41,182,246,0.85); }
-#touch-ammo-t { left: calc(300px + env(safe-area-inset-left)); background: rgba(255,82,82,0.55); border-color: rgba(255,82,82,0.85); }
-/* On very narrow screens, ammo row is too wide — stack vertically
-   on the left side under the move stick. */
-@media (max-width: 420px) {
-  #touch-ammo-u, #touch-ammo-p, #touch-ammo-t {
-    left: calc(170px + env(safe-area-inset-left));
-  }
-  #touch-ammo-u { bottom: calc(170px + env(safe-area-inset-bottom)); }
-  #touch-ammo-p { bottom: calc(110px + env(safe-area-inset-bottom)); }
-  #touch-ammo-t { bottom: calc(50px  + env(safe-area-inset-bottom)); }
-}
+#touch-ammo-u { left: calc(50% - 36px); transform: translateX(-50%); background: rgba(102,187,106,0.55); border-color: rgba(102,187,106,0.85); }
+#touch-ammo-p { left: 50%;              transform: translateX(-50%); background: rgba(41,182,246,0.55); border-color: rgba(41,182,246,0.85); }
+#touch-ammo-t { left: calc(50% + 36px); transform: translateX(-50%); background: rgba(255,82,82,0.55); border-color: rgba(255,82,82,0.85); }
+
 /* Canvas itself must not interpret browser-level touches — pinch
    zoom, double-tap zoom, pull-to-refresh, text selection, callout. */
 canvas#game { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

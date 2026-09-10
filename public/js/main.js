@@ -711,6 +711,28 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pointerdown', acquireWakeLock, { once: true });
 window.addEventListener('keydown',     acquireWakeLock, { once: true });
 
+// v0.3.0-pre28b: try to lock the device into landscape orientation
+// on the first user gesture. The ScreenOrientation API requires
+// (a) a user gesture and (b) the page to be in fullscreen / PWA
+// mode on iOS Safari (the call throws on desktop browsers and on
+// any context where the OS doesn't allow programmatic rotation).
+// Failure is silent — the portrait warning overlay handles the UX
+// fallback if the lock didn't take. Re-attempt on every pointer
+// event in case the first attempt was denied (e.g. Chrome on
+// Android may accept only after the page is added to the home
+// screen).
+async function tryLockLandscape() {
+  if (!screen.orientation || !screen.orientation.lock) return;
+  try {
+    await screen.orientation.lock('landscape');
+  } catch (e) {
+    // iOS Safari without PWA mode, or the user denied the prompt.
+    // The portrait-warning overlay tells the player to rotate.
+  }
+}
+window.addEventListener('pointerdown', tryLockLandscape, { once: false });
+window.addEventListener('keydown',     tryLockLandscape, { once: false });
+
 // Periodic ping + mute toggle
 setInterval(() => net.send({ op: OP.PONG, st: Date.now() }), 5000);
 const muteBtn = $('mute-btn');
