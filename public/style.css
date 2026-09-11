@@ -263,35 +263,10 @@ canvas#game { display: block; width: 100%; height: 100%; cursor: crosshair; outl
   z-index: 20;
 }
 
-/* v0.3.0-pre28b: portrait warning. Shown when the device is a
-   coarse pointer AND the orientation is portrait (viewport taller
-   than wide). The game canvas keeps rendering behind the overlay
-   so the warning is non-blocking — the player can still see the
-   world, they just can't drive. */
-#portrait-warning {
-  display: none;
-  position: fixed; inset: 0;
-  background: rgba(0, 0, 0, 0.78);
-  z-index: 40;
-  align-items: center; justify-content: center;
-  pointer-events: none;  /* let touches pass through to the canvas */
-}
-#portrait-warning .portrait-box {
-  background: rgba(0, 0, 0, 0.85);
-  border: 2px solid #ffeb3b;
-  border-radius: 12px;
-  padding: 24px 32px;
-  text-align: center;
-  max-width: 80vw;
-}
-#portrait-warning .portrait-icon { font-size: 56px; margin-bottom: 12px; }
-#portrait-warning .portrait-msg {
-  color: #ffeb3b; font-size: 18px; font-weight: 700;
-  letter-spacing: 1px;
-}
-@media (pointer: coarse) and (orientation: portrait) {
-  #portrait-warning { display: flex; }
-}
+/* v0.3.0-pre28c: portrait warning + orientation lock removed. The
+   player rotates the phone manually. If they keep portrait, the
+   two sticks + BLD/ammo row overlap the HUD a bit but the game
+   stays playable. No overlay, no programmatic rotation lock. */
 
 /* Each joystick + button re-enables pointer-events on its own area
    and sits above the safe-area insets. The bases are translucent
