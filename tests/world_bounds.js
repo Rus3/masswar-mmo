@@ -60,14 +60,18 @@ function case1() {
 function case2() {
   console.log('[world_bounds] case 2: isWalkable straddling boundary');
   const m = makeEmptyMap();
-  // 5×5 heavy at the right edge (x=123, last column 123..127) — only
-  // 2 cells in-map (123, 124). Both empty → walkable.
+  // v0.3.0-pre31: 10x world. The right-edge straddling footprint is
+  // at (TILES_X - 2, TILES_Y - 2) and overlaps only the last 2 cols
+  // / rows of the in-map region. The brick must be placed inside
+  // that overlap (not at the absolute corner 124/92 from the
+  // pre31 small map).
   check(isWalkable(m, TILES_X - 2, TILES_Y - 2, 5) === true,
     '5x5-corner-straddling-clear', 'expected walkable (in-map portion clear)');
-  // Place a brick at (124, 92) — the in-map portion of the footprint
-  // at (123, 91) 5×5 (cells 123..127 × 91..95; in-map 123..124 × 91..92)
-  // contains (124, 92) → blocked.
-  m.tiles[92 * TILES_X + 124] = 1;
+  // Place a brick at the right-bottom in-map corner of the overlap.
+  // Overlap = (TILES_X-2 .. TILES_X-1) x (TILES_Y-2 .. TILES_Y-1),
+  // so the brick at (TILES_X-1, TILES_Y-1) is in-map and inside the
+  // overlap → blocked.
+  m.tiles[(TILES_Y - 1) * TILES_X + (TILES_X - 1)] = 1;
   check(isWalkable(m, TILES_X - 2, TILES_Y - 2, 5) === false,
     '5x5-corner-straddling-brick', 'expected blocked (brick in in-map portion)');
   // Heavy at far-negative: footprint (-100, -100, 5) → in-map portion empty.

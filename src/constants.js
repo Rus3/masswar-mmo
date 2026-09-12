@@ -4,12 +4,20 @@
 const PROTOCOL_VERSION = 1;
 
 // ─── World ────────────────────────────────────────────────────────────────
-const WORLD_W = 4000;          // px
-const WORLD_H = 3000;          // px
+// v0.3.0-pre31: world size 10× in each direction (was 4000x3000 =
+// 12 MP, now 40000x30000 = 1.2 GP). The full pre-rendered static map
+// would be 4.8 GB at 4 bytes/pixel — too big for any device —
+// so public/js/world.js pre-renders it in 4096x4096 chunks (16 MB
+// each) with an LRU cache. Server-side spatial systems still
+// iterate the full tile grid (WORLD_W / TILE = 1250 tiles wide),
+// but only entities in/near the camera contribute to the wire
+// snapshot (interest management in src/systems/interest.js).
+const WORLD_W = 40000;         // px (was 4000; pre31 10x scale-up)
+const WORLD_H = 30000;         // px (was 3000)
 const TILE = 32;               // tile size px
 const WALL_TILE = 32;          // wall tile = TILE (square brick)
-const TILES_X = Math.floor(WORLD_W / TILE);  // 125
-const TILES_Y = Math.floor(WORLD_H / TILE);  // 93
+const TILES_X = Math.floor(WORLD_W / TILE);  // 1250
+const TILES_Y = Math.floor(WORLD_H / TILE);  // 937
 
 // ─── Grid (Phase 1: TZ v0.6 §3.2 + §4.1) ────────────────────────────────
 // 1 grid cell = TILE px. Tanks occupy an integer number of cells
@@ -323,6 +331,10 @@ const MAX_BOT_FACTORY_BOTS_PER_OWNER = 10;
 // defined here for completeness; respawn-on-vault logic is a Phase 6
 // feature and the vault stays at zero this phase. Inventory is infinite.
 const RESOURCE_TYPES = ['uranium', 'plutonium', 'thorium'];
+// Frozen "empty" bag — spread to create a fresh per-type counter object
+// without accidentally sharing a reference. Use as `{ ...EMPTY_INVENTORY }`
+// (or `{ ...EMPTY_INVENTORY, uranium: 5 }` to seed a non-zero type).
+const EMPTY_INVENTORY = Object.freeze({ uranium: 0, plutonium: 0, thorium: 0 });
 const RESOURCE_COLORS = {
   uranium: '#66bb6a',     // green
   plutonium: '#29b6f6',   // blue
@@ -662,6 +674,11 @@ const COLOR_CORNERS = [
   { id: 3, name: 'cyan',  angleDeg: 180, pos: { x: TILES_X - 1, y: TILES_Y - 1 } },
 ];
 const COLOR_CORNER_ANGLES = [0, 120, 240, 180];   // by cornerId
+// Three chromodynamics "base" colors (radians). R=0°, G=120°, B=240°.
+// Used by splitCrystalByColor (player.js) and the death-drop
+// logic in game.js#killPlayer. Kept here so both call sites use
+// the same canonical values.
+const COLOR_BASES_RAD = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3];
 // M_tank: mass threshold for tank color inertia (TZ §4.3). The
 // vector θ_tank only shifts when a new color has at least M_tank
 // mass in inventory. scout=0 (instant), light=10k, medium=100k,
@@ -793,7 +810,7 @@ module.exports = {
   // Phase 6 (additive — death & respawn)
   RESPAWN_DELAY_MS, VAULT_TRANSFER_RATES, RESPAWN_RANDOM_MAX_ATTEMPTS,
   RECONNECT_GRACE_MS, PID_MAX_LEN, PID_REGEX,
-  RESOURCE_TYPES, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,
+  RESOURCE_TYPES, EMPTY_INVENTORY, RESOURCE_COLORS, RESOURCE_INITIAL, VAULT_INITIAL,
   COIN_DENOMS, COIN_DENOM_SIZES_PX, COIN_DENOM_WEIGHTS, COIN_PICKUP_RADIUS_PX,
   COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
   COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
@@ -818,7 +835,7 @@ module.exports = {
   BOT_MAX_TIER,
   // v0.3.0-pre25 (additive — chromodynamics v0.7: 4 corner spawns +
   // continuous color circle + mine escalating + death drop 10-20)
-  TILE_SAND_LOCAL, COLOR_CORNERS, COLOR_CORNER_ANGLES,
+  TILE_SAND_LOCAL, COLOR_CORNERS, COLOR_CORNER_ANGLES, COLOR_BASES_RAD,
   M_TANK_BY_SIZE, TIER_EVOLUTION_COST,
   SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
   CENTRAL_OUTPOST_HP, CENTRAL_OUTPOST_COUNT,

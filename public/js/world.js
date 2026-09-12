@@ -220,31 +220,53 @@ const TILE_COLORS = {
 // correct. Dead bricks (no longer in state.staticBricks) are re-
 // painted to TILE_COLORS[0] (hard ground) in drawStaticBricks,
 // preserving the v0.3.0-pre27 invariant «под уничтоженной стеной —
+// hard ground, не песок». v0.3.0-pre31: world is 10x bigger
+// (40000x30000 = 1.2 GP) so the full pre-render would be 4.8 GB —
+// impossible. The static map is now split into CHUNK_SIZE × CHUNK_SIZE
+// (2048×2048 = 4 MB each) tiles that are pre-rendered lazily on
+// first viewport-visible. The LRU cache holds up to MAX_CHUNKS (16
+// = 64 MB max). Each chunk has a unique key `${chunkX},${chunkY}`;
+// the cache is `Map<key, Canvas>` per m, keyed by the m object via
+// a top-level WeakMap so buildLocalMap returns can be GC'd without
+// leaking the chunks. drawWorld iterates the visible chunks and
+// blits each one with a single drawImage.
 // hard ground, не песок». The cache is keyed on the staticMap object
 // (WeakMap) — when buildLocalMap returns a new map (new seed, or
 // island reset), the old cache entry is GC'd automatically.
-const staticMapCache = new WeakMap();
+const CHUNK_SIZE = 2048;
+const CHUNK_TILES = CHUNK_SIZE / TILE;          // 64
+const MAX_CHUNKS = 16;                          // LRU cap (~64 MB max)
+const staticChunkCache = new WeakMap();        // m → Map<key, Canvas>
 
-function getStaticMapCanvas(m) {
-  const cached = staticMapCache.get(m);
-  if (cached) return cached;
+function getOrRenderChunk(m, chunkX, chunkY) {
+  let perMap = staticChunkCache.get(m);
+  if (!perMap) { perMap = new Map(); staticChunkCache.set(m, perMap); }
+  const key = chunkX + ',' + chunkY;
+  const hit = perMap.get(key);
+  if (hit) {
+    perMap.delete(key); perMap.set(key, hit);    // LRU touch
+    return hit;
+  }
+  const tx0 = chunkX * CHUNK_TILES;
+  const ty0 = chunkY * CHUNK_TILES;
+  const txN = Math.min(tx0 + CHUNK_TILES, m.tilesX);
+  const tyN = Math.min(ty0 + CHUNK_TILES, m.tilesY);
+  const pxW = (txN - tx0) * TILE;
+  const pxH = (tyN - ty0) * TILE;
   const cv = document.createElement('canvas');
-  cv.width = m.tilesX * TILE;
-  cv.height = m.tilesY * TILE;
+  cv.width = pxW;
+  cv.height = pxH;
   const cctx = cv.getContext('2d');
-  // Pre-fill: saddle-brown hard ground as the base, then overlay
-  // tile-specific fills. tile=0 cells are already saddle brown so we
-  // skip them in the main loop (they'd re-fill the same colour).
   cctx.fillStyle = TILE_COLORS[0];
-  cctx.fillRect(0, 0, cv.width, cv.height);
-  for (let ty = 0; ty < m.tilesY; ty++) {
-    for (let tx = 0; tx < m.tilesX; tx++) {
+  cctx.fillRect(0, 0, pxW, pxH);
+  for (let ty = ty0; ty < tyN; ty++) {
+    for (let tx = tx0; tx < txN; tx++) {
       const t = m.tiles[ty * m.tilesX + tx];
       if (t === 0) continue;
       const color = TILE_COLORS[t];
       if (!color) continue;
-      const sx = tx * TILE;
-      const sy = ty * TILE;
+      const sx = (tx - tx0) * TILE;
+      const sy = (ty - ty0) * TILE;
       cctx.fillStyle = color;
       cctx.fillRect(sx, sy, TILE, TILE);
       if (t === 1) {
@@ -273,80 +295,110 @@ function getStaticMapCanvas(m) {
         cctx.arc(sx + 16, sy + 22, 7, 0, Math.PI * 2);
         cctx.fill();
       } else if (t === 5) {
-        // sand dunes — pattern tied to WORLD coords (tx, ty), so the
-        // blit preserves the «tank travels over dunes» feel.
         const seed = (tx * 31 + ty * 17) & 0xff;
         cctx.strokeStyle = 'rgba(150, 100, 50, 0.18)';
         cctx.lineWidth = 1;
         for (let i = 0; i < 3; i++) {
           const yOff = ((i * 10 + (seed & 0x7)) % TILE) | 0;
           const xOff = (((seed >> i) & 0x3)) | 0;
-          const x0 = tx * TILE + xOff;
-          const y0 = ty * TILE + yOff;
           cctx.beginPath();
-          cctx.moveTo(x0, y0);
-          cctx.lineTo(x0 + 12, y0 - 4);
+          cctx.moveTo(sx + xOff, sy + yOff);
+          cctx.lineTo(sx + xOff + 12, sy + yOff - 4);
           cctx.stroke();
         }
         cctx.fillStyle = 'rgba(120, 80, 40, 0.30)';
         for (let i = 0; i < 3; i++) {
-          const px = tx * TILE + ((seed >> (i * 3)) & 0x1f);
-          const py = ty * TILE + ((seed >> (i * 3 + 5)) & 0x1f);
+          const px = sx + ((seed >> (i * 3)) & 0x1f);
+          const py = sy + ((seed >> (i * 3 + 5)) & 0x1f);
           cctx.fillRect(px, py, 1, 1);
         }
       }
     }
   }
-  // 4 corner base perimeters + flags. Static map feature, painted
-  // once in the pre-render so we don't touch them every frame.
+  // Corner-base flag/decoration, painted into any chunk that
+  // overlaps a base. Drawn into each chunk once so we don't
+  // recompute per-frame.
   for (const b of m.bases) {
+    if (b.x + b.w < tx0 * TILE || b.x > txN * TILE) continue;
+    if (b.y + b.h < ty0 * TILE || b.y > tyN * TILE) continue;
+    const ox = b.x - tx0 * TILE;
+    const oy = b.y - ty0 * TILE;
     if (b.color) {
       cctx.fillStyle = b.color;
-      cctx.fillRect(b.x, b.y, b.w, TILE);
-      cctx.fillRect(b.x, b.y + b.h - TILE, b.w, TILE);
-      cctx.fillRect(b.x, b.y + TILE, TILE, b.h - 2 * TILE);
-      cctx.fillRect(b.x + b.w - TILE, b.y + TILE, TILE, b.h - 2 * TILE);
+      cctx.fillRect(ox, oy, b.w, TILE);
+      cctx.fillRect(ox, oy + b.h - TILE, b.w, TILE);
+      cctx.fillRect(ox, oy + TILE, TILE, b.h - 2 * TILE);
+      cctx.fillRect(ox + b.w - TILE, oy + TILE, TILE, b.h - 2 * TILE);
     }
     cctx.strokeStyle = '#ffeb3b';
     cctx.lineWidth = 2;
-    cctx.strokeRect(b.x, b.y, b.w, b.h);
+    cctx.strokeRect(ox, oy, b.w, b.h);
     cctx.fillStyle = b.color || '#ff5252';
     cctx.beginPath();
-    cctx.moveTo(b.x + b.w/2, b.y + b.h/2 - 12);
-    cctx.lineTo(b.x + b.w/2 + 14, b.y + b.h/2 - 6);
-    cctx.lineTo(b.x + b.w/2, b.y + b.h/2);
+    cctx.moveTo(ox + b.w/2, oy + b.h/2 - 12);
+    cctx.lineTo(ox + b.w/2 + 14, oy + b.h/2 - 6);
+    cctx.lineTo(ox + b.w/2, oy + b.h/2);
     cctx.fill();
     cctx.fillStyle = '#5d4037';
-    cctx.fillRect(b.x + b.w/2 - 1, b.y + b.h/2 - 12, 2, 24);
+    cctx.fillRect(ox + b.w/2 - 1, oy + b.h/2 - 12, 2, 24);
   }
-  staticMapCache.set(m, cv);
+  // LRU eviction.
+  if (perMap.size >= MAX_CHUNKS) {
+    const oldestKey = perMap.keys().next().value;
+    const oldest = perMap.get(oldestKey);
+    perMap.delete(oldestKey);
+    if (oldest && oldest.width) oldest.width = 0;
+  }
+  perMap.set(key, cv);
   return cv;
+}
+
+// v0.3.0-pre31: legacy stub. The Pixi renderer (pixi-renderer.js)
+// used to call getStaticMapCanvas to wrap the pre-rendered canvas.
+// Now that the map is chunked, callers should iterate visible
+// chunks via drawWorld. Returning null here tells the Pixi path
+// to use the chunk-based blit directly.
+export function getStaticMapCanvas(m) {
+  return null;
 }
 
 export function drawWorld(ctx, camera, state) {
   const m = getMap(state.worldSeed || 42);
-  // v0.3.0-pre27: blit the pre-rendered static map. One drawImage
-  // replaces the ~836-tile (38×22 viewport at 0.5× scale) per-frame
-  // fillRect loop. Source rect: camera viewport in world coords;
-  // dest rect: same shape at (0,0). camera.x/y are world coords
-  // (top-left of the visible area in world units).
-  const staticCv = getStaticMapCanvas(m);
-  // Clamp the source rect to the actual world bounds so the camera
-  // doesn't try to read off the pre-rendered canvas. drawImage
-  // silently stretches OOB pixels — clamping keeps the blit
-  // geometrically honest. The OOB margin (camera outside world
-  // bounds) is covered by the renderer's pre-fill sand-tan in
-  // render.js#draw (outside the worldScale block).
-  let srcX = Math.max(0, camera.x);
-  let srcY = Math.max(0, camera.y);
-  const srcW = Math.min(staticCv.width, camera.x + camera.viewW) - srcX;
-  const srcH = Math.min(staticCv.height, camera.y + camera.viewH) - srcY;
-  if (srcW > 0 && srcH > 0) {
-    ctx.drawImage(
-      staticCv,
-      srcX, srcY, srcW, srcH,
-      srcX - camera.x, srcY - camera.y, srcW, srcH
-    );
+  // v0.3.0-pre31: chunked blit. For each visible chunk
+  // (CHUNK_SIZE px per side), get-or-render the chunk canvas and
+  // blit it with one drawImage. The number of chunks visible at
+  // any time is `(viewW/CHUNK_SIZE+1) × (viewH/CHUNK_SIZE+1)`,
+  // which at 0.5x world scale and a 1216×704 viewport is at most
+  // (1216/2048+1)² = 4 chunks. With CHUNK_SIZE=2048 each is
+  // 4 MB → 16 MB peak instead of the 4.8 GB a single-canvas
+  // pre-render would need for the whole 40000×30000 map.
+  const camX0 = Math.max(0, Math.floor(camera.x));
+  const camY0 = Math.max(0, Math.floor(camera.y));
+  const camX1 = Math.min(m.tilesX * TILE, Math.ceil(camera.x + camera.viewW));
+  const camY1 = Math.min(m.tilesY * TILE, Math.ceil(camera.y + camera.viewH));
+  if (camX1 <= camX0 || camY1 <= camY0) return;
+  const chunkX0 = Math.floor(camX0 / CHUNK_SIZE);
+  const chunkY0 = Math.floor(camY0 / CHUNK_SIZE);
+  const chunkX1 = Math.floor((camX1 - 1) / CHUNK_SIZE);
+  const chunkY1 = Math.floor((camY1 - 1) / CHUNK_SIZE);
+  for (let cy = chunkY0; cy <= chunkY1; cy++) {
+    for (let cx = chunkX0; cx <= chunkX1; cx++) {
+      const cv = getOrRenderChunk(m, cx, cy);
+      // Source rect: intersect the chunk with the camera viewport.
+      const chunkSrcX = Math.max(cx * CHUNK_SIZE, camX0);
+      const chunkSrcY = Math.max(cy * CHUNK_SIZE, camY0);
+      const chunkSrcW = Math.min((cx + 1) * CHUNK_SIZE, camX1) - chunkSrcX;
+      const chunkSrcH = Math.min((cy + 1) * CHUNK_SIZE, camY1) - chunkSrcY;
+      if (chunkSrcW <= 0 || chunkSrcH <= 0) continue;
+      // Inside the chunk canvas, the source is offset by cx*CHUNK_SIZE.
+      ctx.drawImage(
+        cv,
+        chunkSrcX - cx * CHUNK_SIZE, chunkSrcY - cy * CHUNK_SIZE,
+        chunkSrcW, chunkSrcH,
+        chunkSrcX - camera.x, chunkSrcY - camera.y,
+        chunkSrcW, chunkSrcH
+      );
+    }
   }
   // v0.3.0-pre27: wall-hit flash. EV.DAMAGE (kind: 'wall') pushes
   // a {x, y, t} into state.wallHitFlashes in event_fx.js. We draw a

@@ -19,6 +19,9 @@ const {
   firstBlockingBuilding, firstBlockingLegacyWall,
 } = require('../src/systems/player_motion');
 const { makeBuilding } = require('../src/building');
+// v0.3.0-pre31: 10x world. Tests now derive edge positions from
+// TILES_X / TILES_Y instead of hardcoded values.
+const { TILES_X } = require('../src/constants');
 
 let exitCode = 0;
 function pass(name) { console.log(`  PASS  ${name}`); }
@@ -301,9 +304,13 @@ function main() {
   const sandbox2 = new Game();
   sandbox2.init();
   const p12 = makePlayer('p12', 'pid-12');
-  // Place outside the top-right base, just to the left of its left wall.
-  p12.gridX = 110; p12.gridY = 3;
-  p12.px = 110 * 32 + 32; p12.py = 3 * 32 + 32;
+  // v0.3.0-pre31: world is 10x bigger (TILES_X=1250). The top-right
+  // base sits at gridX = TILES_X - 14, so we park the player just
+  // to the left of the base's left wall (gridX = TILES_X - 16,
+  // gridY = 3 to stay near the top edge). All other geometry
+  // (homeBaseIdx = 2 = bottom-left base, etc.) is unchanged.
+  p12.gridX = TILES_X - 16; p12.gridY = 3;
+  p12.px = p12.gridX * 32 + 32; p12.py = p12.gridY * 32 + 32;
   p12.x = p12.px; p12.y = p12.py;
   p12.vx = 0; p12.vy = 0;
   p12.size = 2; p12.allowedDoorOwners = new Set();
@@ -312,13 +319,16 @@ function main() {
   // top-right base walls should NOT be passable for them.
   p12.homeBaseIdx = 2;
   sandbox2.players.set(p12.id, p12);
-  p12.inputFlags = 8; // RIGHT — toward the base wall at gx=111..122
+  p12.inputFlags = 8; // RIGHT — toward the base wall at gx=1236..1247
   for (let i = 0; i < 30; i++) {
     updatePlayer(sandbox2, p12, 0.033, Date.now() + i * 33);
   }
-  // The base wall (gx=111 is the left wall of the top-right base) should
-  // block — player should be at gx<=110 (snapped to the wall edge).
-  if (p12.gridX <= 110) {
+  // The base wall (TILES_X - 14 is the left wall of the top-right
+  // base) should block. The player starts at gx = TILES_X - 16 and
+  // should not move past the wall (the 2-cell scout footprint has its
+  // right edge at gx + 2 = TILES_X - 14, which IS the wall column
+  // — collision means gx never advances past TILES_X - 16).
+  if (p12.gridX <= TILES_X - 16) {
     pass(`base-wall-blocks-from-outside (gx=${p12.gridX}, px=${p12.px.toFixed(1)})`);
   } else {
     fail('base-wall-blocks-from-outside', `tank passed base wall from outside: gx=${p12.gridX}, px=${p12.px.toFixed(1)}`);
