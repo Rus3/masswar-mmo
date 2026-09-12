@@ -3,12 +3,18 @@
 import { Net } from './net.js';
 import { Input } from './input.js';
 import { Renderer } from './render.js';
+import { PixiRenderer } from './pixi-renderer.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
 import { OP, EV, INPUT, BRANCH_TYPES, BARREL_TIP_FACTOR, MUZZLE_GAP_PX } from './constants.js';
 import { getOrCreatePid, createReconnectController } from './reconnect.js';
 import { applyEventFx } from './event_fx.js';
 import { muzzleFlash } from './particle.js';
+// v0.3.0-pre29: snapshot interpolation. Each entity carries a 4-sample
+// ring of (x, y, t) so the render loop blends at `now - 100ms` instead
+// of snapping on each packet. Falls back gracefully when the server
+// omits the timestamp (legacy JSON path / pre29 servers).
+import { pushSample, sampleAt, renderTimeMs } from './interpolator.js';
 // v0.6 "Web Worker for client prediction" — off-main-thread NPC
 // interpolation. The Host owns the Worker and a sync inline fallback
 // (used when `Worker` is unavailable, e.g. very old browsers or the
@@ -89,18 +95,36 @@ const state = {
 // `_initial` → return the current x/y (the player just appeared, no
 // interpolation possible). Missing `lastSnapshotAt` (cold start) →
 // returns current x/y too, because alpha would otherwise be NaN.
-// These are arrow functions (no `this` binding) — they close over the
-// `state` const, which is never reassigned, so the reference stays
-// valid for the lifetime of the page.
+// v0.3.0-pre29: ring-buffer interpolation is preferred when the
+// entity has `_ib` (set by the snapshot handler). The ring buffer
+// reads samples by server-clock timestamp and blends at
+// `renderTimeMs = now - 100ms`, so packet loss and variable
+// snapshot timing don't cause jitter. The 1-step `_prev` fallback
+// is kept for legacy / non-timestamped snapshots.
 const SNAPSHOT_MS = 1000 / 15;  // mirrors src/constants.js#SNAPSHOT_MS
+// Server-to-client clock offset. We track this from snapshot
+// `msg.t` so the client perf clock and the server Date.now() clock
+// stay in sync. Updated by the snapshot handler (state.clockOffsetMs).
 state.getDisplayX = (p) => {
-  if (!p || !p._prev || p._prev._initial) return p ? p.x : 0;
+  if (!p) return 0;
+  if (p._ib && state.clockOffsetMs != null) {
+    const t = performance.now() + state.clockOffsetMs - 100;
+    const s = sampleAt(p, t);
+    return s.x;
+  }
+  if (!p._prev || p._prev._initial) return p.x;
   const dt = performance.now() - (state.lastSnapshotAt || 0);
   const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
   return p._prev.x + (p.x - p._prev.x) * alpha;
 };
 state.getDisplayY = (p) => {
-  if (!p || !p._prev || p._prev._initial) return p ? p.y : 0;
+  if (!p) return 0;
+  if (p._ib && state.clockOffsetMs != null) {
+    const t = performance.now() + state.clockOffsetMs - 100;
+    const s = sampleAt(p, t);
+    return s.y;
+  }
+  if (!p._prev || p._prev._initial) return p.y;
   const dt = performance.now() - (state.lastSnapshotAt || 0);
   const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
   return p._prev.y + (p.y - p._prev.y) * alpha;
@@ -141,7 +165,20 @@ if (typeof window !== 'undefined') {
 const input = new Input(canvas, { onToggle: () => sendInputNow(), onAmmo: () => sendInputNow() });
 const net = new Net();
 const hud = new HUD(state);
-const renderer = new Renderer(ctx, state);
+// v0.3.0-pre30: Pixi.js WebGL renderer for the world layer. The
+// Canvas2D Renderer is kept around for one frame as a fallback in
+// case Pixi init fails (e.g. WebGL not available in a sandbox). Both
+// renderers take the same `state` object — the active one is
+// whichever won the async init race. The Canvas2D path will be
+// removed in v0.3.0-pre31 once Pixi is validated.
+let renderer = new Renderer(ctx, state);
+const pixiRenderer = new PixiRenderer();
+pixiRenderer.init(canvas).then(() => {
+  // Pixi won. Replace the Canvas2D Renderer for future frames.
+  renderer = pixiRenderer;
+}).catch((e) => {
+  console.warn('[v0.3.0-pre30] Pixi init failed, falling back to Canvas2D:', e);
+});
 const persistentPid = getOrCreatePid();
 const reconnect = createReconnectController({ net, state, persistentPid, $ });
 
@@ -234,16 +271,25 @@ net.on('snapshot', (msg) => {
   state.stats = msg.stats;
   state.players.clear();
   const now = performance.now();
-  // v0.3.0-pre23: sub-pixel interpolation. The snapshot handler runs at
-  // ~15 Hz (SNAPSHOT_MS = 1000/15 ≈ 66.67 ms — see src/constants.js),
-  // but the render loop runs at ~60 Hz. Without interpolation the tank
-  // visibly jumps between snapshots (the user called this "jitters a
-  // little when moving"). Stash each player's previous position as
-  // `_prev` on the new player object so the per-frame interpolator
-  // (`state.getDisplayX/Y` below) can blend prev → curr over the
-  // 66.67 ms window between snapshots. The first time we see a player
-  // there is no prev, so we mark `_prev._initial = true` and the
-  // interpolator snaps to the current position.
+  // v0.3.0-pre29: server-side timestamp for ring-buffer snapshot
+  // interpolation. The server stamps every snapshot with its
+  // Date.now() (ms since epoch) — not perf.now(), because perf.now()
+  // is per-frame and resets on tab switches. We use msg.t as the
+  // server clock and blend at `renderTimeMs = now - 100ms` (server
+  // clock units). If the server omits `t` (legacy / JSON path), we
+  // fall back to performance.now() at receive time so the old
+  // `_prev` 1-step interpolation still works.
+  const tServer = (typeof msg.t === 'number' && msg.t > 0)
+    ? msg.t
+    : now;
+  // v0.3.0-pre29: ring-buffer snapshot interpolation. Each entity
+  // (player / wall / bullet / worm / item) keeps a 4-sample ring
+  // of (x, y, t) so the render loop can blend the two samples
+  // straddling renderTimeMs. The pre23 single-step `_prev` is
+  // kept as a fallback when msg.t is missing (server didn't
+  // upgrade to the timestamped snapshot).
+  // v0.3.0-pre23: sub-pixel interpolation (kept as a 1-step
+  // fallback below for non-timestamped snapshots).
   for (const p of msg.players) {
     const existing = state.players.get(p.id);
     if (existing) {
@@ -251,9 +297,26 @@ net.on('snapshot', (msg) => {
     } else {
       p._prev = { x: p.x, y: p.y, hp: p.hp, _initial: true };
     }
+    // pre29: push the new sample into the ring buffer.
+    if (typeof pushSample === 'function') {
+      pushSample(p, p.x, p.y, tServer);
+    }
     state.players.set(p.id, p);
   }
   state.lastSnapshotAt = now;
+  // v0.3.0-pre29: clock-offset tracking. The server sends `msg.t`
+  // (Date.now() when it built the snapshot). We compute the offset
+  // between our perf clock and the server clock as
+  //   server_now - client_now = msg.t - performance.now()
+  // and store it in state.clockOffsetMs. The interpolator uses
+  // this to read server-clock render time. Smoothed with an
+  // exponential moving average so a single jittery packet doesn't
+  // wobble the rendering.
+  if (typeof msg.t === 'number' && msg.t > 0) {
+    const measured = msg.t - now;
+    if (state.clockOffsetMs == null) state.clockOffsetMs = measured;
+    else state.clockOffsetMs = state.clockOffsetMs * 0.9 + measured * 0.1;
+  }
   state.items = msg.items;
   state.walls = msg.walls;
   // v0.3.0-pre27: stash the previous (x, y) of each bullet on the
@@ -664,7 +727,25 @@ function renderLoop() {
   const t0 = performance.now();
   pumpPredictor();
   const t1 = performance.now();
-  renderer.draw();
+  // v0.3.0-pre30: Pixi renderer (preferred) or Canvas2D fallback.
+  // Pixi's ticker runs on its own RAF, so we only need to call
+  // `sync(state)` here — Pixi draws automatically. The Canvas2D
+  // path uses `draw()` for everything.
+  if (renderer === pixiRenderer) {
+    // Push the latest snapshot into the sprite pools. The pre-
+    // rendered static map sprite is rebuilt lazily from
+    // `state.staticMapCanvas` once the first snapshot arrives.
+    if (state.worldSeed != null) {
+      // Make sure the static-map sprite reflects the current world.
+      // buildLocalMap() is cached in world.js so this is O(1) after
+      // the first frame.
+      const cv = window.__buildLocalMapForPixi?.(state.worldSeed);
+      if (cv) state.staticMapCanvas = cv;
+    }
+    renderer.sync(state);
+  } else {
+    renderer.draw();
+  }
   const t2 = performance.now();
   if (PERF) {
     // Compose a flat snapshot of the per-pass deltas for this frame.
