@@ -54,12 +54,16 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // This gives us a deterministic layout for sand-boundary tests (case
 // 12) without depending on the seed=42 procedural distribution.
 function makeSandPatchMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  // v0.3.0-pre33: sparse Map<idx, value>. Only the sand cells in
+  // (5,5)..(10,10) are stored (36 entries); every other cell is
+  // "empty" via missing key. Downstream code reads via .get(idx) ||
+  // 0 or .has(idx), exactly as in production.
+  const tiles = new Map();
+  const bhp = new Map();
   // Sand patch from (5,5) to (10,10).
   for (let y = 5; y <= 10; y++) {
     for (let x = 5; x <= 10; x++) {
-      tiles[y * TILES_X + x] = TILE_SAND;
+      tiles.set(y * TILES_X + x, TILE_SAND);
     }
   }
   return { tiles, bhp, bases: [] };
@@ -343,7 +347,7 @@ function caseBulletDamage() {
     // Widen the sand patch.
     for (let y = 45; y <= 55; y++) {
       for (let x = 45; x <= 55; x++) {
-        world.tiles[y * TILES_X + x] = TILE_SAND;
+        world.tiles.set(y * TILES_X + x, TILE_SAND);
       }
     }
     const g = makeFakeGame(world);
@@ -387,7 +391,7 @@ function caseBulletDamage() {
     const world = makeSandPatchMap();
     for (let y = 45; y <= 55; y++) {
       for (let x = 45; x <= 55; x++) {
-        world.tiles[y * TILES_X + x] = TILE_SAND;
+        world.tiles.set(y * TILES_X + x, TILE_SAND);
       }
     }
     const g = makeFakeGame(world);
@@ -453,7 +457,7 @@ function caseBulletDamage() {
     const world = makeSandPatchMap();
     for (let y = 45; y <= 55; y++) {
       for (let x = 45; x <= 55; x++) {
-        world.tiles[y * TILES_X + x] = TILE_SAND;
+        world.tiles.set(y * TILES_X + x, TILE_SAND);
       }
     }
     const g = makeFakeGame(world);

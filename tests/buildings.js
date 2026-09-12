@@ -112,10 +112,10 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // The cases that DO mutate the map (21, 23) only touch isolated
 // cells — (10,10) for the brick init, (20,20) for test 23's water.
 const _miniMapSingleton = (() => {
-  const tiles = new Uint32Array(TILES_X * TILES_Y);
-  const bhp = new Uint32Array(TILES_X * TILES_Y);
-  tiles[10 * TILES_X + 10] = 1;  // brick
-  bhp[10 * TILES_X + 10] = 25;
+  const tiles = new Map();
+  const bhp = new Map();
+  tiles.set(10 * TILES_X + 10, 1);  // brick
+  bhp.set(10 * TILES_X + 10, 25);
   return { tiles, bhp, bases: [] };
 })();
 function miniMap() {
@@ -385,8 +385,8 @@ function main() {
   // (20, 20) would persist into the shared singleton and reject the
   // teleport placement in case 47.
   const m23base = miniMap();
-  const m23 = { ...m23base, tiles: new Uint32Array(m23base.tiles) };
-  m23.tiles[20 * TILES_X + 20] = 3;
+  const m23 = { ...m23base, tiles: new Map(m23base.tiles) };
+  m23.tiles.set(20 * TILES_X + 20, 3);
   check(canBuildOnCell(m23, 20, 20, 1) === false, 'can-build-water', 'expected false');
 
   // ── Case 24: isCellBuildable overlap detection

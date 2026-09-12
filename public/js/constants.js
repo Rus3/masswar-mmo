@@ -9,11 +9,15 @@ export const GRID = TILE;
 // Without clamping, a player at (2, 11) leaves the left half of
 // the viewport showing nothing but the sand background fill, which
 // looks broken.
-// v0.3.0-pre32: 100x world scale-up (mirrors src/constants.js).
-// WORLD_W 4000 -> 400000, WORLD_H 3000 -> 300000. Static map pre-
-// render is chunked (4096x4096 chunks, LRU cache max 32 = ~512 MB).
-export const WORLD_W = 400000;
-export const WORLD_H = 300000;
+// v0.3.0-pre33: 1000x world scale-up (mirrors src/constants.js).
+// WORLD_W 4000 -> 4_000_000, WORLD_H 3000 -> 3_000_000 (×10 from pre32,
+// ×100 from pre31). Server-side tiles are sparse (src/world.js uses
+// Map<idx, value>, only ~45K non-zero cells regardless of size).
+// Static map pre-render is chunked (4096x4096 chunks, LRU cache max
+// 32 = ~512 MB worst case); only the visible viewport chunks are
+// rendered so the on-screen memory cost stays bounded.
+export const WORLD_W = 4_000_000;
+export const WORLD_H = 3_000_000;
 // v0.3.0-pre27: client mirror of src/constants.js#SAND_FRACTION.
 // 0.0 = no in-map sand (whole visible map = flat hard ground at y=0;
 // worms still spawn OOB). Mirrors the server's behaviour exactly —

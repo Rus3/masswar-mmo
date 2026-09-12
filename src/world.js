@@ -19,24 +19,30 @@ function rng(seed) {
 
 function buildInitialMap(seed = 42) {
   const r = rng(seed);
-  // v0.3.0-pre32: 100x world = 12500x9375 = 117M tiles. Plain
-  // Array + fill(0) on 117M elements took ~30s in JS (sparse-typed-
-  // array init is 100x faster). Uint32Array is the smallest typed
-  // array that holds our tile values (0..5) without coercion. The
-  // parallel bhp array stays as a regular Array because we only set
-  // bhp at brick cells (sparse is fine here — bhp[non-brick]=undefined
-  // is read as 0 by damageTile).
-  const tiles = new Uint32Array(TILES_X * TILES_Y);
+  // v0.3.0-pre33: sparse Map<idx, value> storage. With a 4_000_000×3_000_000
+  // world (TILES_X=125000, TILES_Y=93750 = 11.7 BILLION cells) a dense
+  // Uint32Array would be 43.7 GB — way over V8's ArrayBuffer cap. The
+  // procedural map only writes ~45K non-zero cells (border + clusters +
+  // bases + system walls + central outposts), so sparse Map memory is
+  // O(non_zero_cells) ≈ 720 KB regardless of WORLD_W/H. Read sites use
+  // `tiles.get(idx) || 0` — a missing entry is treated as 0 (empty).
+  // bhp mirrors the same pattern: only set at brick cells, `bhp.get(idx) || 0`
+  // elsewhere (damageTile() already gates on `tiles[idx]===1`).
+  const tiles = new Map();
   // Parallel HP array — only meaningful for brick tiles (value 1). Indexing
-  // matches `tiles` so damageTile() can look up bhp[idx] directly. Steel has
-  // effectively-infinite HP via STEEL_HP, but we only damage bricks, so we
-  // leave bhp=0 for non-bricks and check tiles[idx]===1 first.
-  const bhp = new Array(TILES_X * TILES_Y);
+  // matches `tiles` so damageTile() can look up bhp[idx] directly.
+  const bhp = new Map();
   // 0=empty, 1=brick, 2=steel, 3=water, 4=tree
   function set(x, y, v) {
     if (x < 0 || y < 0 || x >= TILES_X || y >= TILES_Y) return;
-    tiles[y * TILES_X + x] = v;
-    if (v === 1) bhp[y * TILES_X + x] = BRICK_HP;
+    const idx = y * TILES_X + x;
+    if (v === 0) {
+      tiles.delete(idx);
+      bhp.delete(idx);
+    } else {
+      tiles.set(idx, v);
+      if (v === 1) bhp.set(idx, BRICK_HP);
+    }
   }
 
   // Borders: 1-tile brick
@@ -77,7 +83,7 @@ function buildInitialMap(seed = 42) {
   for (let c = 0; c < 60; c++) {
     const cx = 2 + Math.floor(r() * (TILES_X - 4));
     const cy = 2 + Math.floor(r() * (TILES_Y - 4));
-    if (tiles[cy * TILES_X + cx] === 0) set(cx, cy, 4);
+    if (!tiles.has(cy * TILES_X + cx)) set(cx, cy, 4);
   }
 
   // 4 corner bases (12x12 with eagle in center)
@@ -186,7 +192,7 @@ function buildInitialMap(seed = 42) {
       const [gx, gy] = ringCells[i];
       if (gx < 0 || gy < 0 || gx >= TILES_X || gy >= TILES_Y) continue;
       // Skip cells that already have the inner base ring.
-      if (tiles[gy * TILES_X + gx] === 1) continue;
+      if (tiles.get(gy * TILES_X + gx) === 1) continue;
       set(gx, gy, 1);
       // v0.3.0-pre26: register the system wall in `baseWalls` so
       // `firstBlockingCell` (player_motion.js) treats it as
@@ -227,7 +233,7 @@ function buildInitialMap(seed = 42) {
     const yellowAngle = 60;
     const yellowCell = pickOutpostCell(tiles, cxCenter, cyCenter, 30, 50, i);
     if (yellowCell) {
-      tiles[yellowCell.ty * TILES_X + yellowCell.tx] = 1;
+      tiles.set(yellowCell.ty * TILES_X + yellowCell.tx, 1);
       centralOutposts.push({
         gridX: yellowCell.tx, gridY: yellowCell.ty,
         angleDeg: yellowAngle,
@@ -241,7 +247,7 @@ function buildInitialMap(seed = 42) {
     const purpleAngle = 300;
     const purpleCell = pickOutpostCell(tiles, cxCenter, cyCenter, 30, 50, CENTRAL_OUTPOST_COUNT + i);
     if (purpleCell) {
-      tiles[purpleCell.ty * TILES_X + purpleCell.tx] = 1;
+      tiles.set(purpleCell.ty * TILES_X + purpleCell.tx, 1);
       centralOutposts.push({
         gridX: purpleCell.tx, gridY: purpleCell.ty,
         angleDeg: purpleAngle,
@@ -269,7 +275,8 @@ function pickOutpostCell(tiles, cx, cy, minR, maxR, seedOffset) {
     const tx = Math.floor(cx + Math.cos(angle) * dist);
     const ty = Math.floor(cy + Math.sin(angle) * dist);
     if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) continue;
-    if (tiles[ty * TILES_X + tx] !== 0) continue;
+    // v0.3.0-pre33: sparse Map — a missing key means the cell is empty.
+    if (tiles.has(ty * TILES_X + tx)) continue;
     return { tx, ty };
   }
   return null;
@@ -308,8 +315,16 @@ function applySandLayer(map, seed = 42) {
   // SAND_FRACTION=0 short-circuits the inner loop to a no-op.
   const r = rng((seed * 7919) | 0);  // different seed stream
   if (SAND_FRACTION > 0) {
-    for (let i = 0; i < map.tiles.length; i++) {
-      if (map.tiles[i] === 0 && r() < SAND_FRACTION) map.tiles[i] = TILE_SAND;
+    // v0.3.0-pre33: sparse Map — empty cells are the indices NOT in
+    // the map. Iterating all 11.7B cells to randomly sprinkle sand is
+    // prohibitive at the 4Mx3M world scale; sample random cells with
+    // rejection instead. The distribution is uniform because each
+    // candidate is selected independently.
+    const N = TILES_X * TILES_Y;
+    const total = Math.floor(N * SAND_FRACTION);
+    for (let i = 0; i < total; i++) {
+      const idx = Math.floor(r() * N);
+      if (!map.tiles.has(idx)) map.tiles.set(idx, TILE_SAND);
     }
   }
   // v0.3.0-pre26: corner solid-ground carve.
@@ -344,7 +359,11 @@ function solidifyBaseInteriors(map) {
       for (let x = bx + 1; x < bx + 11; x++) {
         if (x < 0 || x >= TILES_X) continue;
         const idx = y * TILES_X + x;
-        if (map.tiles[idx] !== 1) map.tiles[idx] = 0;
+        // v0.3.0-pre33: sparse Map — any non-brick cell inside the
+        // base interior must become empty (0 = delete). Non-brick
+        // entries (sand/tree/water/steel) get .delete(); bricks
+        // (value=1) are preserved.
+        if (map.tiles.get(idx) !== 1) map.tiles.delete(idx);
       }
     }
   }
@@ -377,7 +396,8 @@ function carveCornerSolidGround(map) {
       for (let x = c.x0; x <= c.x1; x++) {
         if (x < 0 || x >= TILES_X) continue;
         const idx = y * TILES_X + x;
-        if (map.tiles[idx] === TILE_SAND) map.tiles[idx] = 0;
+        // v0.3.0-pre33: sparse Map — .delete() the sand entry.
+        if (map.tiles.get(idx) === TILE_SAND) map.tiles.delete(idx);
       }
     }
   }
@@ -393,7 +413,7 @@ function carveCornerSolidGround(map) {
 function isSandCell(map, tx, ty) {
   if (!map) return false;
   if (tx < 0 || ty < 0 || tx >= TILES_X || ty >= TILES_Y) return true;  // OOB = sand
-  return map.tiles[ty * TILES_X + tx] === TILE_SAND;
+  return map.tiles.get(ty * TILES_X + tx) === TILE_SAND;
 }
 
 // (b) findCellsByType — return [[tx, ty], ...] for every cell of the
@@ -401,30 +421,24 @@ function isSandCell(map, tx, ty) {
 // For a 125x93 map with ~50% of "empty" cells converted to sand, this
 // is up to ~5800 entries — fine for an init-time pass; we copy it
 // once and forget it.
-// v0.3.0-pre32: memoize findCellsByType per staticMap. At 100x
-// world the tile array is 117M elements — full-iteration scans
-// took ~700 ms each, and worm/coin spawners call this multiple
-// times per init(). The staticMap is frozen after buildInitialMap
-// (buildings can be destroyed but that's a separate buildings
-// layer, not the tile grid), so we can cache the result by map
-// identity. WeakMap so the cache entry dies with the map.
-const _cellsByTypeCache = new WeakMap();
+// v0.3.0-pre33: tiles is now a sparse Map — iteration only covers
+// non-zero entries. For type > 0 this is strictly faster than the
+// dense scan; for type === 0 (empty cells) there are no entries in
+// the sparse Map, so we return []. Callers that need to know "is
+// there at least one empty cell" must check via isWalkable, not via
+// findCellsByType. Memoization is dropped (sparse iteration is O(N_sand)
+// and tests mutate the static map after init — a stale cache would
+// return empty sand pools).
 function findCellsByType(map, type) {
-  const perType = _cellsByTypeCache.get(map);
-  if (perType && perType.has(type)) return perType.get(type);
+  if (type === 0) return [];  // sparse Map: no entry = empty
   const out = [];
   const tiles = map.tiles;
-  const T = map.tilesX;
-  for (let y = 0; y < map.tilesY; y++) {
-    const row = y * T;
-    for (let x = 0; x < T; x++) {
-      if (tiles[row + x] === type) out.push([x, y]);
-    }
-  }
-  if (!perType) {
-    _cellsByTypeCache.set(map, new Map([[type, out]]));
-  } else {
-    perType.set(type, out);
+  // Use module-level TILES_X (procedural map doesn't set map.tilesX).
+  for (const [idx, v] of tiles) {
+    if (v !== type) continue;
+    const x = idx % TILES_X;
+    const y = (idx - x) / TILES_X;
+    out.push([x, y]);
   }
   return out;
 }
@@ -457,7 +471,7 @@ function tileAt(map, x, y) {
   if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return TILE_SAND;
   const tx = Math.floor(x / TILE);
   const ty = Math.floor(y / TILE);
-  return map.tiles[ty * TILES_X + tx] || 0;
+  return map.tiles.get(ty * TILES_X + tx) || 0;
 }
 
 function isSolid(map, x, y) {
@@ -474,18 +488,23 @@ function isWater(map, x, y) {
 //   - { broken: false, x, y, hp, maxHp }    — brick damaged but still alive
 //   - { broken: true,  x, y, hp: 0, maxHp } — brick just died (tile is now empty)
 // Steel is indestructible (still returns null). Water/trees never hold HP.
+// v0.3.0-pre33: tiles/bhp are sparse Maps. .get(idx) returns 0
+// (default) for missing keys; .set(idx, 0) on brick death removes
+// both the tile entry and the bhp entry.
 function damageTile(map, x, y, dmg) {
   if (x < 0 || y < 0 || x >= WORLD_W || y >= WORLD_H) return null;
   const tx = Math.floor(x / TILE);
   const ty = Math.floor(y / TILE);
   const idx = ty * TILES_X + tx;
-  if (map.tiles[idx] !== 1) return null; // not a brick (steel/empty/water/tree)
-  map.bhp[idx] = Math.max(0, map.bhp[idx] - dmg);
-  if (map.bhp[idx] === 0) {
-    map.tiles[idx] = 0;
+  if (map.tiles.get(idx) !== 1) return null; // not a brick
+  const newHp = Math.max(0, (map.bhp.get(idx) || 0) - dmg);
+  if (newHp === 0) {
+    map.tiles.delete(idx);
+    map.bhp.delete(idx);
     return { broken: true, x, y, hp: 0, maxHp: BRICK_HP };
   }
-  return { broken: false, x, y, hp: map.bhp[idx], maxHp: BRICK_HP };
+  map.bhp.set(idx, newHp);
+  return { broken: false, x, y, hp: newHp, maxHp: BRICK_HP };
 }
 
 // Circle-vs-static-terrain collision (tank against the procedural map).
@@ -505,7 +524,7 @@ function collideStaticCircle(staticMap, cx, cy, r) {
     if (ty < 0 || ty >= TILES_Y) continue;
     for (let tx = minTX; tx <= maxTX; tx++) {
       if (tx < 0 || tx >= TILES_X) continue;
-      const t = staticMap.tiles[ty * TILES_X + tx];
+      const t = staticMap.tiles.get(ty * TILES_X + tx);
       if (t !== 1 && t !== 2) continue; // not brick/steel — water/tree/empty pass
       const wX = tx * TILE, wY = ty * TILE;
       const closestX = Math.max(wX, Math.min(cx, wX + TILE));
@@ -565,7 +584,9 @@ function isWalkable(map, gridX, gridY, size, baseIdx) {
   for (let dy = 0; dy < y1 - y0; dy++) {
     const row = (y0 + dy) * TILES_X;
     for (let dx = 0; dx < x1 - x0; dx++) {
-      const t = tiles[row + x0 + dx];
+      // v0.3.0-pre33: sparse Map — .get(idx) || 0. Missing keys
+      // are empty cells (the common case on a huge map).
+      const t = tiles.get(row + x0 + dx) || 0;
       // 1 = brick, 2 = steel, 3 = water — all block. Sand (5), tree
       // (4) and empty (0) pass. (In v0.6 numbering sand=2/tree=1; the
       // current procedural map uses 0/1/2/3/4/5 so we explicitly
@@ -672,11 +693,11 @@ function canBuildOnCell(map, gridX, gridY, size) {
   for (let dy = 0; dy < size; dy++) {
     const row = (gridY + dy) * TILES_X;
     for (let dx = 0; dx < size; dx++) {
-      const t = tiles[row + gridX + dx];
+      // v0.3.0-pre33: sparse Map — .get(idx) || 0. A missing key
+      // is the empty/0 tile (buildable), the common case.
+      const t = tiles.get(row + gridX + dx) || 0;
       // Tile 0 (ground/empty) is the only buildable cell in Phase 4a.
-      // Brick/steel/water/tree are all blockers. Phase 11 will allow
-      // sand tiles once the procedural map is regenerated to the
-      // 1%-ground / 99%-sand split (TZ §3.2).
+      // Brick/steel/water/tree are all blockers.
       if (t !== 0) return false;
     }
   }

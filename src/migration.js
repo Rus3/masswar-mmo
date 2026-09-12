@@ -257,7 +257,8 @@ function isFootprintBuildableOnMap(map, gridX, gridY, size) {
   for (let dy = 0; dy < size; dy++) {
     const row = (gridY + dy) * TILES_X;
     for (let dx = 0; dx < size; dx++) {
-      const t = map.tiles[row + gridX + dx];
+      // v0.3.0-pre33: sparse Map — missing keys are 0 (empty).
+      const t = map.tiles.get(row + gridX + dx) || 0;
       if (t !== 0) return false;  // 0 = empty/ground
     }
   }

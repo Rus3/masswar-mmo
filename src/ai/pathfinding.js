@@ -43,7 +43,8 @@ function isCellWalkableForBot(map, buildings, size, tx, ty) {
     for (let dy = 0; dy < size; dy++) {
       const row = (ty + dy) * TILES_X;
       for (let dx = 0; dx < size; dx++) {
-        const t = tiles[row + tx + dx];
+        // v0.3.0-pre33: sparse Map — .get(idx) || 0.
+        const t = tiles.get(row + tx + dx) || 0;
         // 1 = brick, 2 = steel, 3 = water. Trees (4) and sand/empty
         // (0) are passable for the bot.
         if (t === 1 || t === 2 || t === 3) return false;

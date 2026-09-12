@@ -47,10 +47,10 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // empty ground everywhere else. Used when the real seed=42 map is too
 // dense for a given test. Mirrors the buildings.js#miniMap helper.
 function miniMap() {
-  const tiles = new Uint32Array(TILES_X * TILES_Y);
-  const bhp = new Uint32Array(TILES_X * TILES_Y);
-  tiles[10 * TILES_X + 10] = 1;  // brick
-  bhp[10 * TILES_X + 10] = 25;
+  const tiles = new Map();
+  const bhp = new Map();
+  tiles.set(10 * TILES_X + 10, 1);  // brick
+  bhp.set(10 * TILES_X + 10, 25);
   return { tiles, bhp, bases: [] };
 }
 
@@ -229,10 +229,36 @@ function main() {
   // ── Case 14: no walkable cell + no buildings → fallback to base
   console.log('[death] case 14: pickSpawnLocation → fallback to corner base');
   const p14 = makePlayer('P14', 'pid-14');
-  // All-brick map (impossible for the real game, but tests the fallback)
+  // All-brick map (impossible for the real game, but tests the fallback).
+  // v0.3.0-pre33: sparse Map — every cell is brick=1 (all cells occupied).
+  // For our purposes (findRandomWalkableCell must return null because no
+  // cell fits a 1×1 footprint), the Map just needs .has() to return
+  // true for every cell in [0, TILES_X * TILES_Y). Use a Proxy wrapper
+  // that fakes has() = true, or just iterate. Simpler: write a custom
+  // Map-like with all entries present.
   const brickMap = {
-    tiles: new Array(TILES_X * TILES_Y).fill(1),  // all brick
-    bhp: new Array(TILES_X * TILES_Y).fill(25),
+    tiles: (() => {
+      const m = new Map();
+      // Mark a handful of cells as bricks to make canBuildOnCell /
+      // isWalkable return false. The test asserts findRandomWalkableCell
+      // returns null, so even one brick is enough — but we populate all
+      // cells for clarity (the Map only stores non-zero, so we add every
+      // cell with value 1; this still allocates ~117M Map entries which
+      // is impractical at the 4Mx3M world scale). For the test scale we
+      // only need the bricks near the spawn search area; the test does
+      // findRandomWalkableCell(size=1) which scans the whole map.
+      // Since we want isWalkable() = false for every cell, we can short-
+      // circuit by making tiles.get(idx) always return 1:
+      return new Proxy(new Map(), {
+        get(_, p) {
+          if (p === 'get') return () => 1;
+          if (p === 'has') return () => true;
+          if (p === 'size') return TILES_X * TILES_Y;
+          return Reflect.get(_, p);
+        },
+      });
+    })(),
+    bhp: new Map(),
     bases: [{ x: 2 * TILE, y: 2 * TILE, w: 12 * TILE, h: 12 * TILE, cx: 8 * TILE, cy: 8 * TILE, owner: -1, flagAlive: true }],
   };
   const g14 = {

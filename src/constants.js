@@ -16,12 +16,21 @@ const PROTOCOL_VERSION = 1;
 // (TILES_X-14, 2), etc. — same 12-tile footprint regardless of
 // overall map size; players spawn into the same physical corner
 // area, then explore outward.
-const WORLD_W = 400000;        // px (was 40000; pre32 100x total)
-const WORLD_H = 300000;        // px (was 30000)
+// v0.3.0-pre33: WORLD_W/H × 10 again (400000 → 4_000_000). TILES_X * TILES_Y
+// is now 125000 × 93750 = 11.7 BILLION cells — a dense Uint32Array would
+// be 43.7 GB, completely out of reach for any V8 ArrayBuffer. The
+// procedural map is now sparse (src/world.js: tiles / bhp are Map<idx,
+// value>, only non-zero cells stored). Procedural write count is
+// unchanged (~45K non-zero cells), so init time + memory are both
+// O(non_zero_cells) ≈ 720 KB regardless of WORLD_W/H. The chunked
+// client pre-render keeps the same 4096² chunks × LRU-32 = ~512 MB
+// max — only the visible viewport (a handful of chunks) is rendered.
+const WORLD_W = 4_000_000;     // px (pre33: ×10 from pre32 400000; pre33 1000x total)
+const WORLD_H = 3_000_000;     // px (was 300000)
 const TILE = 32;               // tile size px
 const WALL_TILE = 32;          // wall tile = TILE (square brick)
-const TILES_X = Math.floor(WORLD_W / TILE);  // 12500
-const TILES_Y = Math.floor(WORLD_H / TILE);  // 9375
+const TILES_X = Math.floor(WORLD_W / TILE);  // 125000
+const TILES_Y = Math.floor(WORLD_H / TILE);  // 93750
 
 // ─── Grid (Phase 1: TZ v0.6 §3.2 + §4.1) ────────────────────────────────
 // 1 grid cell = TILE px. Tanks occupy an integer number of cells

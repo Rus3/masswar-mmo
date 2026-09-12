@@ -87,16 +87,16 @@ function case2() {
 function case3() {
   console.log('[grid] case 3: isWalkable blocked by brick/steel/water');
   const m = makeEmptyMap();
-  m.tiles[10 * TILES_X + 11] = 1; // brick inside the 2×2 box (10,10)-(11,11)
+  m.tiles.set(10 * TILES_X + 11, 1); // brick inside the 2×2 box (10,10)-(11,11)
   check(isWalkable(m, 10, 10, 2) === false, '2x2-brick', 'expected blocked');
   // Steel on the corner
-  m.tiles[12 * TILES_X + 12] = 2;
+  m.tiles.set(12 * TILES_X + 12, 2);
   check(isWalkable(m, 10, 10, 2) === false, '2x2-steel-corner', 'expected blocked (steel in box? no — only blocks if inside footprint)');
   // 3×3 footprint includes a steel tile
-  m.tiles[21 * TILES_X + 21] = 2;
+  m.tiles.set(21 * TILES_X + 21, 2);
   check(isWalkable(m, 20, 20, 3) === false, '3x3-steel-inside', 'expected blocked');
   // Water blocks
-  m.tiles[22 * TILES_X + 22] = 3;
+  m.tiles.set(22 * TILES_X + 22, 3);
   check(isWalkable(m, 20, 20, 3) === false, '3x3-water-inside', 'expected blocked');
   // 3×3 with water in CORNER (only some cells) — still blocked (any cell blocks)
   // Destroy the brick at (10, 11) → cell is empty again
@@ -125,7 +125,7 @@ function case5() {
   check(tryGridMove(fakeGame, p1, 0, -1, 2) === true, 'up-ok', 'expected move');
   check(p1.gridX === 10 && p1.gridY === 9, 'up-applied', `now at (${p1.gridX}, ${p1.gridY})`);
   // Into a brick wall — place a brick at (5, 4) and try to move there
-  m.tiles[4 * TILES_X + 5] = 1;
+  m.tiles.set(4 * TILES_X + 5, 1);
   const p2 = { gridX: 5, gridY: 5, size: 2 };
   check(tryGridMove(fakeGame, p2, 0, -1, 2) === false, 'up-brick-blocked', 'expected blocked');
   check(p2.gridX === 5 && p2.gridY === 5, 'up-brick-unchanged', 'position should be unchanged');
@@ -135,7 +135,7 @@ function case5() {
   // is clear. The starting position itself is walkable: (5, 5)-(6, 6) is
   // all empty (only row 4 has bricks).
   const m2 = makeEmptyMap();
-  m2.tiles[4 * TILES_X + 5] = 1; m2.tiles[4 * TILES_X + 6] = 1;
+  m2.tiles.set(4 * TILES_X + 5, 1); m2.tiles.set(4 * TILES_X + 6, 1);
   // UP from (5, 5) → footprint would be (5, 4)-(6, 5) → includes
   // (5, 4) and (6, 4) which are bricks → blocked.
   const p3 = { gridX: 5, gridY: 5, size: 2 };
@@ -154,7 +154,7 @@ function case5() {
   // (5..7, 4..6) which includes (7, *) = wall → blocked.
   const m3 = makeEmptyMap();
   for (let ty = 4; ty <= 6; ty++) {
-    m3.tiles[ty * TILES_X + 7] = 1;
+    m3.tiles.set(ty * TILES_X + 7, 1);
   }
   const p4 = { gridX: 5, gridY: 4, size: 3 };
   check(tryGridMove({ staticMap: m3 }, p4, 0, 0, 3) === false, '3x3-tight-corridor', 'expected blocked');
@@ -269,8 +269,8 @@ function case9() {
 }
 
 function makeEmptyMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Map();
+  const bhp = new Map();
   return { tiles, bhp, bases: [] };
 }
 

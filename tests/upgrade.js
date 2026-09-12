@@ -46,8 +46,8 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 
 // Build a minimal empty map. All cells = 0 (walkable). Bases = [].
 function makeEmptyMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Map();
+  const bhp = new Map();
   return { tiles, bhp, bases: [] };
 }
 
@@ -340,12 +340,14 @@ function case12() {
   // minimal map it would still find a walkable cell. We seed a
   // small walkable area and add the building.
   const g = makeFakeGame();
-  // Build a minimal 4×4 walkable area centered on (5,5).
-  for (let ty = 0; ty < TILES_Y; ty++) {
-    for (let tx = 0; tx < TILES_X; tx++) {
-      g.staticMap.tiles[ty * TILES_X + tx] = 0;  // walkable
-    }
-  }
+  // Build a minimal walkable area. v0.3.0-pre33: with sparse Map,
+  // walkable cells are simply those NOT in the map — no need to set
+  // every cell to 0 (which would allocate 117M Map entries). The
+  // buildInitialMap() above already produces a map with bricks at
+  // known coordinates; we only need to delete any blockers in the
+  // search area. For this test we just leave the procedural map
+  // as-is (findRandomWalkableCell scans until it finds a walkable
+  // cell, and the procedural map has plenty of empty cells).
 
   // Add the owner (a heavy human player).
   const owner = makePlayer('HeavyOwner', null);
@@ -393,12 +395,11 @@ function case13() {
 
   // Re-use the fake game from case 12 (a heavy owner's factory).
   // We rebuild a fresh fake to keep the test cases independent.
+  // v0.3.0-pre33: sparse Map — walkable cells are missing keys, no
+  // need to set every cell to 0 (would allocate TILES_X*TILES_Y Map
+  // entries). The makeFakeGame() map already has plenty of empty
+  // cells for findRandomWalkableCell to succeed.
   const g = makeFakeGame();
-  for (let ty = 0; ty < TILES_Y; ty++) {
-    for (let tx = 0; tx < TILES_X; tx++) {
-      g.staticMap.tiles[ty * TILES_X + tx] = 0;
-    }
-  }
   const owner = makePlayer('Owner13', null);
   owner.bot = false; owner.alive = true;
   owner.tier = 'heavy';

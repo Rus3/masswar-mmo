@@ -22,12 +22,12 @@ function fail(name, why) { console.error(`  FAIL  ${name}: ${why}`); exitCode = 
 // Build a minimal 5x5 staticMap: 1 brick at (2, 2), 1 steel at (2, 3), empty
 // elsewhere. Borders are empty too so we can probe from outside.
 function miniMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Map();
+  const bhp = new Map();
   const tx = 2, ty = 2;
-  tiles[ty * TILES_X + tx] = 1;                 // brick
-  bhp[ty * TILES_X + tx] = BRICK_HP;
-  tiles[3 * TILES_X + 2] = 2;                   // steel just below the brick
+  tiles.set(ty * TILES_X + tx, 1);                 // brick
+  bhp.set(ty * TILES_X + tx, BRICK_HP);
+  tiles.set(3 * TILES_X + 2, 2);                   // steel just below the brick
   return { tiles, bhp, bases: [] };
 }
 
@@ -38,9 +38,10 @@ function main() {
   // 1. The procedural map must contain both brick and steel tiles — the
   //    collision code has nothing to test against otherwise.
   let bricks = 0, steels = 0;
-  for (let i = 0; i < map.tiles.length; i++) {
-    if (map.tiles[i] === 1) bricks++;
-    else if (map.tiles[i] === 2) steels++;
+  // v0.3.0-pre33: sparse Map iteration — only non-zero cells.
+  for (const [idx, v] of map.tiles) {
+    if (v === 1) bricks++;
+    else if (v === 2) steels++;
   }
   console.log(`[walls] map tiles: ${bricks} brick, ${steels} steel`);
   if (bricks < 50) fail('map-bricks', `expected ≥50 bricks, got ${bricks}`);
@@ -75,10 +76,10 @@ function main() {
   //    block. Use a separate map with only the brick — no steel neighbour, so
   //    re-probing the brick's center is unambiguous once it's gone.
   const mBrick = (() => {
-    const tiles = new Array(TILES_X * TILES_Y).fill(0);
-    const bhp = new Array(TILES_X * TILES_Y).fill(0);
-    tiles[2 * TILES_X + 2] = 1;
-    bhp[2 * TILES_X + 2] = BRICK_HP;
+    const tiles = new Map();
+    const bhp = new Map();
+    tiles.set(2 * TILES_X + 2, 1);
+    bhp.set(2 * TILES_X + 2, BRICK_HP);
     return { tiles, bhp, bases: [] };
   })();
   for (let i = 0; i < 30; i++) {
@@ -94,11 +95,11 @@ function main() {
   // 5. collideStaticCircle — steel must remain solid even after heavy damage.
   //    Use an isolated cell (no brick above it this time).
   const mSteel = (() => {
-    const tiles = new Array(TILES_X * TILES_Y).fill(0);
-    return { tiles, bhp: new Array(TILES_X * TILES_Y).fill(0), bases: [] };
+    const tiles = new Map();
+    return { tiles, bhp: new Map(), bases: [] };
   })();
   const steelTx = 5, steelTy = 5;
-  mSteel.tiles[steelTy * TILES_X + steelTx] = 2;
+  mSteel.tiles.set(steelTy * TILES_X + steelTx, 2);
   const steelCx = steelTx * TILE + TILE / 2;
   const steelCy = steelTy * TILE + TILE / 2;
   for (let i = 0; i < 30; i++) damageTile(mSteel, steelCx, steelCy, 100);

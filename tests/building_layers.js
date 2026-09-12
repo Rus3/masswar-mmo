@@ -58,10 +58,10 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // Build a minimal map with a single brick at (10, 10). All other
 // cells are 0 (ground/empty). Mirrors the helper in tests/buildings.js.
 function miniMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
-  tiles[10 * TILES_X + 10] = 1;  // brick
-  bhp[10 * TILES_X + 10] = 25;
+  const tiles = new Map();
+  const bhp = new Map();
+  tiles.set(10 * TILES_X + 10, 1);  // brick
+  bhp.set(10 * TILES_X + 10, 25);
   return { tiles, bhp, bases: [] };
 }
 
@@ -435,14 +435,14 @@ function case15() {
   // If for some reason those cells aren't ground in this seed, fall
   // back to a fake-game setup that guarantees ground.
   const canPlaceHere = (gx, gy) => {
-    return g.staticMap.tiles[gy * TILES_X + gx] === 0;
+    return g.staticMap.tiles.get(gy * TILES_X + gx) === undefined;
   };
   if (!canPlaceHere(spawnX, spawnY) || !canPlaceHere(wallX, wallY)) {
     // Fallback: build a fresh fake game with all-tile-0 map.
     const fg = makeFakeGame(p);
     fg.staticMap = (() => {
-      const tiles = new Array(TILES_X * TILES_Y).fill(0);
-      const bhp = new Array(TILES_X * TILES_Y).fill(0);
+      const tiles = new Map();
+      const bhp = new Map();
       return { tiles, bhp, bases: [] };
     })();
     p._game = fg;
@@ -503,8 +503,8 @@ function case16() {
   const g = new Game({});
   g.init();
   // Replace the static map with an all-tile-0 layout for this test.
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Map();
+  const bhp = new Map();
   g.staticMap = { tiles, bhp, bases: [] };
   // Wipe any pre-existing buildings (init() doesn't place any, but
   // the init may have spawned worms on sand cells that the worms

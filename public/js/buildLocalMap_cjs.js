@@ -36,8 +36,19 @@ function rng(seed) {
 function buildLocalMap(seed = 42) {
   const r = rng(seed);
   const tilesX = TILES_X, tilesY = TILES_Y;
-  const tiles = new Uint8Array(tilesX * tilesY);
-  const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) tiles[y * tilesX + x] = v; };
+  // v0.3.0-pre33: sparse Map<idx, value>. The procedural map only
+  // writes ~700 non-zero cells (border + clusters + bases + steel +
+  // water + trees) out of 125×93 = 11625 — sparse Map memory is
+  // trivial and the world size no longer affects init time.
+  const tiles = new Map();
+  const set = (x, y, v) => {
+    if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) return;
+    const idx = y * tilesX + x;
+    if (v === 0) tiles.delete(idx);
+    else tiles.set(idx, v);
+  };
+  const has = (x, y) => tiles.has(y * tilesX + x);
+  const get = (x, y) => tiles.get(y * tilesX + x) || 0;
   // Borders: 1-tile brick.
   for (let x = 0; x < tilesX; x++) { set(x, 0, 1); set(x, tilesY - 1, 1); }
   for (let y = 0; y < tilesY; y++) { set(0, y, 1); set(tilesX - 1, y, 1); }
@@ -67,7 +78,7 @@ function buildLocalMap(seed = 42) {
   for (let c = 0; c < 60; c++) {
     const cx = 2 + Math.floor(r() * (tilesX - 4));
     const cy = 2 + Math.floor(r() * (tilesY - 4));
-    if (tiles[cy * tilesX + cx] === 0) set(cx, cy, 4);
+    if (!has(cx, cy)) set(cx, cy, 4);
   }
   // 4 corner bases.
   const bases = [
@@ -99,8 +110,13 @@ function buildLocalMap(seed = 42) {
   })();
   const TILE_SAND_LOCAL = TILE_SAND;
   if (SAND_FRACTION > 0) {
-    for (let i = 0; i < tiles.length; i++) {
-      if (tiles[i] === 0 && sandRng() < SAND_FRACTION) tiles[i] = TILE_SAND_LOCAL;
+    // v0.3.0-pre33: sparse Map — sample random cells to add sand
+    // (rejection-sample empty cells).
+    const N = tilesX * tilesY;
+    const total = Math.floor(N * SAND_FRACTION);
+    for (let i = 0; i < total; i++) {
+      const idx = Math.floor(sandRng() * N);
+      if (!tiles.has(idx)) tiles.set(idx, TILE_SAND_LOCAL);
     }
   }
   // v0.3.0-pre23: hard-ground islands.
@@ -117,12 +133,12 @@ function buildLocalMap(seed = 42) {
     for (let tries = 0; tries < 40; tries++) {
       const cx = 6 + Math.floor(islandRng() * (tilesX - 12));
       const cy = 6 + Math.floor(islandRng() * (tilesY - 12));
-      if (tiles[cy * tilesX + cx] !== TILE_SAND_LOCAL) continue;
+      if (get(cx, cy) !== TILE_SAND_LOCAL) continue;
       for (let dy = -Math.floor(size / 2); dy <= Math.floor(size / 2); dy++) {
         for (let dx = -Math.floor(size / 2); dx <= Math.floor(size / 2); dx++) {
           const x = cx + dx, y = cy + dy;
           if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
-          tiles[y * tilesX + x] = 0;
+          set(x, y, 0);  // delete the sand entry
         }
       }
       break;
@@ -145,8 +161,8 @@ function buildLocalMap(seed = 42) {
     for (let y = c.y0; y <= c.y1; y++) {
       for (let x = c.x0; x <= c.x1; x++) {
         if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
-        if (tiles[y * tilesX + x] === TILE_SAND_LOCAL) {
-          tiles[y * tilesX + x] = 0;
+        if (get(x, y) === TILE_SAND_LOCAL) {
+          set(x, y, 0);
         }
       }
     }

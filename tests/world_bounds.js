@@ -28,8 +28,8 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // 32×32 miniMap (all empty). For OOB cells we use values that are
 // clearly outside [0, TILES_X) × [0, TILES_Y).
 function makeEmptyMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Map();
+  const bhp = new Map();
   return { tiles, bhp, bases: [] };
 }
 
@@ -71,7 +71,7 @@ function case2() {
   // Overlap = (TILES_X-2 .. TILES_X-1) x (TILES_Y-2 .. TILES_Y-1),
   // so the brick at (TILES_X-1, TILES_Y-1) is in-map and inside the
   // overlap → blocked.
-  m.tiles[(TILES_Y - 1) * TILES_X + (TILES_X - 1)] = 1;
+  m.tiles.set((TILES_Y - 1) * TILES_X + (TILES_X - 1), 1);
   check(isWalkable(m, TILES_X - 2, TILES_Y - 2, 5) === false,
     '5x5-corner-straddling-brick', 'expected blocked (brick in in-map portion)');
   // Heavy at far-negative: footprint (-100, -100, 5) → in-map portion empty.
@@ -93,7 +93,7 @@ function case3() {
   check(isSandCell(m, 1e6, 1e6) === true, 'isSandCell-far-far',
     'Far OOB must be sand');
   // In-map sand cell (we patch one cell with TILE_SAND)
-  m.tiles[5 * TILES_X + 5] = TILE_SAND;
+  m.tiles.set(5 * TILES_X + 5, TILE_SAND);
   check(isSandCell(m, 5, 5) === true, 'isSandCell-in-map-sand',
     'expected true for in-map sand cell');
   // In-map ground (not sand)
@@ -109,7 +109,7 @@ function case4() {
     `OOB must be TILE_SAND (${TILE_SAND}), got ${tileAt(m, -1, -1)}`);
   check(tileAt(m, TILES_X * TILE, TILES_Y * TILE) === TILE_SAND,
     'tileAt-just-beyond', 'OOB must be TILE_SAND');
-  check(tileAt(m, 1e6, 1e6) === TILE_SAND, 'tileAt-far-far',
+  check(tileAt(m, 1e7, 1e7) === TILE_SAND, 'tileAt-far-far',
     'Far OOB must be TILE_SAND');
   // In-map empty cell returns 0 (ground)
   check(tileAt(m, TILE, TILE) === 0, 'tileAt-in-map-empty',
@@ -137,8 +137,8 @@ function case6() {
   const m = buildInitialMap(42);
   // applySandLayer is called by game.init(), not buildInitialMap. Patch
   // some cells with sand manually.
-  m.tiles[10 * TILES_X + 10] = TILE_SAND;
-  m.tiles[11 * TILES_X + 11] = TILE_SAND;
+  m.tiles.set(10 * TILES_X + 10, TILE_SAND);
+  m.tiles.set(11 * TILES_X + 11, TILE_SAND);
   for (let i = 0; i < 100; i++) {
     const cell = pickRandomSandCell(m, 1);
     check(isSandCell(m, cell.gridX, cell.gridY) === true,
