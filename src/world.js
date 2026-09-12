@@ -19,12 +19,19 @@ function rng(seed) {
 
 function buildInitialMap(seed = 42) {
   const r = rng(seed);
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
+  // v0.3.0-pre32: 100x world = 12500x9375 = 117M tiles. Plain
+  // Array + fill(0) on 117M elements took ~30s in JS (sparse-typed-
+  // array init is 100x faster). Uint32Array is the smallest typed
+  // array that holds our tile values (0..5) without coercion. The
+  // parallel bhp array stays as a regular Array because we only set
+  // bhp at brick cells (sparse is fine here — bhp[non-brick]=undefined
+  // is read as 0 by damageTile).
+  const tiles = new Uint32Array(TILES_X * TILES_Y);
   // Parallel HP array — only meaningful for brick tiles (value 1). Indexing
   // matches `tiles` so damageTile() can look up bhp[idx] directly. Steel has
   // effectively-infinite HP via STEEL_HP, but we only damage bricks, so we
   // leave bhp=0 for non-bricks and check tiles[idx]===1 first.
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const bhp = new Array(TILES_X * TILES_Y);
   // 0=empty, 1=brick, 2=steel, 3=water, 4=tree
   function set(x, y, v) {
     if (x < 0 || y < 0 || x >= TILES_X || y >= TILES_Y) return;
@@ -394,13 +401,30 @@ function isSandCell(map, tx, ty) {
 // For a 125x93 map with ~50% of "empty" cells converted to sand, this
 // is up to ~5800 entries — fine for an init-time pass; we copy it
 // once and forget it.
+// v0.3.0-pre32: memoize findCellsByType per staticMap. At 100x
+// world the tile array is 117M elements — full-iteration scans
+// took ~700 ms each, and worm/coin spawners call this multiple
+// times per init(). The staticMap is frozen after buildInitialMap
+// (buildings can be destroyed but that's a separate buildings
+// layer, not the tile grid), so we can cache the result by map
+// identity. WeakMap so the cache entry dies with the map.
+const _cellsByTypeCache = new WeakMap();
 function findCellsByType(map, type) {
-  if (!map) return [];
+  const perType = _cellsByTypeCache.get(map);
+  if (perType && perType.has(type)) return perType.get(type);
   const out = [];
-  for (let ty = 0; ty < TILES_Y; ty++) {
-    for (let tx = 0; tx < TILES_X; tx++) {
-      if (map.tiles[ty * TILES_X + tx] === type) out.push([tx, ty]);
+  const tiles = map.tiles;
+  const T = map.tilesX;
+  for (let y = 0; y < map.tilesY; y++) {
+    const row = y * T;
+    for (let x = 0; x < T; x++) {
+      if (tiles[row + x] === type) out.push([x, y]);
     }
+  }
+  if (!perType) {
+    _cellsByTypeCache.set(map, new Map([[type, out]]));
+  } else {
+    perType.set(type, out);
   }
   return out;
 }
@@ -590,22 +614,26 @@ function pickRandomSandCell(map, size = 1, outsideOnly = false) {
       return { gridX: cell[0], gridY: cell[1] };
     }
   }
-  // Fallback: pick a direction + distance from the map centre. The
-  // distance lower bound is `TILES_X + 1` (not `TILES_X`) so the
-  // resulting gridX/gridY are guaranteed outside [0, TILES_X) /
-  // [0, TILES_Y) at angle=0 (where the cos(angle) factor is at its
-  // peak and the floor() would otherwise round a position right
-  // at the edge back into the in-map region). v0.3.0-pre27 sanity
-  // fix: the old `dist = TILES_X + ...` could land a worm at
-  // (TILES_X - 1, 0) for cos(angle) ≈ 1.0 and dist = TILES_X —
-  // a cell on the in-map hard-ground zone, defeating the
-  // "outsideOnly" contract. With the +1 lower bound, the closest
-  // OOB cell is one cell beyond the map edge.
-  const angle = Math.random() * Math.PI * 2;
-  const dist = TILES_X + 1 + Math.floor(Math.random() * TILES_X * 4);
+  // Fallback: pick an OOB cell directly. v0.3.0-pre32 — the old
+  // polar-projection formula `Math.cos(angle) * (TILES_X + 1 + ...)`
+  // is BROKEN at the 100x world size: for `angle ∈ [π/2 - δ, π/2 + δ]`
+  // (or near 3π/2) the cos() factor is near zero, so floor(cos*dist)
+  // rounds back to a small gridX value and the resulting cell is
+  // IN-MAP (not OOB). The isSandCell check then fails because the
+  // in-map cell has tile=0 (hard ground), not sand. With a 125-cell
+  // map the dist window was wide enough that cos*dist always
+  // overshot the edge; at 12500×9375 the window is too narrow and
+  // most polar picks land back in-map. Direct coordinate pick
+  // (sign + magnitude on each axis) is always OOB and is just as
+  // random for the worm-spawn use case — the distribution across
+  // the desert doesn't matter to gameplay.
+  const sideX = Math.random() < 0.5 ? -1 : 1;
+  const sideY = Math.random() < 0.5 ? -1 : 1;
+  const distX = 1 + Math.floor(Math.random() * TILES_X * 4);
+  const distY = 1 + Math.floor(Math.random() * TILES_Y * 4);
   return {
-    gridX: Math.floor(Math.cos(angle) * dist),
-    gridY: Math.floor(Math.sin(angle) * dist),
+    gridX: sideX < 0 ? -distX : TILES_X + distX,
+    gridY: sideY < 0 ? -distY : TILES_Y + distY,
   };
 }
 

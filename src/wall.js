@@ -27,7 +27,19 @@ function makeWall(type, x, y) {
 
 // Grid-based collision lookup. Walls live on tile grid (1 tile = 1 cell).
 // Each cell: null | wallRef.
+//
+// v0.3.0-pre32: lazy allocation. On a 400000×300000 world the dense
+// array is 117M slots = ~30 s to .fill(null) — completely unacceptable
+// for an init() that calls rebuildGrid() 3+ times. With no walls (the
+// common post-init state before any player-built brick exists) the
+// grid is unused; we return null and let the read paths no-op.
+// getCell / collideCircleWalls / pruneDeadWalls all defensive-null
+// the gridObj. As soon as `walls.length > 0` (a player builds a
+// brick) the next rebuildGrid() allocates the dense array (still
+// ~30 s once, but it only happens once per wall-build cycle, not
+// per init/spawn).
 function buildGrid(walls) {
+  if (!walls || walls.length === 0) return null;
   const cols = Math.floor(WORLD_W / TILE);
   const rows = Math.floor(WORLD_H / TILE);
   const grid = new Array(cols * rows).fill(null);
@@ -42,6 +54,7 @@ function buildGrid(walls) {
 }
 
 function getCell(gridObj, tx, ty) {
+  if (!gridObj) return null;
   const { grid, cols, rows } = gridObj;
   if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) return null;
   return grid[ty * cols + tx];
@@ -50,6 +63,7 @@ function getCell(gridObj, tx, ty) {
 // Test if a tank-circle (cx, cy, r) collides with any wall tile.
 // Returns { wall, nx, ny, depth } or null.
 function collideCircleWalls(gridObj, cx, cy, r) {
+  if (!gridObj) return null;
   const { cols, rows } = gridObj;
   const minX = Math.floor((cx - r) / TILE);
   const maxX = Math.floor((cx + r) / TILE);
@@ -88,6 +102,8 @@ function damageWall(wall, dmg) {
 
 // Remove dead walls from list and grid.
 function pruneDeadWalls(walls, gridObj) {
+  if (!walls || walls.length === 0) return;
+  if (!gridObj) return;  // v0.3.0-pre32: no grid allocated when walls was empty
   const { grid, cols } = gridObj;
   for (let i = walls.length - 1; i >= 0; i--) {
     const w = walls[i];

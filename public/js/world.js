@@ -233,9 +233,9 @@ const TILE_COLORS = {
 // hard ground, не песок». The cache is keyed on the staticMap object
 // (WeakMap) — when buildLocalMap returns a new map (new seed, or
 // island reset), the old cache entry is GC'd automatically.
-const CHUNK_SIZE = 2048;
-const CHUNK_TILES = CHUNK_SIZE / TILE;          // 64
-const MAX_CHUNKS = 16;                          // LRU cap (~64 MB max)
+const CHUNK_SIZE = 4096;
+const CHUNK_TILES = CHUNK_SIZE / TILE;          // 128
+const MAX_CHUNKS = 32;                          // LRU cap (~512 MB max)
 const staticChunkCache = new WeakMap();        // m → Map<key, Canvas>
 
 function getOrRenderChunk(m, chunkX, chunkY) {

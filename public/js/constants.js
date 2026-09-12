@@ -9,13 +9,11 @@ export const GRID = TILE;
 // Without clamping, a player at (2, 11) leaves the left half of
 // the viewport showing nothing but the sand background fill, which
 // looks broken.
-// v0.3.0-pre31: 10x world scale-up (mirrors src/constants.js).
-// WORLD_W 4000 -> 40000, WORLD_H 3000 -> 30000. Static map pre-
-// render is chunked (4096x4096 chunks, LRU cache) so the memory
-// cost stays at ~128 MB max instead of the 4.8 GB that one big
-// canvas would need.
-export const WORLD_W = 40000;
-export const WORLD_H = 30000;
+// v0.3.0-pre32: 100x world scale-up (mirrors src/constants.js).
+// WORLD_W 4000 -> 400000, WORLD_H 3000 -> 300000. Static map pre-
+// render is chunked (4096x4096 chunks, LRU cache max 32 = ~512 MB).
+export const WORLD_W = 400000;
+export const WORLD_H = 300000;
 // v0.3.0-pre27: client mirror of src/constants.js#SAND_FRACTION.
 // 0.0 = no in-map sand (whole visible map = flat hard ground at y=0;
 // worms still spawn OOB). Mirrors the server's behaviour exactly —

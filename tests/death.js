@@ -47,8 +47,8 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 // empty ground everywhere else. Used when the real seed=42 map is too
 // dense for a given test. Mirrors the buildings.js#miniMap helper.
 function miniMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+  const tiles = new Uint32Array(TILES_X * TILES_Y);
+  const bhp = new Uint32Array(TILES_X * TILES_Y);
   tiles[10 * TILES_X + 10] = 1;  // brick
   bhp[10 * TILES_X + 10] = 25;
   return { tiles, bhp, bases: [] };
@@ -157,8 +157,12 @@ function main() {
   check(allValid, 'frwc-size2-10trials', 'one or more returned non-walkable cells');
 
   // ── Case 9: findRandomWalkableCell size > map (impossible)
-  console.log('[death] case 9: findRandomWalkableCell size=999');
-  const c9 = findRandomWalkableCell(m8, 999, 5);
+  console.log('[death] case 9: findRandomWalkableCell size > TILES_X');
+  // v0.3.0-pre32: TILES_X = 12500. The pre32 constant 999 is now
+  // smaller than TILES_X, so a 999-cell footprint actually fits.
+  // Use TILES_X + 1 so the footprint is guaranteed to exceed the
+  // map width and isWalkable() can't return true.
+  const c9 = findRandomWalkableCell(m8, TILES_X + 1, 5);
   check(c9 === null, 'frwc-size999-null', `got ${JSON.stringify(c9)}`);
 
   // ── Case 10: findRandomWalkableCell size=1

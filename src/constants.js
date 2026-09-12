@@ -4,20 +4,24 @@
 const PROTOCOL_VERSION = 1;
 
 // ─── World ────────────────────────────────────────────────────────────────
-// v0.3.0-pre31: world size 10× in each direction (was 4000x3000 =
-// 12 MP, now 40000x30000 = 1.2 GP). The full pre-rendered static map
-// would be 4.8 GB at 4 bytes/pixel — too big for any device —
+// v0.3.0-pre32: world size 100x in each direction (was 4000x3000 =
+// 12 MP, now 400000x300000 = 120 GP). The full pre-rendered static
+// map would be 480 GB at 4 bytes/pixel — completely impossible —
 // so public/js/world.js pre-renders it in 4096x4096 chunks (16 MB
-// each) with an LRU cache. Server-side spatial systems still
-// iterate the full tile grid (WORLD_W / TILE = 1250 tiles wide),
-// but only entities in/near the camera contribute to the wire
-// snapshot (interest management in src/systems/interest.js).
-const WORLD_W = 40000;         // px (was 4000; pre31 10x scale-up)
-const WORLD_H = 30000;         // px (was 3000)
+// each) with an LRU cache (max 32 chunks = ~512 MB). Server-side
+// spatial systems still iterate the full tile grid (WORLD_W /
+// TILE = 12500 tiles wide), but only entities in/near the camera
+// contribute to the wire snapshot (interest management in
+// src/systems/interest.js). The corner bases stay at (2, 2),
+// (TILES_X-14, 2), etc. — same 12-tile footprint regardless of
+// overall map size; players spawn into the same physical corner
+// area, then explore outward.
+const WORLD_W = 400000;        // px (was 40000; pre32 100x total)
+const WORLD_H = 300000;        // px (was 30000)
 const TILE = 32;               // tile size px
 const WALL_TILE = 32;          // wall tile = TILE (square brick)
-const TILES_X = Math.floor(WORLD_W / TILE);  // 1250
-const TILES_Y = Math.floor(WORLD_H / TILE);  // 937
+const TILES_X = Math.floor(WORLD_W / TILE);  // 12500
+const TILES_Y = Math.floor(WORLD_H / TILE);  // 9375
 
 // ─── Grid (Phase 1: TZ v0.6 §3.2 + §4.1) ────────────────────────────────
 // 1 grid cell = TILE px. Tanks occupy an integer number of cells

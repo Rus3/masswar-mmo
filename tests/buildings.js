@@ -102,12 +102,24 @@ function check(cond, name, why) { if (cond) pass(name); else fail(name, why); }
 
 // Helper: build a minimal map with a single brick at (10, 10). All
 // other cells are 0 (ground/empty). Returns the standard {tiles, bhp, bases}.
-function miniMap() {
-  const tiles = new Array(TILES_X * TILES_Y).fill(0);
-  const bhp = new Array(TILES_X * TILES_Y).fill(0);
+// v0.3.0-pre32: singleton. The full 117M-cell Uint32Array is 447 MB
+// per allocation; with 38 test cases each calling makeFakeGame →
+// miniMap(), that would be ~17 GB of cumulative ArrayBuffer —
+// V8's ArrayBuffer cap (~4 GB on most platforms) is exceeded and
+// case 39 fails with "Array buffer allocation failed". Tests are
+// sequential and placeBuilding doesn't mutate staticMap.tiles (it
+// uses g.buildings), so a single shared map is safe across cases.
+// The cases that DO mutate the map (21, 23) only touch isolated
+// cells — (10,10) for the brick init, (20,20) for test 23's water.
+const _miniMapSingleton = (() => {
+  const tiles = new Uint32Array(TILES_X * TILES_Y);
+  const bhp = new Uint32Array(TILES_X * TILES_Y);
   tiles[10 * TILES_X + 10] = 1;  // brick
   bhp[10 * TILES_X + 10] = 25;
   return { tiles, bhp, bases: [] };
+})();
+function miniMap() {
+  return _miniMapSingleton;
 }
 
 // Helper: build a fake "Game" with a map + minimal collections. The
@@ -367,7 +379,13 @@ function main() {
 
   // ── Case 23: canBuildOnCell on water
   console.log('[buildings] case 23: canBuildOnCell on water');
-  const m23 = miniMap();
+  // v0.3.0-pre32: clone the singleton tiles before mutation so test 47
+  // (placeBuilding 'teleport' at (20, 20)) isn't blocked by leftover
+  // water. Tests run sequentially; without cloning, m23's water at
+  // (20, 20) would persist into the shared singleton and reject the
+  // teleport placement in case 47.
+  const m23base = miniMap();
+  const m23 = { ...m23base, tiles: new Uint32Array(m23base.tiles) };
   m23.tiles[20 * TILES_X + 20] = 3;
   check(canBuildOnCell(m23, 20, 20, 1) === false, 'can-build-water', 'expected false');
 
