@@ -2,7 +2,7 @@
 // We get tiles from server snapshot (or we compute on first welcome from a generated seed).
 // For simplicity: build tiles locally on welcome with same seed.
 
-import { SAND_FRACTION } from './constants.js';
+import { SAND_FRACTION, WORLD_W, WORLD_H } from './constants.js';
 
 const TILE = 32;
 
@@ -17,42 +17,68 @@ function rng(seed) {
 
 export function buildLocalMap(seed = 42) {
   const r = rng(seed);
-  // server world is 4000x3000 / 32 = 125 x 93
-  const tilesX = 125, tilesY = 93;
-  const tiles = new Uint8Array(tilesX * tilesY);
-  const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < tilesX && y < tilesY) tiles[y * tilesX + x] = v; };
-  for (let x = 0; x < tilesX; x++) { set(x, 0, 1); set(x, tilesY - 1, 1); }
-  for (let y = 0; y < tilesY; y++) { set(0, y, 1); set(tilesX - 1, y, 1); }
-  for (let c = 0; c < 80; c++) {
-    const cx = 2 + Math.floor(r() * (tilesX - 4));
-    const cy = 2 + Math.floor(r() * (tilesY - 4));
-    const len = 3 + Math.floor(r() * 4);
-    const dir = r() < 0.5 ? 0 : 1;
-    for (let i = 0; i < len; i++) {
-      if (dir === 0) set(cx + i, cy, 1); else set(cx, cy + i, 1);
+  // v0.3.0-pre34: tilesX/tilesY derive from WORLD_W/WORLD_H. Mirror of
+  // src/constants.js. Dense array would be 117 MB at WORLD_W=400000;
+  // use a sparse Map<idx, value> instead — only ~700 non-zero cells per
+  // base × 4 bases are stored. Memory is O(non_zero_cells) regardless
+  // of world size.
+  const tilesX = Math.floor(WORLD_W / TILE);
+  const tilesY = Math.floor(WORLD_H / TILE);
+  const tiles = new Map();
+  const set = (x, y, v) => {
+    if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) return;
+    const idx = y * tilesX + x;
+    if (v === 0) tiles.delete(idx);
+    else tiles.set(idx, v);
+  };
+  const has = (x, y) => tiles.has(y * tilesX + x);
+  // v0.3.0-pre34: 4 corner bases spread across the world. Pre33 had
+  // them crammed into (0..4000, 0..3000) — at WORLD_W=400000 the bases
+  // must be at the actual world corners.
+  const bases = [
+    { x: 2 * TILE,                       y: 2 * TILE,                       w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 0, color: '#ff3d3d' },
+    { x: WORLD_W - 14 * TILE,            y: 2 * TILE,                       w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 1, color: '#3dd13d' },
+    { x: 2 * TILE,                       y: WORLD_H - 14 * TILE,            w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 2, color: '#3d7dff' },
+    { x: WORLD_W - 14 * TILE,            y: WORLD_H - 14 * TILE,            w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 3, color: '#3dd1d1' },
+  ];
+  // v0.3.0-pre34: scatter brick/steel/water/tree clusters near EACH
+  // base (60×60 cell window around the base). Pre33 packed everything
+  // into a 125×93 region; pre34 distributes 20/3/2/15 per base × 4 —
+  // same total, spread across the world.
+  for (let bIdx = 0; bIdx < bases.length; bIdx++) {
+    const b = bases[bIdx];
+    const bx0 = Math.max(0, Math.floor(b.x / TILE) - 30);
+    const by0 = Math.max(0, Math.floor(b.y / TILE) - 30);
+    const bx1 = Math.min(tilesX, Math.floor((b.x + b.w) / TILE) + 30);
+    const by1 = Math.min(tilesY, Math.floor((b.y + b.h) / TILE) + 30);
+    const w = bx1 - bx0;
+    const h = by1 - by0;
+    if (w < 5 || h < 5) continue;
+    for (let c = 0; c < 20; c++) {
+      const cx = bx0 + Math.floor(r() * (w - 4));
+      const cy = by0 + Math.floor(r() * (h - 4));
+      const len = 3 + Math.floor(r() * 4);
+      const dir = r() < 0.5 ? 0 : 1;
+      for (let i = 0; i < len; i++) {
+        if (dir === 0) set(cx + i, cy, 1); else set(cx, cy + i, 1);
+      }
+    }
+    for (let c = 0; c < 3; c++) {
+      const cx = bx0 + Math.floor(r() * (w - 6));
+      const cy = by0 + Math.floor(r() * (h - 6));
+      set(cx, cy, 2);
+    }
+    for (let c = 0; c < 2; c++) {
+      const cx = bx0 + Math.floor(r() * (w - 6));
+      const cy = by0 + Math.floor(r() * (h - 6));
+      set(cx, cy, 3); set(cx + 1, cy, 3); set(cx, cy + 1, 3); set(cx + 1, cy + 1, 3);
+    }
+    for (let c = 0; c < 15; c++) {
+      const cx = bx0 + Math.floor(r() * (w - 4));
+      const cy = by0 + Math.floor(r() * (h - 4));
+      if (!has(cx, cy)) set(cx, cy, 4);
     }
   }
-  for (let c = 0; c < 12; c++) {
-    const cx = 3 + Math.floor(r() * (tilesX - 6));
-    const cy = 3 + Math.floor(r() * (tilesY - 6));
-    set(cx, cy, 2);
-  }
-  for (let c = 0; c < 10; c++) {
-    const cx = 3 + Math.floor(r() * (tilesX - 6));
-    const cy = 3 + Math.floor(r() * (tilesY - 6));
-    set(cx, cy, 3); set(cx+1, cy, 3); set(cx, cy+1, 3); set(cx+1, cy+1, 3);
-  }
-  for (let c = 0; c < 60; c++) {
-    const cx = 2 + Math.floor(r() * (tilesX - 4));
-    const cy = 2 + Math.floor(r() * (tilesY - 4));
-    if (tiles[cy * tilesX + cx] === 0) set(cx, cy, 4);
-  }
-  const bases = [
-    { x: 2 * TILE,                y: 2 * TILE,                w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 0, color: '#ff3d3d' },
-    { x: (tilesX - 14) * TILE,    y: 2 * TILE,                w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 1, color: '#3dd13d' },
-    { x: 2 * TILE,                y: (tilesY - 14) * TILE,    w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 2, color: '#3d7dff' },
-    { x: (tilesX - 14) * TILE,    y: (tilesY - 14) * TILE,    w: 12 * TILE, h: 12 * TILE, owner: -1, cornerId: 3, color: '#3dd1d1' },
-  ];
   // bases borders = brick
   for (const b of bases) {
     const bx = b.x / TILE, by = b.y / TILE;
@@ -85,8 +111,12 @@ export function buildLocalMap(seed = 42) {
   })();
   const TILE_SAND_LOCAL = 5;  // mirrors src/constants.js#TILE_SAND
   if (SAND_FRACTION > 0) {
-    for (let i = 0; i < tiles.length; i++) {
-      if (tiles[i] === 0 && sandRng() < SAND_FRACTION) tiles[i] = TILE_SAND_LOCAL;
+    // v0.3.0-pre34: sparse Map — sample random cells (rejection).
+    const N = tilesX * tilesY;
+    const total = Math.floor(N * SAND_FRACTION);
+    for (let i = 0; i < total; i++) {
+      const idx = Math.floor(sandRng() * N);
+      if (!tiles.has(idx)) tiles.set(idx, TILE_SAND_LOCAL);
     }
   }
 
@@ -111,21 +141,16 @@ export function buildLocalMap(seed = 42) {
     for (let tries = 0; tries < 40; tries++) {
       const cx = 6 + Math.floor(islandRng() * (tilesX - 12));
       const cy = 6 + Math.floor(islandRng() * (tilesY - 12));
-      if (tiles[cy * tilesX + cx] !== TILE_SAND_LOCAL) continue;
-      // Carve the island centred on (cx, cy). The loop is
-      // `for (let dy = -Math.floor(size/2); dy <= Math.floor(size/2); dy++)`
-      // so size=3 yields a 3×3 (9 cells), size=4 yields a 5×5
-      // (25 cells, since floor(4/2)=2 and the inclusive range is
-      // 5 values), size=5 also yields 5×5. A 3×3 / 5×5 island mix
-      // matches the spec: small landmarks in the desert.
+      if (tiles.get(cy * tilesX + cx) !== TILE_SAND_LOCAL) continue;
+      // Carve the island centred on (cx, cy).
       for (let dy = -Math.floor(size / 2); dy <= Math.floor(size / 2); dy++) {
         for (let dx = -Math.floor(size / 2); dx <= Math.floor(size / 2); dx++) {
           const x = cx + dx, y = cy + dy;
           if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
-          tiles[y * tilesX + x] = 0;  // hard ground
+          set(x, y, 0);  // delete the sand entry, leaving empty cell
         }
       }
-      break;  // island placed, move to next k
+      break;
     }
   }
 
@@ -141,20 +166,19 @@ export function buildLocalMap(seed = 42) {
   // area is covered — the base perimeter is at the zone's
   // outer edge and is already brick, the interior sand is
   // carved to tile=0.
+  // v0.3.0-pre34: corner solid-ground carve. Anchored to each base
+  // (not world corners — at WORLD_W=400000 carving 12×12 at every
+  // world corner is meaningless). 13×13 cell zone around each base.
   const cornerMax = 12;
-  const corners = [
-    { x0: 0,                       y0: 0,                       x1: cornerMax,             y1: cornerMax },
-    { x0: tilesX - 1 - cornerMax,  y0: 0,                       x1: tilesX - 1,            y1: cornerMax },
-    { x0: 0,                       y0: tilesY - 1 - cornerMax,   x1: cornerMax,             y1: tilesY - 1 },
-    { x0: tilesX - 1 - cornerMax,  y0: tilesY - 1 - cornerMax,   x1: tilesX - 1,            y1: tilesY - 1 },
-  ];
-  for (const c of corners) {
-    for (let y = c.y0; y <= c.y1; y++) {
-      for (let x = c.x0; x <= c.x1; x++) {
-        if (x < 0 || y < 0 || x >= tilesX || y >= tilesY) continue;
-        if (tiles[y * tilesX + x] === TILE_SAND_LOCAL) {
-          tiles[y * tilesX + x] = 0;
-        }
+  for (const b of bases) {
+    const bx = Math.floor(b.x / TILE);
+    const by = Math.floor(b.y / TILE);
+    const x1 = Math.min(tilesX - 1, bx + cornerMax);
+    const y1 = Math.min(tilesY - 1, by + cornerMax);
+    for (let y = by; y <= y1; y++) {
+      for (let x = bx; x <= x1; x++) {
+        if (x < 0 || y < 0) continue;
+        if (tiles.get(y * tilesX + x) === TILE_SAND_LOCAL) set(x, y, 0);
       }
     }
   }
@@ -185,7 +209,9 @@ function solidifyBaseInteriors(tiles, tilesX, tilesY, bases) {
       for (let x = bx + 1; x < bx + 11; x++) {
         if (x < 0 || x >= tilesX) continue;
         const idx = y * tilesX + x;
-        if (tiles[idx] !== 1) tiles[idx] = 0;
+        // v0.3.0-pre34: sparse Map — delete non-brick entries to leave
+        // empty cells.
+        if (tiles.get(idx) !== 1) tiles.delete(idx);
       }
     }
   }
@@ -261,7 +287,7 @@ function getOrRenderChunk(m, chunkX, chunkY) {
   cctx.fillRect(0, 0, pxW, pxH);
   for (let ty = ty0; ty < tyN; ty++) {
     for (let tx = tx0; tx < txN; tx++) {
-      const t = m.tiles[ty * m.tilesX + tx];
+      const t = m.tiles.get(ty * m.tilesX + tx) || 0;
       if (t === 0) continue;
       const color = TILE_COLORS[t];
       if (!color) continue;
@@ -527,7 +553,7 @@ export function drawStaticBricks(ctx, camera, state) {
   const maxTy = Math.min(m.tilesY - 1, Math.ceil((camera.y + camera.viewH) / TILE) + 1);
   for (let ty = minTy; ty <= maxTy; ty++) {
     for (let tx = minTx; tx <= maxTx; tx++) {
-      if (m.tiles[ty * m.tilesX + tx] !== 1) continue;  // only bricks
+      if ((m.tiles.get(ty * m.tilesX + tx) || 0) !== 1) continue;  // only bricks
       if (alive.has(tx + ',' + ty)) continue;             // alive — leave as-is (pre-render is correct)
       // Dead brick: repaint to hard ground (saddle brown). The user
       // invariant «при уничтожении стены под ней не может оказаться

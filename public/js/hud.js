@@ -1,5 +1,5 @@
 // MassWar — HUD + events
-import { EV, BUILD, TANK_TIERS, BRANCH_TYPES, BOT_MAX_TIER } from './constants.js';
+import { EV, BUILD, TANK_TIERS, BRANCH_TYPES, BOT_MAX_TIER, WORLD_W, WORLD_H } from './constants.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -96,21 +96,33 @@ export class HUD {
     if (th) th.textContent = String(inv.thorium || 0);
 
     // leaderboard
-    const lb = [...this.state.players.values()].sort((a, b) => b.score - a.score).slice(0, 10);
+    // v0.6 "Interest management": partial-entity stubs (size: null)
+    // have no `score` / `name` / `color` to display — skip them
+    // so the leaderboard stays clean. The local player is always
+    // sent in full and is included.
+    const lb = [...this.state.players.values()]
+      .filter(p => p.size != null)
+      .sort((a, b) => (b.score || 0) - (a.score || 0))
+      .slice(0, 10);
     const meId = this.state.myId;
     $('lb-list').innerHTML = lb.map(p => {
       const cls = p.id === meId ? 'me' : '';
       return `<li class="${cls}"><span style="color:${p.color}">${escape(p.name)}</span><span>${p.score}</span></li>`;
     }).join('');
 
-    // v0.3.0-pre14: глобальные координаты танка (32px = 1 ед., поддержка
-    // отрицательных и больших значений). Math.floor корректно
-    // обрабатывает отрицательные числа: Math.floor(-1/32) = -1.
+    // v0.3.0-pre14: глобальные координаты танка (32px = 1 ед.).
+    // v0.3.0-pre34: show pixel coords + percent of world bounds (the
+    // cell-coords `gx:gy` from pre14 was meaningless for 400000×300000
+    // — numbers >10000 with no reference for "where in the world").
+    // Format: `px_x/px_y · NN% · NN%` so the player sees both absolute
+    // position and where they sit relative to the world edges.
     const coords = $('coords');
     if (coords) {
-      const gx = Math.floor(me.x / 32);
-      const gy = Math.floor(me.y / 32);
-      coords.textContent = `${gx}:${gy}`;
+      const px = Math.round(me.x);
+      const py = Math.round(me.y);
+      const pctX = Math.max(0, Math.min(100, Math.round((me.x / WORLD_W) * 100)));
+      const pctY = Math.max(0, Math.min(100, Math.round((me.y / WORLD_H) * 100)));
+      coords.textContent = `${px}/${py} · ${pctX}%·${pctY}%`;
     }
 
     // v0.3.0-pre21: upgrade status — shows "Next: L (10k res)" or
@@ -289,7 +301,12 @@ function drawMinimap(state) {
   const me = state.me ? state.me() : null;
   const WINDOW_W = 1200;
   const WINDOW_H = 900;
-  const worldW = 4000, worldH = 3000;
+  // v0.3.0-pre34: use WORLD_W/WORLD_H (mirror of src/constants.js)
+  // instead of hardcoded 4000/3000. Pre34 the minimap was clipped to
+  // the 4000×3000 zone — players outside that zone didn't appear on
+  // the minimap at all. Now the minimap shows the local window ANYWHERE
+  // in the world.
+  const worldW = WORLD_W, worldH = WORLD_H;
   let cx, cy;
   if (me) {
     // v0.3.0-pre23: use the sub-pixel interpolated position so the
@@ -337,6 +354,11 @@ function drawMinimap(state) {
   if (state.walls && state.walls.length) {
     ctx.fillStyle = '#9e9e9e';
     for (const w0 of state.walls) {
+      // v0.6 "Interest management": partial-entity stub. A far
+      // wall has `size: null` and no `type`; skip on the minimap
+      // so the radar stays readable (a 40-player world with 100+
+      // walls each would otherwise paint the entire minimap grey).
+      if (w0.size == null) continue;
       const [px, py] = drawMinimapCoord(w0.x + 16, w0.y + 16);
       ctx.fillRect(px, py, 1, 1);
     }
@@ -346,6 +368,10 @@ function drawMinimap(state) {
   // flat (non-blocking) markers are 1x1.
   if (state.buildings && state.buildings.length) {
     for (const b of state.buildings) {
+      // v0.6 partial-entity stub. A far building comes in as
+      // `{id, x, y, size: null, minimal: true}` — no `kind`,
+      // `gridX`/`gridY`. Skip on the minimap (no useful info).
+      if (b.size == null) continue;
       if (b.destroyedAt) continue;
       const [px, py] = drawMinimapCoord(b.px || b.gridX * 32 + 16, b.py || b.gridY * 32 + 16);
       let color = '#ffeb3b';
@@ -391,6 +417,10 @@ function drawMinimap(state) {
   if (state.bullets && state.bullets.length) {
     ctx.fillStyle = '#ff9800';
     for (const b of state.bullets) {
+      // v0.6 partial-entity stub. Far bullets have no `ammoType`
+      // / `color`; skip so the minimap doesn't fill with orange
+      // dots from a fight 3 screens away.
+      if (b.size == null) continue;
       const [px, py] = drawMinimapCoord(b.x, b.y);
       ctx.fillRect(px, py, 1, 1);
     }
@@ -399,6 +429,9 @@ function drawMinimap(state) {
   if (state.items && state.items.length) {
     ctx.fillStyle = '#ffeb3b';
     for (const it of state.items) {
+      // v0.6 partial-entity stub. Far items have no `type` /
+      // `denom` / `k`; skip on the minimap.
+      if (it.size == null) continue;
       const [px, py] = drawMinimapCoord(it.x, it.y);
       ctx.fillRect(px, py, 1, 1);
     }
@@ -411,6 +444,12 @@ function drawMinimap(state) {
   // interpolate too (just with the same `state.getDisplayX/Y`
   // helpers — no special-casing).
   for (const p of state.players.values()) {
+    // v0.6 partial-entity stub. Far players have no `tier` /
+    // `color` / `alive`; skip on the minimap. The state.players
+    // Map keeps the entry so the id is reserved (the next full
+    // snapshot re-fills the fields when the player comes back
+    // into range).
+    if (p.size == null) continue;
     if (!p.alive) continue;
     const dpx = state.getDisplayX ? state.getDisplayX(p) : p.x;
     const dpy = state.getDisplayY ? state.getDisplayY(p) : p.y;
