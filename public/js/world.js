@@ -615,9 +615,8 @@ export function drawStaticBricks(ctx, camera, state) {
   }
 }
 
-// v0.3.0-pre30: export getStaticMapCanvas + getMap for the Pixi
-// renderer. Pixi renders the static map as a Sprite that wraps
-// the pre-rendered canvas (one batched drawImage-equivalent per
-// frame instead of N fillRect per tile). The cache is per-m
-// (seed) so re-creating it for the same seed is free.
-export { getStaticMapCanvas, getMap };
+// v0.3.0-pre30: re-export getStaticMapCanvas (the legacy Pixi hook,
+// now a stub that returns null since chunked rendering took over)
+// so the Pixi import line `import { getStaticMapCanvas } from
+// './world.js'` doesn't break. getMap is already exported above at
+// its declaration site (export function getMap(seed)).
