@@ -262,6 +262,7 @@ const TILE_COLORS = {
 const CHUNK_SIZE = 4096;
 const CHUNK_TILES = CHUNK_SIZE / TILE;          // 128
 const MAX_CHUNKS = 32;                          // LRU cap (~512 MB max)
+export { CHUNK_SIZE, CHUNK_TILES, MAX_CHUNKS };
 const staticChunkCache = new WeakMap();        // m → Map<key, Canvas>
 
 function getOrRenderChunk(m, chunkX, chunkY) {

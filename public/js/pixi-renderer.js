@@ -27,7 +27,7 @@ import {
   buildAtlas, getSpriteRect, SPRITE,
 } from './sprite-atlas.js';
 import { sampleAt } from './interpolator.js';
-import { getMap, getStaticMapCanvas } from './world.js';
+import { getMap, getOrRenderChunk, CHUNK_SIZE } from './world.js';
 
 // ─── Renderer class ────────────────────────────────────────────────
 export class PixiRenderer {
@@ -45,6 +45,56 @@ export class PixiRenderer {
     this.camera = { x: 0, y: 0, viewW: 0, viewH: 0, worldScale: 0.5 };
     this.resize = this.resize.bind(this);
     this.tick = this.tick.bind(this);
+  }
+
+  // v0.3.0-pre34: chunk sprite pool. Reuses PIXI Sprite objects per
+  // chunk key (cx,cy) so we don't allocate/destroy every frame.
+  // Sprite positions/scales are in WORLD units; the worldContainer's
+  // position + scale (applied in setCamera) handles the camera
+  // transform.
+  _syncChunkSprites(m) {
+    const camX0 = Math.max(0, Math.floor(this.camera.x));
+    const camY0 = Math.max(0, Math.floor(this.camera.y));
+    const camX1 = Math.min(m.tilesX * 32, Math.ceil(this.camera.x + this.camera.viewW));
+    const camY1 = Math.min(m.tilesY * 32, Math.ceil(this.camera.y + this.camera.viewH));
+    if (camX1 <= camX0 || camY1 <= camY0) return;
+    const chunkX0 = Math.floor(camX0 / CHUNK_SIZE);
+    const chunkY0 = Math.floor(camY0 / CHUNK_SIZE);
+    const chunkX1 = Math.floor((camX1 - 1) / CHUNK_SIZE);
+    const chunkY1 = Math.floor((camY1 - 1) / CHUNK_SIZE);
+    if (!this._chunkSprites) this._chunkSprites = new Map();
+    const seen = new Set();
+    for (let cy = chunkY0; cy <= chunkY1; cy++) {
+      for (let cx = chunkX0; cx <= chunkX1; cx++) {
+        const key = cx + ',' + cy;
+        seen.add(key);
+        const cv = getOrRenderChunk(m, cx, cy);
+        if (!cv) continue;
+        let entry = this._chunkSprites.get(key);
+        if (!entry) {
+          entry = {
+            sprite: new Sprite(textureFromCanvas(cv)),
+            canvas: cv,  // track canvas identity to detect cache eviction
+          };
+          this._chunkSprites.set(key, entry);
+          this.layers.staticMap.addChild(entry.sprite);
+        } else if (entry.canvas !== cv) {
+          // Canvas was re-rendered (LRU evicted and re-fetched). Re-bind texture.
+          entry.sprite.texture = textureFromCanvas(cv);
+          entry.canvas = cv;
+        }
+        // World-coord position (worldContainer handles camera transform).
+        entry.sprite.position.set(cx * CHUNK_SIZE, cy * CHUNK_SIZE);
+        entry.sprite.scale.set(1);  // CHUNK_SIZE px per side already
+        entry.sprite.visible = true;
+      }
+    }
+    // Hide sprites that are no longer visible. Keep them in the Map
+    // (reuse next time) — only evict when the chunk canvas changes
+    // (which `getOrRenderChunk`'s LRU handles; we'd just rebind then).
+    for (const [key, entry] of this._chunkSprites) {
+      if (!seen.has(key)) entry.sprite.visible = false;
+    }
   }
 
   // Init: build Pixi Application + sprite atlas + sprite pools.
@@ -93,39 +143,49 @@ export class PixiRenderer {
   }
 
   // Update viewport (camera rect + world container transform).
+  // v0.3.0-pre34: pre33's setCamera() only copied values — sprites at
+  // world coords (e.x, e.y = 65000, 32000) were placed at PIXI coords
+  // (65000, 32000), way off the canvas (1216×704 viewport). The player
+  // saw only the PIXI background sand-tan with no entities. Apply the
+  // Canvas2D equivalent transform (`ctx.scale(worldScale); draw world`)
+  // to the worldContainer so child sprites at world coords are
+  // automatically camera-translated and zoom-scaled.
   setCamera(camera) {
     Object.assign(this.camera, camera);
+    if (this.worldContainer) {
+      const ws = this.camera.worldScale;
+      this.worldContainer.position.set(
+        -this.camera.x * ws,
+        -this.camera.y * ws,
+      );
+      this.worldContainer.scale.set(ws);
+    }
   }
 
   // Per-frame: sync pools with the latest state snapshot. Called
   // by main.js with the rendered state.
   sync(state) {
-    // Static map Sprite — built once from the pre-rendered canvas.
-    // The blit-equivalent in Pixi: place the Sprite at (-camX, -camY)
-    // and let the worldContainer hold it. Since the static map is the
-    // full world, we set its position to (-camX*worldScale, -camY*worldScale)
-    // so it scrolls with the camera.
+    // v0.3.0-pre34: chunked static map. We create ONE Sprite per visible
+    // chunk (CHUNK_SIZE² px each) and reuse them via a Map keyed by
+    // "cx,cy". Pre33 used a single staticMapSprite wrapping the full
+    // 400000×300000 canvas — at 0.5x world scale that single Sprite was
+    // 200000×150000 = 30 GP, way over any reasonable GL texture cap.
+    // Pre34 mirrors drawWorld(): iterate visible chunks, blit each as
+    // a Sprite. LRU is handled inside `getOrRenderChunk` (the underlying
+    // canvas cache), not in PIXI — PIXI just renders whatever's visible.
     if (state.worldSeed != null) {
       const m = getMap(state.worldSeed);
-      const cv = getStaticMapCanvas(m);
-      if (cv) {
-        if (!this.staticMapSprite) {
-          this.staticMapSprite = new Sprite(textureFromCanvas(cv));
-          this.layers.staticMap.addChild(this.staticMapSprite);
-        }
-        this.staticMapSprite.position.set(
-          -this.camera.x * this.camera.worldScale,
-          -this.camera.y * this.camera.worldScale,
-        );
-        this.staticMapSprite.scale.set(this.camera.worldScale);
-      }
+      this._syncChunkSprites(m);
     }
+    // v0.3.0-pre34: worldContainer applies camera transform (set in
+    // setCamera). Sprite positions/scales are in WORLD units — the
+    // worldContainer handles the worldScale zoom + camera offset.
     // Tanks — Sprite pool.
     this.tankPool.sync(state.players.entries(), (s, e) => {
       const disp = this._displayPos(state, e[1], 'tank');
       s.position.set(disp.x, disp.y);
       s.rotation = (e[1].facing || 0) + Math.PI/2;
-      s.scale.set(e[1].size * 16 * this.camera.worldScale);  // tier 2..5 → 32..80 px
+      s.scale.set(e[1].size * 16);  // tier 2..5 → 32..80 world px
       s.alpha = e[1].alive ? 1 : 0.4;
       s.tint = (e[1].branch === 'green') ? 0x66bb6a :
               (e[1].branch === 'blue')  ? 0x42a5f5 :
@@ -134,7 +194,7 @@ export class PixiRenderer {
     // Walls.
     this.wallPool.sync((state.walls || []).entries(), (s, e) => {
       s.position.set(e.x, e.y);
-      s.scale.set(this.camera.worldScale);
+      s.scale.set(1);  // wall sprite is 32×32 world px (1 tile)
       s.alpha = 1;
       // Tint by HP ratio.
       const hpRatio = (e.hp || 0) / Math.max(1, e.maxHp || 1);
@@ -145,7 +205,7 @@ export class PixiRenderer {
     this.bulletPool.sync((state.bullets || []).entries(), (s, e) => {
       const disp = this._displayPos(state, e, 'bullet');
       s.position.set(disp.x, disp.y);
-      s.scale.set((e.radius || 3) * 0.5 * this.camera.worldScale);
+      s.scale.set((e.radius || 3) * 0.5);  // world units
       s.tint = e.color === '#66bb6a' ? 0x66bb6a :
               e.color === '#42a5f5' ? 0x42a5f5 :
               e.color === '#ef5350' ? 0xef5350 : 0xffffff;
@@ -153,7 +213,7 @@ export class PixiRenderer {
     // Items.
     this.itemPool.sync((state.items || []).entries(), (s, e) => {
       s.position.set(e.x, e.y);
-      s.scale.set(this.camera.worldScale);
+      s.scale.set(1);  // 32×32 world px coin / pickup sprite
       s.tint = e.kind === 'coin' ? 0xffd54f :
               e.ammoType === 'uranium' ? 0x66bb6a :
               e.ammoType === 'plutonium' ? 0x42a5f5 :
