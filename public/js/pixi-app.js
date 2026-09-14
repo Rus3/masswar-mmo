@@ -12,7 +12,7 @@
 import {
   Application, Sprite, Texture, Container, Graphics,
   Assets,
-} from 'pixi.js';
+} from '/pixi.js';
 
 // ─── Application bootstrap ──────────────────────────────────────────
 // Single Application instance. Init is async because Pixi v8 needs

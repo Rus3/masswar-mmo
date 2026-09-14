@@ -19,7 +19,7 @@
 // built-in ticker; main.js calls `sync(state)` each frame to push
 // the latest snapshot into the pools.
 
-import { Container, Sprite, Texture, Ticker } from 'pixi.js';
+import { Container, Sprite, Texture, Ticker } from '/pixi.js';
 import {
   createPixiApp, SpritePool, textureFromCanvas,
 } from './pixi-app.js';

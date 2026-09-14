@@ -265,7 +265,7 @@ const MAX_CHUNKS = 32;                          // LRU cap (~512 MB max)
 export { CHUNK_SIZE, CHUNK_TILES, MAX_CHUNKS };
 const staticChunkCache = new WeakMap();        // m → Map<key, Canvas>
 
-function getOrRenderChunk(m, chunkX, chunkY) {
+export function getOrRenderChunk(m, chunkX, chunkY) {
   let perMap = staticChunkCache.get(m);
   if (!perMap) { perMap = new Map(); staticChunkCache.set(m, perMap); }
   const key = chunkX + ',' + chunkY;
