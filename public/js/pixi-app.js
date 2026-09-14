@@ -21,10 +21,20 @@ import {
 // 2D context and stops fighting with the Canvas2D render path.
 export async function createPixiApp(canvas, opts = {}) {
   const app = new Application();
+  // v0.3.0-pre34: use window.innerWidth/Height instead of
+  // canvas.clientWidth. On Android Chrome, canvas.clientWidth is
+  // often 0 at the moment app.init() runs (CSS hasn't laid out
+  // yet, or PIXI's own init sets the canvas style before we read
+  // it), so `width: clientWidth || 800` falls back to 800×600 and
+  // PIXI writes inline `canvas.style.width = "800px"` which
+  // overrides the CSS `width: 100%` rule. Result: canvas displays
+  // at 800×600 in the upper-left corner with the body bg (#000)
+  // filling the rest — exactly what the user saw. window.innerWidth
+  // is reliable from the very first synchronous tick.
   await app.init({
     canvas,
-    width:  canvas.clientWidth  || opts.width  || 800,
-    height: canvas.clientHeight || opts.height || 600,
+    width:  opts.width  || window.innerWidth  || document.documentElement.clientWidth  || 800,
+    height: opts.height || window.innerHeight || document.documentElement.clientHeight || 600,
     antialias: true,
     backgroundColor: 0xd2b48c,  // sand-tan, matches render.js#draw pre-fill
     resolution: window.devicePixelRatio || 1,

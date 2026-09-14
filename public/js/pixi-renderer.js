@@ -150,7 +150,20 @@ export class PixiRenderer {
     this.itemPool = new SpritePool(this.layers.items, this.subTex(SPRITE.ITEM_COIN));
     // Render loop.
     this.app.ticker.add(this.tick);
+    // v0.3.0-pre34: also listen for visual viewport changes
+    // (Android Chrome fires this when the URL bar collapses /
+    // orientation flips; window.resize doesn't always fire).
     window.addEventListener('resize', this.resize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this.resize);
+    }
+    // ResizeObserver on the canvas element fires whenever the
+    // CSS box changes — catches the case where PIXI's init
+    // happened before the layout settled and the canvas was
+    // sized at 300×150 (HTML5 default) instead of the viewport.
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => this.resize()).observe(this.app.canvas);
+    }
     this.resize();
   }
 
@@ -278,17 +291,21 @@ export class PixiRenderer {
     return { x: entity.x, y: entity.y };
   }
 
-  // Resize handler: keep the Pixi canvas in sync with the CSS box.
-  // v0.3.0-pre34: also update the camera's viewW/viewH (in WORLD
-  // units, so viewW = clientWidth / worldScale). Without this the
-  // camera follows but `camera.follow(x, y, 0, 0)` pins to (0, 0).
+  // Resize handler: keep the Pixi canvas in sync with the viewport.
+  // v0.3.0-pre34: read window.innerWidth/Height instead of
+  // canvas.clientWidth (same reason as createPixiApp). Also clear
+  // any inline style.width/height PIXI may have written (which
+  // overrides our CSS `width: 100%` rule and pins the canvas to its
+  // init size in the upper-left corner).
   resize() {
     if (!this.app) return;
-    const canvas = this.app.canvas;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
+    const w = window.innerWidth  || document.documentElement.clientWidth;
+    const h = window.innerHeight || document.documentElement.clientHeight;
     if (w && h) {
+      // Drop any inline size PIXI may have written so the CSS
+      // `canvas#game { width: 100%; height: 100%; }` rule wins.
+      this.app.canvas.style.width = '';
+      this.app.canvas.style.height = '';
       this.app.renderer.resize(w, h);
       this.camera.viewW = w / this.worldScale;
       this.camera.viewH = h / this.worldScale;
