@@ -28,6 +28,8 @@ import {
 } from './sprite-atlas.js';
 import { sampleAt } from './interpolator.js';
 import { getMap, getOrRenderChunk, CHUNK_SIZE } from './world.js';
+import { Camera } from './camera.js';
+import { WORLD_W, WORLD_H } from './constants.js';
 
 // ─── Renderer class ────────────────────────────────────────────────
 export class PixiRenderer {
@@ -42,7 +44,23 @@ export class PixiRenderer {
     this.itemPool   = null;
     this.layers = {};
     this.worldContainer = null;
-    this.camera = { x: 0, y: 0, viewW: 0, viewH: 0, worldScale: 0.5 };
+    // v0.3.0-pre34: PIXI renderer now owns its own Camera instance
+    // (mirrors the canvas2D Renderer pattern). Pre34 used a plain
+    // object `this.camera = {x:0, y:0, worldScale:0.5}` and relied on
+    // main.js to call setCamera() — but main.js NEVER calls setCamera
+    // (it only ever called Renderer.draw() which internally updated the
+    // canvas2D camera). After PIXI won the init race, this.camera was
+    // frozen at {x:0, y:0} and the worldContainer transform was
+    // always (0, 0, scale 1) — sprites at world coords rendered off-
+    // screen. The Camera class handles target.x/y, smooth lerp, world
+    // bounds clamping, and resize — exactly what the canvas2D path
+    // gets for free inside Renderer.draw(). Sync updates this.camera
+    // every frame from state.me().
+    this.camera = new Camera();
+    this.camera.setWorldBounds(WORLD_W, WORLD_H);
+    this.camera.viewW = 0;
+    this.camera.viewH = 0;
+    this.worldScale = 0.5;
     this.resize = this.resize.bind(this);
     this.tick = this.tick.bind(this);
   }
@@ -143,28 +161,56 @@ export class PixiRenderer {
   }
 
   // Update viewport (camera rect + world container transform).
-  // v0.3.0-pre34: pre33's setCamera() only copied values — sprites at
-  // world coords (e.x, e.y = 65000, 32000) were placed at PIXI coords
-  // (65000, 32000), way off the canvas (1216×704 viewport). The player
-  // saw only the PIXI background sand-tan with no entities. Apply the
-  // Canvas2D equivalent transform (`ctx.scale(worldScale); draw world`)
-  // to the worldContainer so child sprites at world coords are
-  // automatically camera-translated and zoom-scaled.
+  // v0.3.0-pre34: applies the worldContainer transform from
+  // this.camera (a Camera instance, NOT a plain object — see the
+  // constructor comment for the historical bug). Called once per
+  // frame from sync() so the canvas2D Renderer.draw() flow (which
+  // used ctx.save/scale/restore inside draw) is no longer needed for
+  // PIXI.
+  _applyCameraTransform() {
+    if (!this.worldContainer) return;
+    const ws = this.worldScale;
+    this.worldContainer.position.set(
+      -this.camera.x * ws,
+      -this.camera.y * ws,
+    );
+    this.worldContainer.scale.set(ws);
+    this.camera.viewW = this.camera.viewW;  // keep
+    this.camera.viewH = this.camera.viewH;
+  }
+
+  // Legacy hook kept for backward compatibility (some external code
+  // may call setCamera(camera) to push state). Just copies the fields
+  // and applies the transform.
   setCamera(camera) {
     Object.assign(this.camera, camera);
-    if (this.worldContainer) {
-      const ws = this.camera.worldScale;
-      this.worldContainer.position.set(
-        -this.camera.x * ws,
-        -this.camera.y * ws,
-      );
-      this.worldContainer.scale.set(ws);
-    }
+    this._applyCameraTransform();
   }
 
   // Per-frame: sync pools with the latest state snapshot. Called
   // by main.js with the rendered state.
   sync(state) {
+    // v0.3.0-pre34: update the camera from the player position every
+    // frame. This is the PIXI-side equivalent of the canvas2D
+    // Renderer's `this.camera.follow(target.x, target.y, ...)` inside
+    // draw(). After this, _applyCameraTransform translates and scales
+    // the worldContainer so all sprites (chunks + entities) render at
+    // the correct screen position. Without this, the worldContainer
+    // stays at (0, 0) scale 1 and sprites at world coords (65000, 32000)
+    // are placed at PIXI (65000, 32000) — way outside the 1216×704 canvas.
+    const me = state.me && state.me();
+    if (me) {
+      let target = me;
+      if (!me.alive && me.spectateId) {
+        const spectate = state.players.get(me.spectateId);
+        if (spectate) target = spectate;
+      }
+      const vw = this.camera.viewW || 0;
+      const vh = this.camera.viewH || 0;
+      this.camera.follow(target.x, target.y, vw, vh);
+    }
+    this._applyCameraTransform();
+
     // v0.3.0-pre34: chunked static map. We create ONE Sprite per visible
     // chunk (CHUNK_SIZE² px each) and reuse them via a Map keyed by
     // "cx,cy". Pre33 used a single staticMapSprite wrapping the full
@@ -233,6 +279,9 @@ export class PixiRenderer {
   }
 
   // Resize handler: keep the Pixi canvas in sync with the CSS box.
+  // v0.3.0-pre34: also update the camera's viewW/viewH (in WORLD
+  // units, so viewW = clientWidth / worldScale). Without this the
+  // camera follows but `camera.follow(x, y, 0, 0)` pins to (0, 0).
   resize() {
     if (!this.app) return;
     const canvas = this.app.canvas;
@@ -241,6 +290,8 @@ export class PixiRenderer {
     const h = canvas.clientHeight;
     if (w && h) {
       this.app.renderer.resize(w, h);
+      this.camera.viewW = w / this.worldScale;
+      this.camera.viewH = h / this.worldScale;
     }
   }
 
