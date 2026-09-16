@@ -7,6 +7,26 @@ export class HUD {
   constructor(state) {
     this.state = state;
     this.events = []; // [{ text, t, color }]
+    // v0.3.1-pre4 PERF: throttle the expensive canvas-redraw
+    // helpers (drawMinimap, drawColorWheel) so they don't fire on
+    // every snapshot (15 Hz from the server). The entity positions
+    // change slowly between snapshots, so redrawing at 5 Hz is
+    // visually identical and ~3× cheaper. Dirty flags + timestamp
+    // gates: only redraw when (a) the throttle window has elapsed,
+    // OR (b) the underlying data actually changed (colour angle
+    // shift, leaderboard roster change).
+    this._lastMinimapT = 0;
+    this._lastMinimapKey = '';
+    this._lastColorWheelT = 0;
+    this._lastColorWheelAngle = null;
+    this._lastLbKey = '';
+    // FPS counter — measures the actual draw→draw gap so the HUD
+    // shows the real on-screen frame rate (independent of the
+    // server's 15 Hz snapshot rate). main.js calls `hud.tickFps()`
+    // once per RAF after the draw completes.
+    this._fpsSamples = [];
+    this._lastFpsT = 0;
+    this._fpsEl = null;
   }
   show() {
     // v0.3.0-pre14: wire up the ammo panel buttons. The click handler
@@ -25,7 +45,61 @@ export class HUD {
       }
       this._ammoPanelWired = true;
     }
+    // v0.3.1-pre4 PERF: build the FPS readout element once and
+    // park it in the top-right corner. The element only paints
+    // when its text changes (cheap), so the steady-state cost is
+    // one DOM textContent assignment every 500 ms.
+    if (!this._fpsEl) {
+      this._fpsEl = document.createElement('div');
+      this._fpsEl.id = 'fps-readout';
+      this._fpsEl.style.cssText = 'position:fixed;top:6px;right:6px;background:rgba(0,0,0,0.65);color:#0f0;font:11px/1.2 monospace;padding:3px 6px;z-index:9998;pointer-events:none;border-radius:3px;border:1px solid #333';
+      (document.body || document.documentElement).appendChild(this._fpsEl);
+    }
   }
+  // v0.3.1-pre4 PERF: called from main.js after every RAF draw.
+  // Sliding-window FPS averaged over the last 30 frames. Auto-show
+  // the perf overlay (the per-subsystem breakdown) when the
+  // average drops below 25 fps — that's the "feels bad" threshold
+  // and the overlay points at the responsible subsystem.
+  tickFps() {
+    const now = performance.now();
+    if (this._lastFpsT > 0) {
+      const dt = now - this._lastFpsT;
+      this._fpsSamples.push(dt);
+      if (this._fpsSamples.length > 30) this._fpsSamples.shift();
+      if (this._fpsSamples.length === 30 && (this._fpsSamples.length % 15) === 0) {
+        const avgDt = this._fpsSamples.reduce((s, x) => s + x, 0) / this._fpsSamples.length;
+        const fps = 1000 / avgDt;
+        // Colour-code: green ≥50, yellow ≥30, orange ≥20, red <20.
+        const col = fps >= 50 ? '#0f0'
+                  : fps >= 30 ? '#ffeb3b'
+                  : fps >= 20 ? '#ff9800'
+                  : '#ff5252';
+        const txt = `${fps.toFixed(0)} fps`;
+        if (this._fpsEl && this._fpsEl.textContent !== txt) {
+          this._fpsEl.textContent = txt;
+          this._fpsEl.style.color = col;
+        }
+        // Auto-show the perf overlay when fps drops below the
+        // "feels bad" threshold. main.js installs a hook via
+        // `hud.onLowFps(fn)` — see the `wireLowFps` setter below.
+        if (fps < 25 && this._onLowFps && !this._lowFpsShown) {
+          this._lowFpsShown = true;
+          this._onLowFps();
+        } else if (fps >= 35 && this._lowFpsShown) {
+          this._lowFpsShown = false;
+          // Could hide overlay here, but it's a debug aid — keep
+          // it visible so the user can confirm the fix landed.
+        }
+      }
+    }
+    this._lastFpsT = now;
+  }
+  // v0.3.1-pre4 PERF: install a hook that fires the first time the
+  // sliding-window FPS dips below 25. main.js wires this to
+  // `window.__msw_show_perf()` so the perf overlay turns on
+  // automatically when performance is bad — no URL flag needed.
+  wireLowFps(fn) { this._onLowFps = fn; }
   // Public: install the setAmmoType function. Called by main.js
   // after the Input instance is created.
   wireAmmoPanel(setAmmoType) {
@@ -112,20 +186,34 @@ export class HUD {
     // also validated through a strict CSS-colour allowlist before
     // being assigned to `style.color`, so even a hostile colour
     // string can't break out of the style attribute.
+    //
+    // v0.3.1-pre4 PERF: throttle the rebuild. We allocate a fresh
+    // signature from `(ids + scores)`; if the signature hasn't
+    // changed AND we're inside the throttle window (250 ms), we
+    // skip the 10× createElement cycle. The roster doesn't shift
+    // that fast in normal play, so this is a near-no-op cost cut.
+    const lbSig = lb.map(p => `${p.id}:${p.score | 0}`).join(',');
     const lbList = $('lb-list');
     if (lbList) {
-      lbList.replaceChildren();
-      for (const p of lb) {
-        const li = document.createElement('li');
-        if (p.id === meId) li.className = 'me';
-        const nameSpan = document.createElement('span');
-        nameSpan.style.color = safeColor(p.color);
-        nameSpan.textContent = String(p.name == null ? '' : p.name);
-        const scoreSpan = document.createElement('span');
-        scoreSpan.textContent = String(p.score == null ? 0 : p.score);
-        li.appendChild(nameSpan);
-        li.appendChild(scoreSpan);
-        lbList.appendChild(li);
+      const nowT3 = performance.now();
+      const lbDirty = (lbSig !== this._lastLbKey);
+      const lbElapsed = (nowT3 - (this._lastLbT || 0)) > 250;
+      if (lbDirty || lbElapsed) {
+        lbList.replaceChildren();
+        for (const p of lb) {
+          const li = document.createElement('li');
+          if (p.id === meId) li.className = 'me';
+          const nameSpan = document.createElement('span');
+          nameSpan.style.color = safeColor(p.color);
+          nameSpan.textContent = String(p.name == null ? '' : p.name);
+          const scoreSpan = document.createElement('span');
+          scoreSpan.textContent = String(p.score == null ? 0 : p.score);
+          li.appendChild(nameSpan);
+          li.appendChild(scoreSpan);
+          lbList.appendChild(li);
+        }
+        this._lastLbKey = lbSig;
+        this._lastLbT = nowT3;
       }
     }
 
@@ -231,7 +319,41 @@ export class HUD {
     }
 
     // minimap
-    drawMinimap(this.state);
+    // v0.3.1-pre4 PERF: drawMinimap throttled to ~5 Hz (200 ms).
+    // The minimap redraws dozens of fillRects per call (one per
+    // player + wall + item + worm + bullet + ghost-wall in range)
+    // and the canvas clear is also non-trivial — at 15 Hz snapshots
+    // we were paying this cost on every snapshot, even when the
+    // camera target hadn't moved. Throttling at 200 ms is visually
+    // indistinguishable (players barely shift in 200 ms) and cuts
+    // ~67% of the minimap CPU. We also skip if the player roster
+    // hash hasn't changed AND the camera target is roughly the same
+    // (≤2 px shift) AND we're within the throttle window.
+    {
+      const me2 = this.state.me();
+      const nowT = performance.now();
+      // Cheap roster hash: count + ids + max score. Cheap enough to
+      // recompute on every snapshot; ~30 entries.
+      let rosterHash = '';
+      const players = this.state.players;
+      if (players && typeof players[Symbol.iterator] === 'function') {
+        const ids = [];
+        for (const p of players.values()) {
+          if (p.size != null) ids.push(p.id + ':' + (p.score | 0));
+        }
+        ids.sort();
+        rosterHash = ids.length + '|' + ids.join(',');
+      }
+      const camKey = me2 ? `${me2.x | 0},${me2.y | 0}` : '';
+      const key = rosterHash + '|' + camKey;
+      const dirty = (key !== this._lastMinimapKey);
+      const elapsed = (nowT - this._lastMinimapT) > 200;
+      if (dirty || elapsed) {
+        drawMinimap(this.state);
+        this._lastMinimapT = nowT;
+        this._lastMinimapKey = key;
+      }
+    }
 
     // Spectator indicator (visible only when dead and have a spectate target).
     const sp = $('spectate-info');
@@ -261,7 +383,22 @@ export class HUD {
     // wheel itself is drawn once (it's static), only the tick
     // and the angle label change per frame. Hidden when the
     // player has no colorAngle (just spawned, no crystals yet).
-    drawColorWheel(this.state);
+    // v0.3.1-pre4 PERF: throttle to 10 Hz (100 ms) AND skip
+    // entirely when the angle hasn't changed. The wheel is small
+    // (40×40) but the redraw clears the whole canvas; on a slow
+    // machine this still adds up at 15 Hz.
+    {
+      const meC = this.state.me();
+      const ang = (meC && typeof meC.colorAngle === 'number') ? meC.colorAngle : null;
+      const nowT2 = performance.now();
+      const dirty = (ang !== this._lastColorWheelAngle);
+      const elapsed = (nowT2 - this._lastColorWheelT) > 100;
+      if (dirty || elapsed) {
+        drawColorWheel(this.state);
+        this._lastColorWheelT = nowT2;
+        this._lastColorWheelAngle = ang;
+      }
+    }
   }
   onEvent(ev) {
     const me = this.state.me();

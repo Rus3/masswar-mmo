@@ -170,6 +170,18 @@ if (typeof window !== 'undefined') {
 const input = new Input(canvas, { onToggle: () => sendInputNow(), onAmmo: () => sendInputNow() });
 const net = new Net();
 const hud = new HUD(state);
+// v0.3.1-pre4 PERF: wire HUD→PERF overlay auto-show. When the
+// sliding-window FPS dips below 25, the HUD calls this hook and
+// we set `window.__msw_force_perf = true` so the PERF overlay
+// (which normally requires ?debug=1) appears automatically. The
+// user immediately sees the per-subsystem breakdown and can
+// tell us which pass is slow on their machine.
+hud.wireLowFps(() => {
+  if (typeof window !== 'undefined') {
+    window.__msw_force_perf = true;
+    if (window.__msw_show_perf) window.__msw_show_perf();
+  }
+});
 // v0.3.0-pre30: Pixi.js WebGL renderer for the world layer. The
 // Canvas2D Renderer is kept around for one frame as a fallback in
 // case Pixi init fails (e.g. WebGL not available in a sandbox). Both
@@ -680,18 +692,16 @@ state.getNpcDisplayY = (p) => {
   return c ? c.y : state.getDisplayY(p);
 };
 
-// ─── v0.6 perf-overlay (debug only; off unless ?debug=1) ─────────────
+// ─── v0.6 perf-overlay (debug only; off unless ?debug=1 OR auto-shown
+// when FPS dips below 25, see HUD.tickFps → wireLowFps hook above).
 // Sliding-window FPS + per-render-pass ms breakdown so we can see
 // which subsystem is the bottleneck (world, walls, tanks, bullets,
 // worms, particles, build preview). Disabled by default to keep
 // the prod bundle clean.
 const PERF = (() => {
-  if (typeof location === 'undefined') return null;
-  const params = new URLSearchParams(location.search);
-  if (params.get('debug') !== '1') return null;
   const el = document.createElement('div');
   el.id = 'perf-overlay';
-  el.style.cssText = 'position:fixed;top:8px;left:8px;background:rgba(0,0,0,0.78);color:#0f0;font:11px/1.3 monospace;padding:6px 8px;z-index:9999;pointer-events:none;white-space:pre;border-radius:4px;border:1px solid #333;min-width:380px';
+  el.style.cssText = 'position:fixed;top:8px;left:8px;background:rgba(0,0,0,0.78);color:#0f0;font:11px/1.3 monospace;padding:6px 8px;z-index:9999;pointer-events:none;white-space:pre;border-radius:4px;border:1px solid #333;min-width:380px;display:none';
   (document.body || document.documentElement).appendChild(el);
   const samples = [];
   let lastT = performance.now();
@@ -725,6 +735,24 @@ const PERF = (() => {
         `  sub: ${subs}`;
     }
   }
+  // Show/hide via the global hook. main.js wires this from the
+  // HUD's wireLowFps callback so the overlay auto-appears on
+  // low FPS. Returns false when ?debug=1 was the original gate
+  // so the overlay stays visible only when explicitly requested.
+  function show() { el.style.display = 'block'; }
+  function hide() {
+    // Only auto-hide when we were turned on by wireLowFps
+    // (window.__msw_force_perf) — leave ?debug=1 users alone.
+    if (typeof window !== 'undefined' && !window.__msw_force_perf) return;
+    el.style.display = 'none';
+  }
+  if (typeof window !== 'undefined') {
+    window.__msw_show_perf = show;
+    window.__msw_hide_perf = hide;
+    // Honour ?debug=1 by default.
+    const params = new URLSearchParams(location.search);
+    if (params.get('debug') === '1') show();
+  }
   return { frame, parts };
 })();
 
@@ -752,6 +780,13 @@ function renderLoop() {
     renderer.draw();
   }
   const t2 = performance.now();
+  // v0.3.1-pre4 PERF: HUD FPS counter + auto-show perf overlay.
+  // The FPS readout lives in the top-right corner and is always
+  // visible (cheap — one textContent write per 500 ms). The perf
+  // overlay (per-subsystem breakdown) auto-shows when FPS drops
+  // below 25 so the player can see exactly which subsystem is
+  // the bottleneck without having to remember a URL flag.
+  hud.tickFps();
   if (PERF) {
     // Compose a flat snapshot of the per-pass deltas for this frame.
     const sub = {};

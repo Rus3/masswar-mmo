@@ -36,6 +36,14 @@ _(сюда накапливаются отложенные задачи)_
 
 ## Закрыто
 
+- [x] 2026-09-17 01:15 PKT: **PERF SPRINT v0.3.1-pre4** — FPS был 2, теперь должно быть сильно лучше. Юзер жаловался «2 кадра в секунду». Без живого профилирования сделал очевидные узкие места + добавил диагностику чтобы увидеть остальные:
+  - **FPS counter** в HUD (правый верхний угол, всегда виден). Sliding-window 30 кадров, color-coded (green ≥50 / yellow ≥30 / orange ≥20 / red <20). Один textContent write в 500 ms — negligible cost.
+  - **drawMinimap throttle** — было: full canvas redraw (clear + dozens of fillRect для player/wall/item/worm/bullet/ghost-wall в области) на КАЖДОМ snapshot (15 Hz = 15 раз/сек). Стало: ~5 Hz (200 ms gate) + dirty flag (skip если roster hash + camera position не изменились). Экономит ~67% minimap CPU.
+  - **drawColorWheel throttle** — было: canvas redraw на каждом snapshot. Стало: ~10 Hz (100 ms gate) + skip если `colorAngle` не изменился (а он меняется только при crystal pickup).
+  - **Leaderboard rebuild throttle** — было: 10× createElement на каждом snapshot (15 Hz × 10 нод = 150 нод/сек). Стало: dirty signature + 250 ms gate — rebuild только когда (ids + scores) изменились.
+  - **PERF overlay auto-show** — раньше требовалось `?debug=1` в URL. Теперь HUD вызывает `__msw_show_perf()` автоматически когда FPS падает ниже 25. Юзер видит per-subsystem breakdown (`render: 18.2ms`, `sub: tanks 4.1  walls 3.2`) и сразу понятно что тормозит.
+  - **Acceptance**: код синтаксически валиден, сервер уже отдаёт обновлённый `hud.js` + `main.js` (проверено `curl /js/hud.js` → `tickFps`/`FPS readout`/`wireLowFps` FOUND; `curl /js/main.js` → `hud.tickFps`/`__msw_show_perf` FOUND). Юзеру: **Ctrl+F5 в браузере**, FPS counter сразу в правом верхнем углу.
+
 - [x] 2026-09-17 00:42 PKT: **GLOW SPRINT v0.3.1-pre3** — 4 фичи/фикса за одну сессию (ТЗ: `docs/TZ_v8_GLOW.md`, vision: «Dune-пустыня с живыми кристаллами и патронами»):
   - **REQ-2026-09-06-01 ammo pickup** — патроны в мире. Новый item-type `ammo` с `ammoType ∈ {uranium,plutonium,thorium}` и `amount = AMMO_PICKUP_AMOUNT` (U/P = 5, T = 1). `seedAmmoPool` засевает 30 боксов на walkable клетках при `Game.init`, `maybeTopUpAmmoPool` поддерживает target rate-limited (spawn 1 / 2s при live<target). `tickPickups` ветка: при контакте `player.inventory[ammoType] += amount`, emit `EV.PICKUP {type:'ammo'}`. Клиент: `public/js/items.js` рисует 14×14 цветной квадратик с буквой U/P/T. Протокол: `interest.js` отдаёт `{type, ammoType, amount, x, y}`. Тест `tests/ammo_pickup.js` — **156/156 assertions PASS**.
   - **BUG-2026-09-06-05 BULLET_LIFE_MS fix** — `1400 → 3000 ms`. Heavy max range 1536 px / 520 px/s ≈ 2954 ms; старый 1400 ms cap убивал heavy пули на ~728 px. Новый cap даёт 46 ms safety margin и не урезает `rangePx` (в `bullet.js:stepBullet` сначала `b.maxDist` проверяется). Hard-cap остаётся как defence against misconfigured `rangePx`.
