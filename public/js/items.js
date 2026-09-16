@@ -15,6 +15,12 @@ const POWERUP_COLORS = {
 export function drawItems(ctx, camera, state) {
   const t = Date.now();
   for (const it of state.items) {
+    // v0.6 "Interest management": partial-entity stub. A far
+    // coin comes in as `{id, x, y, size: null, minimal: true}` —
+    // no `type` / `denom` / `k` / `r`. The renderer can't draw
+    // a coin without those, so skip until the coin comes back
+    // into range.
+    if (it.size == null) continue;
     const sx = it.x - camera.x, sy = it.y - camera.y;
     if (sx < -20 || sy < -20 || sx > camera.viewW + 20 || sy > camera.viewH + 20) continue;
     if (it.type && it.denom) {

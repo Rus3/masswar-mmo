@@ -5,6 +5,11 @@ const TILE = 32;
 
 export function drawWalls(ctx, camera, state) {
   for (const w of state.walls) {
+    // v0.6 "Interest management": partial-entity stub. A far wall
+    // comes in as `{id, x, y, size: null, minimal: true}` — no
+    // `type` or `hp`. The renderer can't draw a wall without
+    // those. Skip; the next full snapshot re-fills the fields.
+    if (w.size == null) continue;
     if (w.type === 2) continue; // mine drawn elsewhere
     const sx = w.x - camera.x, sy = w.y - camera.y;
     if (sx + TILE < 0 || sy + TILE < 0 || sx > camera.viewW || sy > camera.viewH) continue;
@@ -46,6 +51,10 @@ export function drawWalls(ctx, camera, state) {
 export function drawMines(ctx, camera, state) {
   const t = Date.now();
   for (const w of state.walls) {
+    // v0.6 "Interest management": partial-entity stub. A far
+    // mine also has no `type`, so the `w.type !== 2` check below
+    // would misfire. Skip the stub outright.
+    if (w.size == null) continue;
     if (w.type !== 2) continue;
     const sx = w.x - camera.x + TILE/2, sy = w.y - camera.y + TILE/2;
     if (sx < -20 || sy < -20 || sx > camera.viewW + 20 || sy > camera.viewH + 20) continue;

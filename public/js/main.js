@@ -28,6 +28,11 @@ const ctx = canvas.getContext('2d', { alpha: false });
 canvas.focus();
 
 // ─── State (shared container) ────────────────────────────────────────
+// v0.3.0-pre34-mobile: expose state globally for Chrome DevTools
+// inspection (FPS, memory, entity counts). Stripped in production
+// via terser if needed.
+const __msw_state_holder = (typeof window !== 'undefined') ? (window.__msw_state = {}) : null;
+
 const state = {
   myId: null,
   myName: null,
