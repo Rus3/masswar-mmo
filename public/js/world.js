@@ -259,9 +259,27 @@ const TILE_COLORS = {
 // hard ground, не песок». The cache is keyed on the staticMap object
 // (WeakMap) — when buildLocalMap returns a new map (new seed, or
 // island reset), the old cache entry is GC'd automatically.
-const CHUNK_SIZE = 4096;
-const CHUNK_TILES = CHUNK_SIZE / TILE;          // 128
-const MAX_CHUNKS = 32;                          // LRU cap (~512 MB max)
+// v0.3.0-pre34-mobile (final): drop CHUNK_SIZE 2048 → 1024 (1 MB
+// per chunk vs 16 MB) and MAX_CHUNKS 32 → 8 (8 MB max vs 512 MB).
+//
+// Chrome Task Manager showed MassWar eating 481 MB of RAM with CPU
+// at 83.2 — even 16 MB × 32 chunks = 512 MB is way too much for a
+// mobile browser tab. With 1024² = 1 MB per chunk, 8 chunks = 8 MB
+// max, well within mobile budget.
+//
+// 1024² = 32 world tiles per chunk side = 1024 world px. At 0.5×
+// world scale a 400-px mobile viewport sees ~800 world units = ~1
+// chunk side. So one chunk is enough for the visible viewport, 8
+// chunks gives plenty of LRU headroom as the player moves.
+//
+// On desktop, where memory is plentiful, 8 chunks is still fine —
+// the chunk rebuild cost is dominated by canvas allocation, not by
+// the size of an already-built chunk. Trades a tiny bit of CPU
+// (more re-builds as player crosses chunk boundaries) for a 64×
+// memory reduction.
+const CHUNK_SIZE = 1024;
+const CHUNK_TILES = CHUNK_SIZE / TILE;          // 32
+const MAX_CHUNKS = 8;                           // LRU cap (~8 MB max)
 export { CHUNK_SIZE, CHUNK_TILES, MAX_CHUNKS };
 const staticChunkCache = new WeakMap();        // m → Map<key, Canvas>
 
