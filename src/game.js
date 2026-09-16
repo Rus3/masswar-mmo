@@ -9,7 +9,7 @@ const {
   BRICK_HP,
   RECONNECT_GRACE_MS,
   COIN_POOL_TARGET, COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
-  RESOURCE_TYPES,
+  RESOURCE_TYPES, EMPTY_INVENTORY,
   BUILDING_PLACE_RANGE_PX, BUILD,
   RESPAWN_DELAY_MS,
   RESPAWN_INVUL_MS,
@@ -24,7 +24,7 @@ const {
   BRANCH_TYPES,
   // v0.3.0-pre25: chromodynamics v0.7 — corner spawn, system walls,
   // central outposts, death drop, bot color inheritance.
-  COLOR_CORNER_ANGLES, PLAYER_STARTING_CRYSTALS, PLAYER_RESPAWN_PENALTY,
+  COLOR_CORNER_ANGLES, COLOR_BASES_RAD, PLAYER_STARTING_CRYSTALS, PLAYER_RESPAWN_PENALTY,
   BOT_STARTING_CRYSTALS, DEATH_DROP_COUNT_MIN, DEATH_DROP_COUNT_MAX,
   SPAWN_WALL_HP, SPAWN_WALL_COUNT_PER_CORNER_BASE, SPAWN_WALL_COUNT_PER_PLAYER,
   M_TANK_BY_SIZE,
@@ -87,7 +87,7 @@ function buildingKindFromMode(mode) {
 // addToInventory) directly refill ammo. Bots fire 'uranium' (the
 // default) and skip the cost.
 function resolveAmmoType(player) {
-  const inv = (player && player.inventory) || { uranium: 0, plutonium: 0, thorium: 0 };
+  const inv = (player && player.inventory) || { ...EMPTY_INVENTORY };
   const current = (player && player.ammoType) || AMMO_DEFAULT_TYPE;
   // 1. Respect the player's current selection if it has ammo.
   if (current !== 'black' && (inv[current] || 0) > 0) return current;
@@ -1056,7 +1056,7 @@ class Game {
     // in v0.7, not death loot).
     if (p.colorAngle != null) {
       const ownAngle = p.colorAngle;
-      const ownBaseAngles = [0, 2 * Math.PI / 3, 4 * Math.PI / 3];
+      const ownBaseAngles = COLOR_BASES_RAD;
       // 1 own-color coin (10k-50k).
       const ownMass = 10000 + Math.floor(Math.random() * 40001);
       this._dropCrystalNear(p.gridX, p.gridY, ownAngle, ownMass);

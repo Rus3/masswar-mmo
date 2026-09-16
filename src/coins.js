@@ -4,7 +4,7 @@
 // holds the Date.now() timestamp of the pickup so the items step can
 // respawn the coin at a new walkable cell after COIN_RESPAWN_DELAY_MS.
 const {
-  RESOURCE_TYPES, COIN_DENOMS, COIN_DENOM_WEIGHTS,
+  RESOURCE_TYPES, EMPTY_INVENTORY, COIN_DENOMS, COIN_DENOM_WEIGHTS,
   TILE, WORLD_W, WORLD_H,
 } = require('./constants');
 const { isWalkable } = require('./world');
@@ -70,7 +70,7 @@ function pickupCoin(coin, player, now) {
   if (!RESOURCE_TYPES.includes(coin.type)) return;
   if (!COIN_DENOMS.includes(coin.denom)) return;
   if (!player.inventory) {
-    player.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
+    player.inventory = { ...EMPTY_INVENTORY };
   }
   player.inventory[coin.type] = (player.inventory[coin.type] || 0) + coin.denom;
   coin.pickedUpAt = now || Date.now();
