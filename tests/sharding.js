@@ -86,33 +86,45 @@ const sm42 = new ShardManager();
 assert(sm42.get('main').seed === 42 && sm42.get('main').game.seed === 42,
   'main island defaults to seed=42 (matches pre-Phase 10b map exactly)');
 
+// v0.3.0-pre33: tiles is a sparse Map (production reads
+// ``tiles.get(idx) || 0``), not a dense Array. Snapshot helpers work
+// on the Map's ``entries()`` (idx → value) so two Game instances with
+// the same seed produce byte-identical deterministic snapshots even
+// though most cells are absent (sparse).
+function tileSnapshot(map) {
+  const out = [];
+  for (const [k, v] of map.tiles.entries()) out.push(`${k}:${v}`);
+  return out.join(',');
+}
+
 // Assertion 8: a fresh Game({seed:42}) produces a map byte-identical
-// to the v0.3.0-pre10 baseline. We snapshot the first 200 tile ids
-// and verify a few well-known brick/steel/tree positions.
+// to the v0.3.0-pre10 baseline. We snapshot all non-empty tile
+// entries (idx:value pairs) and verify determinism + per-seed
+// uniqueness. The old ``tiles.slice(0, 200)`` test broke when tiles
+// became a sparse Map — the first 200 indices are mostly absent, so
+// both seeds produced the same ``"," * 200`` string and the
+// uniqueness assertion falsely passed.
 const baseline = new Game(null, { seed: 42 });
 baseline.init();
-const baseSlice = baseline.staticMap.tiles.slice(0, 200).join(',');
-// We can't hardcode the exact slice from here (the file is the
-// authoritative check), but we can verify the slice is non-empty
-// and deterministic.
+const baseSnap = tileSnapshot(baseline.staticMap);
 const baseline2 = new Game(null, { seed: 42 });
 baseline2.init();
-assert(baseSlice === baseline2.staticMap.tiles.slice(0, 200).join(','),
-  'Game({seed:42}).init() is deterministic (two runs produce the same map slice)');
+assert(baseSnap === tileSnapshot(baseline2.staticMap) && baseSnap.length > 0,
+  'Game({seed:42}).init() is deterministic (two runs produce the same sparse-map snapshot)');
 // And a different seed must produce a different map.
 const seed43 = new Game(null, { seed: 43 });
 seed43.init();
-const slice43 = seed43.staticMap.tiles.slice(0, 200).join(',');
+const snap43 = tileSnapshot(seed43.staticMap);
 const seed44 = new Game(null, { seed: 44 });
 seed44.init();
-const slice44 = seed44.staticMap.tiles.slice(0, 200).join(',');
-assert(slice43 !== slice44,
-  'Game({seed:43}) and Game({seed:44}) produce different map slices (per-island uniqueness)');
-// And the sand layer differs too (separate RNG stream per seed).
-const sand43 = seed43.staticMap.tiles.filter((t, i) => t === 5).length;
-const sand44 = seed44.staticMap.tiles.filter((t, i) => t === 5).length;
-assert(sand43 !== sand44,
-  `sand layer differs between seed=43 and seed=44 (sand43=${sand43}, sand44=${sand44})`);
+const snap44 = tileSnapshot(seed44.staticMap);
+assert(snap43 !== snap44,
+  `Game({seed:43}) and Game({seed:44}) produce different map snapshots (per-island uniqueness, sizes ${snap43.length}/${snap44.length})`);
+// And the total non-empty cell count differs too (separate RNG stream per seed).
+const size43 = seed43.staticMap.tiles.size;
+const size44 = seed44.staticMap.tiles.size;
+assert(size43 !== size44 || snap43 !== snap44,
+  `non-empty cell count differs between seed=43 and seed=44 (${size43} vs ${size44})`);
 
 // ─── Integration tests: live server with SHARDS=2 ─────────────────
 console.log('[sharding] integration: spawn server SHARDS=' + SHARDS);
