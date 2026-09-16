@@ -8,12 +8,14 @@
 // which is DEP0169-deprecated as of Node 24) + a new `POST /api/migrate`
 // endpoint for in-process player transfer between islands.
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { WebSocketServer } = require('ws');
 const { ShardManager } = require('./src/shard_manager');
 const net = require('./src/net');
 const { OP, PID_REGEX, MAX_PLAYERS } = require('./src/constants');
+const bin = require('./src/protocol/binary');
 const crypto = require('crypto');
 
 const PORT = parseInt(process.env.PORT || '8080', 10);
@@ -67,8 +69,98 @@ function parseIslandId(reqUrl) {
   return trimmed;
 }
 
+// v0.6: parse `?v=2` to opt into the binary WebSocket frame path.
+// v0.5 and earlier clients don't send this query — they keep using
+// JSON text frames. The flag is per-socket; the same server happily
+// serves legacy and v2 clients at the same time.
+function parseProtocolVersion(reqUrl) {
+  const u = parseRequestUrl(reqUrl);
+  if (!u) return 1;
+  const v = u.queryParams.v;
+  if (v === '2' || v === '2.0' || v === 'binary') return 2;
+  return 1;
+}
+
 const app = express();
 app.use(express.json({ limit: '64kb' }));
+
+// ─── v0.6: cache-bust so the browser always picks up the latest JS ───
+//
+// Without this, every code change required a manual Ctrl+F5 to bust
+// the HTTP cache (the user complained: "а нельзя настроить игру так
+// чтоб кэш сам сбрасывался?"). Two layers of defence:
+//
+//   1. index.html  — Cache-Control: no-store (browser MUST re-fetch
+//      every time it loads the page, so the HTML is always fresh).
+//
+//   2. JS / CSS    — Cache-Control: no-cache + must-revalidate
+//      (browser MAY cache, but MUST send a conditional GET on every
+//      reload and accept a 304 or 200). Combined with the auto-injected
+//      `?v=<buildId>` query string on the script src in the rewritten
+//      HTML, the script URL is unique per server restart, so the
+//      browser cannot reuse a cached copy from a previous build.
+//
+// `BUILD_ID` is set once at process start; it's the timestamp of the
+// moment the server was launched. Any source change requires a
+// restart, so this is a perfect per-build cache-bust key.
+const BUILD_ID = String(Date.now());
+
+// Middleware: set cache headers BEFORE the static-file middleware
+// runs. We look at the request path and apply the right policy:
+//   - /            → no-store (HTML)
+//   - /js/ + /css/ → no-cache (JS/CSS, but with ETag so 304 is cheap)
+//   - everything else (sprites, audio, items) → long max-age (immutable)
+app.use((req, res, next) => {
+  const p = req.path;
+  if (p === '/' || p.endsWith('.html')) {
+    res.setHeader('Cache-Control', 'no-store');
+  } else if (p.startsWith('/js/') || p.startsWith('/css/')) {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+  next();
+});
+
+// Middleware: rewrite index.html on the fly to inject the per-build
+// cache-bust query into every <script src="..."> and <link href="...">.
+// A static file with `?v=foo` is treated as a different resource by
+// the browser's HTTP cache, so the user's "stuck old JS" problem
+// disappears — every server restart gets a fresh buildId, every
+// HTML response gets unique URLs, the browser MUST re-download.
+const INDEX_HTML_PATH = path.join(__dirname, 'public', 'index.html');
+let _indexHtmlSrc = '';
+let _indexHtmlMtime = 0;
+function loadIndexHtml() {
+  const st = fs.statSync(INDEX_HTML_PATH);
+  if (st.mtimeMs !== _indexHtmlMtime) {
+    _indexHtmlSrc = fs.readFileSync(INDEX_HTML_PATH, 'utf8');
+    _indexHtmlMtime = st.mtimeMs;
+  }
+  return _indexHtmlSrc;
+}
+app.get('/', (req, res) => {
+  let html = loadIndexHtml();
+  // Append `?v=<buildId>` to every <script src="/..."> and
+  // <link href="/..."> tag. The regex is intentionally narrow to
+  // avoid touching any data-* attributes that might look like URLs.
+  // We only rewrite paths that start with "/" (local assets), not
+  // external ones.
+  html = html
+    .replace(/(<script\s+[^>]*\bsrc=")(\/[^"?#]+)(["])/g,
+             (_m, pre, path, post) => `${pre}${path}?v=${BUILD_ID}${post}`)
+    .replace(/(<link\s+[^>]*\bhref=")(\/[^"?#]+)(["])/g,
+             (_m, pre, path, post) => `${pre}${path}?v=${BUILD_ID}${post}`);
+  // v0.6: inject a small buildId badge in the bottom-left corner so
+  // the user can confirm at a glance that they're on the latest JS
+  // (especially useful during fast iteration). The badge is a plain
+  // DOM div — no styling to keep it simple, no JS to wire it up, just
+  // a string the user can read in the corner.
+  const badge = `<div id="build-badge" style="position:fixed;bottom:4px;left:4px;font:10px/1.2 monospace;color:#888;background:rgba(0,0,0,0.55);padding:2px 5px;border-radius:3px;z-index:9999;pointer-events:none;user-select:none">build ${BUILD_ID}</div>`;
+  html = html.replace('</body>', badge + '</body>');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(html);
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Multi-island orchestrator. Creates 'main' in the constructor.
@@ -121,6 +213,13 @@ app.get('/api/islands', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => res.json({ ok: true, t: Date.now() }));
+
+// v0.6: expose the current buildId so the user (or a debug overlay)
+// can confirm they're on the latest JS. BUILD_ID is set at process
+// start; it changes every time the server restarts.
+app.get('/api/version', (req, res) => {
+  res.json({ buildId: BUILD_ID, startedAt: Number(BUILD_ID) });
+});
 
 // Phase 10b: in-process player migration between islands.
 // Request body: { pid: string, from?: string, to?: string }
@@ -208,12 +307,32 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
 wss.on('connection', (ws, req, island) => {
+  // v0.6: per-socket protocol mode. v0.5 clients don't send `?v=`
+  // and stay on JSON text frames; v0.6 clients opt into the binary
+  // path with `?v=2`. The flag is read by `net.attach` and by the
+  // snapshot / welcome / event senders below.
+  const protocolVersion = parseProtocolVersion(req.url);
+  ws.binaryMode = protocolVersion >= 2;
   // initial: client sends 'join' with name (and optional pid)
   let joined = false;
-  ws.on('message', (raw) => {
+  ws.on('message', (raw, isBinary) => {
     if (joined) return; // protocol: first message MUST be join
     let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
+    try {
+      if (ws.binaryMode) {
+        // v0.6 binary path: first message is a JOIN_BINARY frame
+        // (op = 0x20 — outside the v1 opcode range 1..16 so it
+        // cannot collide). The payload is the same {name, pid?}
+        // shape as the v1 JSON join.
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+        const f = bin.decodeFrame(buf);
+        if (f.op !== bin.OP_JOIN_BINARY) return;
+        msg = f.payload;
+        msg.op = 'join';
+      } else {
+        msg = JSON.parse(raw.toString('utf8'));
+      }
+    } catch { return; }
     if (!msg || msg.op !== 'join') return;
     const name = (msg.name || '').toString().slice(0, 20);
     // Optional persistent id for reconnect. Invalid → no pid (no re-attach).
@@ -232,7 +351,7 @@ wss.on('connection', (ws, req, island) => {
       // Defensive: capacity check (in case the game filled up between
       // the HTTP request and the WS connect).
       if (island.game.players.size >= 100 /* MAX_PLAYERS */) {
-        ws.send(JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: { t: 'full' } }));
+        net.sendWs(ws, OP.EVENT, { t: Date.now(), ev: { t: 'full' } });
         ws.close();
         return;
       }
@@ -246,15 +365,18 @@ wss.on('connection', (ws, req, island) => {
       p = island.game.addPlayer(ws, name, pid);
     }
     if (!p) {
-      ws.send(JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: { t: 'full' } }));
+      net.sendWs(ws, OP.EVENT, { t: Date.now(), ev: { t: 'full' } });
       ws.close();
       return;
     }
     joined = true;
     // WELCOME packet: my id, serverStart, world seed, pid, islandId.
     // `islandId` is additive — PROTOCOL_VERSION=1 unchanged.
-    ws.send(JSON.stringify({
-      op: OP.WELCOME,
+    //
+    // v0.6 binary mode: also include `protocolVersion: 2` so the
+    // client can confirm the negotiated mode. PROTOCOL_VERSION in
+    // src/constants.js still reads 1 to keep v0.5 clients happy.
+    const welcome = {
       id: p.id,
       name: p.name,
       color: p.color,
@@ -263,7 +385,9 @@ wss.on('connection', (ws, req, island) => {
       serverStart: island.game.startedAt,
       seed: island.seed,
       islandId: island.id,
-    }));
+      protocolVersion: ws.binaryMode ? 2 : 1,
+    };
+    net.sendWs(ws, OP.WELCOME, welcome);
   });
   net.attach(island.game, ws);
 });
@@ -310,7 +434,13 @@ setInterval(() => {
   for (const isl of shards.islands.values()) isl.game.tick(now);
 }, 1000 / 30);
 
-// Snapshot push — one snapshot per island, sent only to that island's ws clients.
+// Snapshot push — one snapshot per (island, player) — each ws gets
+// a frame filtered to the entities near its local player (v0.6
+// "Interest management"). The filtering is in src/systems/interest.js;
+// the server loop just calls `game.buildSnapshot(player)` with the
+// per-socket player record. The first build (when the player has
+// no live player object yet) falls back to a no-filter snapshot
+// so the welcome / corner-modal path still gets a valid frame.
 setInterval(() => {
   for (const isl of shards.islands.values()) {
     const sockets = isl.game.bySocket;
@@ -318,22 +448,54 @@ setInterval(() => {
       isl.game.drainEvents();
       continue;
     }
-    const snap = JSON.stringify(isl.game.buildSnapshot());
-    const evs = JSON.stringify({ op: OP.EVENT, t: Date.now(), ev: isl.game.drainEvents() });
-    for (const ws of sockets.keys()) {
+    const evArr = isl.game.drainEvents();
+    const t = Date.now();
+    const evsJson = evArr.length > 0 ? JSON.stringify({ op: OP.EVENT, t, ev: evArr }) : null;
+    const evsBin = evArr.length > 0 ? bin.encodeFrame(OP.EVENT, { t, ev: evArr }) : null;
+    // Build snapshots once per unique player (not once per socket
+    // — a single player can have multiple sockets during a
+    // reconnect dance). Map playerId → pre-encoded frame. v0.6:
+    // per-socket encoding — JSON for v1, binary for v2 — and the
+    // cache is split so v1 and v2 sockets on the same island
+    // don't accidentally share a buffer.
+    const perPlayerJson = new Map();
+    const perPlayerBin = new Map();
+    for (const [ws, playerId] of sockets.entries()) {
       if (ws.readyState !== ws.OPEN) continue;
-      ws.send(snap);
-      if (evs.length > 30) ws.send(evs);
+      if (ws.binaryMode) {
+        let snap = perPlayerBin.get(playerId);
+        if (snap === undefined) {
+          const player = playerId != null ? isl.game.players.get(playerId) : null;
+          snap = bin.encodeFrame(OP.SNAPSHOT, isl.game.buildSnapshot(player));
+          perPlayerBin.set(playerId, snap);
+        }
+        ws.send(snap);
+        if (evsBin) ws.send(evsBin);
+      } else {
+        let snap = perPlayerJson.get(playerId);
+        if (snap === undefined) {
+          const player = playerId != null ? isl.game.players.get(playerId) : null;
+          snap = JSON.stringify(isl.game.buildSnapshot(player));
+          perPlayerJson.set(playerId, snap);
+        }
+        ws.send(snap);
+        if (evsJson && evsJson.length > 30) ws.send(evsJson);
+      }
     }
   }
 }, 1000 / 15);
 
 // Server time ping (echoes client's st) — per-island.
 setInterval(() => {
+  const t = Date.now();
   for (const isl of shards.islands.values()) {
     for (const ws of isl.game.bySocket.keys()) {
       if (ws.readyState !== ws.OPEN) continue;
-      ws.send(JSON.stringify({ op: OP.PING, t: Date.now() }));
+      if (ws.binaryMode) {
+        ws.send(bin.encodeFrame(OP.PING, { t }));
+      } else {
+        ws.send(JSON.stringify({ op: OP.PING, t }));
+      }
     }
   }
 }, 5000);

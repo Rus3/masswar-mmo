@@ -40,9 +40,15 @@ setTimeout(async () => {
     if (!(await waitForServer(PORT))) throw new Error('server did not become ready');
 
     // 1. /api/info
+    // v0.3.0-pre20: the world now spawns 3 builder bots at init
+    // (BUILDER_BOT_INITIAL_COUNT) on every island, so the player
+    // count is never 0 even on a fresh boot. The smoke test used
+    // to assert `=== 0`; the modern contract is "no HUMAN players
+    // yet" (i.e. a non-negative integer). Bot counts are visible
+    // on /api/info but don't break the JSON wire path used below.
     const info = await fetch(`http://127.0.0.1:${PORT}/api/info`).then(r => r.json());
     console.log('INFO:', JSON.stringify(info));
-    if (info.players !== 0) throw new Error('expected 0 players');
+    if (!Number.isInteger(info.players) || info.players < 0) throw new Error('expected non-negative integer player count, got ' + info.players);
 
     // 2. /api/health
     const health = await fetch(`http://127.0.0.1:${PORT}/api/health`).then(r => r.json());
@@ -104,7 +110,13 @@ setTimeout(async () => {
     if (!firstSnapshotPlayers || firstSnapshotPlayers.length < 1) {
       throw new Error('no players in first snapshot');
     }
-    const me = firstSnapshotPlayers[0];
+    // v0.3.0-pre20: 3 builder bots are spawned at world init
+    // (BUILDER_BOT_INITIAL_COUNT) on every island. The first
+    // player in the snapshot may therefore be a builder bot
+    // (maxHp=300, botType='builder'), not the human we just
+    // joined. The snapshot serialises `botType` (not `bot`) so we
+    // filter on that — a human player has `botType === null`.
+    const me = firstSnapshotPlayers.find(p => !p.botType) || firstSnapshotPlayers[0];
     const required = ['tier', 'size', 'gridX', 'gridY', 'maxHp', 'branch'];
     for (const f of required) {
       if (me[f] === undefined) throw new Error(`snapshot missing field: ${f}`);

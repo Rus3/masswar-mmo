@@ -49,11 +49,30 @@ async function main() {
           // for any upgraded light tank — usually still null in this short
           // test, but the field MUST be present).
           for (const p of m.players) {
+            // v0.6 "Interest management" partial-entity stubs (size: null,
+            // minimal: true) are sent for players outside the local
+            // viewer's radius. The full grid/tier/branch fields are
+            // absent on the wire — we skip them here so the count
+            // only reflects FULL player records.
+            if (p.size == null || p.minimal === true) continue;
             c.gridChecked++;
             if (typeof p.gridX !== 'number' || typeof p.gridY !== 'number') { c.gridBad++; continue; }
-            if (p.gridX < 0 || p.gridX > 123) { c.gridBad++; continue; }
-            if (p.gridY < 0 || p.gridY > 92)  { c.gridBad++; continue; }
-            if (p.tier !== 'scout') { c.gridBad++; continue; }
+            // v0.3.0-pre14: infinite-sand world — a 2×2 tank at the
+            // right/bottom edge of the static map has gridX = TILES_X-1
+            // = 124 (the 2nd cell of the footprint is OOB but the
+            // infinite-sand model treats it as walkable). The bound
+            // here uses TILES_X/TILES_Y from src/constants.js so the
+            // check stays correct if the world size changes again.
+            const { TILES_X, TILES_Y } = require('../src/constants');
+            if (p.gridX < 0 || p.gridX > TILES_X - 1) { c.gridBad++; continue; }
+            if (p.gridY < 0 || p.gridY > TILES_Y - 1) { c.gridBad++; continue; }
+            // v0.3.0-pre21: bots can now upgrade to medium/heavy tiers
+            // (BOT_MAX_TIER caps the auto-upgrade). The previous strict
+            // 'tier === scout' check was added in pre10c when only
+            // scout-tier bots existed. Now we accept any of the 4
+            // tiers; `branch` is still restricted to light (per the
+            // branch-tying invariant in TANK_TIERS).
+            if (!['scout', 'light', 'medium', 'heavy'].includes(p.tier)) { c.gridBad++; continue; }
             // Phase 3: branch must be a defined field. null for scout;
             // one of {green, blue, red} only if light.
             c.branchChecked++;
@@ -193,15 +212,23 @@ async function main() {
     ws.on('message', (raw) => {
       const m = JSON.parse(raw);
       if (m.op !== 2) return;   // skip WELCOME (op 1) and others
-      // Verify all currently-visible players have valid gridX/gridY.
-      // Tiles grid is 125×93 (WORLD_W/TILE × WORLD_H/TILE). 2×2 tank
-      // fits in [0, 124-1]×[0, 93-1] → gridX/gridY up to 123/92.
+      // Verify all currently-visible FULL players have valid gridX/gridY.
+      // v0.3.0-pre14: infinite-sand world — gridX/gridY go up to
+      // TILES_X-1 / TILES_Y-1 (a 2×2 tank at the right/bottom edge
+      // has cells that straddle the static-map border; the OOB half
+      // is treated as walkable sand). The hard limit is read from
+      // src/constants.js so this test stays in sync if the world
+      // size changes. v0.6 "Interest management" partial-entity
+      // stubs (size: null, minimal: true) are skipped — they have
+      // no gridX/gridY/tier fields on the wire by design.
+      const { TILES_X, TILES_Y } = require('../src/constants');
       let bad = 0;
       for (const p of m.players) {
+        if (p.size == null || p.minimal === true) continue;
         if (typeof p.gridX !== 'number' || typeof p.gridY !== 'number') { bad++; continue; }
-        if (p.gridX < 0 || p.gridX > 123) { bad++; continue; }
-        if (p.gridY < 0 || p.gridY > 92)  { bad++; continue; }
-        if (p.tier !== 'scout') { bad++; continue; }
+        if (p.gridX < 0 || p.gridX > TILES_X - 1) { bad++; continue; }
+        if (p.gridY < 0 || p.gridY > TILES_Y - 1) { bad++; continue; }
+        if (!['scout', 'light', 'medium', 'heavy'].includes(p.tier)) { bad++; continue; }
         // Phase 3: branch field sanity.
         if (p.branch === undefined) { bad++; continue; }
         if (p.branch !== null && !['green', 'blue', 'red'].includes(p.branch)) { bad++; continue; }

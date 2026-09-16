@@ -35,3 +35,65 @@ Thumbs.db
 *.bak
 *.tmp
 _archive/
+# v0.6 worker scratch (retained for diagnostics; not part of source)
+_*.out
+_*.err
+_*.log
+_probe_*.js
+_final_check.js
+_probe_snap.*
+# Previous debugging scratch (test-only intermediates from individual
+# case runs; canonical suite is tests/spawn_tiers.js).
+tests/spawn_case*_only.js
+tests/spawn_tiers_v2.js
+# One-off capture logs (worm phase, v2 spec runs)
+v2_out.txt
+worm_probe.txt
+worm_stdout.txt
+# Build artefacts (intentionally left from manual smoke runs)
+server.out.log
+server.err.log
+stress_final.log
+_server_stress.log
+# Old per-step verification output from previous mavis sessions
+ammo_out.txt
+chromo_out.txt
+chromo_out2.txt
+cp.out
+death_out.txt
+final_out.txt
+final_test_run.txt
+grid_test.txt
+import.out
+interest_final.txt
+interest_run.txt
+_verify_pre23.ps1
+# Probe scripts (interactive debugging) — never part of the source
+probe_*.js
+probe_*.txt
+pre25_test*.txt
+pre25_test_out*.txt
+# Old plan YAMLs from previous team-plan runs
+plan-v*.yaml
+# Rolled-back v0.6 experiments (sprite-atlas + palette helpers) — kept
+# on disk in case we want to revisit, but currently dead code
+# (not imported by any active module).
+public/js/sprites.js
+public/js/palette.js
+# One-shot output from misc test runs
+proto_out.txt
+server.out
+server.err
+# Run-test scripts
+run_pre26_tests.ps1
+run_quick_tests.ps1
+run_tests2.js
+# Misc one-shot run outputs
+server_diff.txt
+smoke*.txt
+smoke*.out
+smoke25.js
+test_out.txt
+test_err.txt
+stat.txt
+test_results*.txt
