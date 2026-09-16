@@ -446,8 +446,11 @@ export function drawBuildings(ctx, camera, state) {
   const flats = (state && state.flatBuildings) || [];
   const vols = (state && state.volumetricBuildings) || [];
   // L2 first (markers on the ground), L3 on top (volumetric).
-  for (const b of flats) drawBuilding(ctx, camera, b, me);
-  for (const b of vols) drawBuilding(ctx, camera, b, me);
+  // v0.6 "Interest management": partial-entity stubs (size: null)
+  // are skipped — they have no `kind`, `hp`, `px` / `py` and the
+  // drawBuilding call would crash.
+  for (const b of flats) if (b.size != null) drawBuilding(ctx, camera, b, me);
+  for (const b of vols)  if (b.size != null) drawBuilding(ctx, camera, b, me);
   // Also iterate the legacy `state.buildings` for any record that
   // didn't make it into one of the new arrays (defensive — the
   // server should keep all three in sync). Skip duplicates by
@@ -457,6 +460,7 @@ export function drawBuildings(ctx, camera, state) {
   for (const b of vols) seen.add(b.id);
   const legacy = (state && state.buildings) || [];
   for (const b of legacy) {
+    if (b.size == null) continue;   // v0.6 partial-entity stub
     if (seen.has(b.id)) continue;
     drawBuilding(ctx, camera, b, me);
   }
