@@ -54,7 +54,7 @@ const {
   TILE, GRID, TILES_X, TILES_Y,
   BUILDING_SIZE, BUILDING_LAYER, BUILDING_FIXED_COST,
   MAX_BUILDINGS_PER_PLAYER, BUILDING_COST_PER_HP, BUILDING_COST_DOOR_MULT,
-  EV, RESOURCE_TYPES, REPAIR_COST_PER_HP,
+  EV, RESOURCE_TYPES, EMPTY_INVENTORY, REPAIR_COST_PER_HP,
   GHOST_WALL_MAX,
 } = require('../constants');
 const {
@@ -173,6 +173,38 @@ function consumeGhostWallAt(game, tx, ty) {
 
 // ─── Resource consumption (mirrors consumeResourceForShot) ───────────
 
+// Internal: shared cascade for `consumeResourcesForBuild` and
+// `consumeResourcesForRepair`. Walks U → P → T, taking from each
+// counter until `total` is satisfied. All-or-nothing — on failure
+// the inventory is NOT mutated (the `before` snapshot is rolled
+// back). On success, returns the per-type amounts actually taken
+// (`{ uranium, plutonium, thorium }`). Returns null if the player
+// doesn't have enough of any type. Safe for null/zero `total`
+// (returns the empty-bag and writes nothing).
+function _takeFromInventory(player, total) {
+  if (!player || !player.inventory) return null;
+  if (total <= 0) return { ...EMPTY_INVENTORY };
+  // Snapshot the inventory so we can roll back on failure.
+  const before = { ...EMPTY_INVENTORY, ...player.inventory };
+  const paid = { ...EMPTY_INVENTORY };
+  let remaining = total;
+  for (const t of RESOURCE_TYPES) {
+    if (remaining <= 0) break;
+    const have = before[t] || 0;
+    if (have <= 0) continue;
+    const take = Math.min(have, remaining);
+    before[t] = have - take;
+    paid[t] = take;
+    remaining -= take;
+  }
+  if (remaining !== 0) return null;  // not enough — leave inventory intact
+  // Commit: write the deducted values back.
+  player.inventory.uranium   = before.uranium;
+  player.inventory.plutonium = before.plutonium;
+  player.inventory.thorium   = before.thorium;
+  return paid;
+}
+
 // Subtract `cost` units from `player.inventory` in the U → P → T order.
 // All-or-nothing: if the player doesn't have enough, the inventory is
 // NOT mutated and the function returns false. (We track the running
@@ -180,29 +212,31 @@ function consumeGhostWallAt(game, tx, ty) {
 // `cost` is a regular Number — the maximum cost in Phase 4a is
 // 10 × 10^10 = 10^11, safely within Number.MAX_SAFE_INTEGER (2^53).
 function consumeResourcesForBuild(player, cost) {
-  if (!player || !player.inventory) return false;
-  if (cost <= 0) return true;
-  // Snapshot the inventory so we can roll back on failure.
-  const before = {
-    uranium:   player.inventory.uranium   || 0,
-    plutonium: player.inventory.plutonium || 0,
-    thorium:   player.inventory.thorium   || 0,
-  };
-  let remaining = cost;
-  for (const t of RESOURCE_TYPES) {
-    if (remaining <= 0) break;
-    const have = before[t] || 0;
-    if (have <= 0) continue;
-    const take = Math.min(have, remaining);
-    before[t] = have - take;
-    remaining -= take;
-  }
-  if (remaining !== 0) return false;  // not enough — leave inventory intact
-  // Commit: write the deducted values back.
-  player.inventory.uranium   = before.uranium;
-  player.inventory.plutonium = before.plutonium;
-  player.inventory.thorium   = before.thorium;
-  return true;
+  return _takeFromInventory(player, cost) !== null;
+}
+
+// Mirror the live building's hp onto the matching ghost-wall record
+// (if any). The ghost is the durable memory of a wall's state —
+// when a wall is later destroyed, the builder bot will restore from
+// this hp value. Used by both damageBuilding (sets hp='0' +
+// destroyedAt) and repairBuilding (copies the live hp). Walls only;
+// doors and other L1 kinds don't have a ghost record. Safe for
+// missing game/ghostWalls and for buildings with no matching ghost.
+function _mirrorGhostHp(b, game, hp) {
+  if (!b || b.kind !== 'wall' || !game || !Array.isArray(game.ghostWalls)) return;
+  const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
+  if (g) g.hp = hp;
+}
+
+// Increment a per-kind stat counter. `action` is the camelCase
+// suffix (e.g. 'Destroyed' for `wallsDestroyed`/`buildingsDestroyed`,
+// 'Repaired' for `wallsRepaired`/`buildingsRepaired`). Safe when
+// game/stats are missing. Centralised here so damageBuilding and
+// repairBuilding stay in sync when a new kind is added.
+function _bumpBuildingStat(b, game, action) {
+  if (!game || !game.stats) return;
+  const key = b.kind === 'wall' ? `walls${action}` : `buildings${action}`;
+  game.stats[key] = (game.stats[key] || 0) + 1;
 }
 
 // Remove the player's existing Spawn / Key-Flag (if any). Wired up to
@@ -466,24 +500,18 @@ function damageBuilding(game, b, dmg, atX, atY) {
     // can restore from it later) but `hp='0'` + `destroyedAt` make
     // it clear the wall is gone. The hp will be reset when the
     // builder re-creates the wall via `placeBuildingRestored`.
-    if (b.kind === 'wall' && game && Array.isArray(game.ghostWalls)) {
-      const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
-      if (g) {
-        g.hp = '0';
-        g.destroyedAt = Date.now();
+    if (b.kind === 'wall') {
+      _mirrorGhostHp(b, game, '0');
+      if (game && Array.isArray(game.ghostWalls)) {
+        const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
+        if (g) g.destroyedAt = Date.now();
       }
     }
     // v0.3.0-pre24: stat — `wallsDestroyed` for walls, plain
     // `buildingsDestroyed` for any L1. The stress-test summary
     // reads these.
-    if (game && game.stats) {
-      if (b.kind === 'wall') {
-        game.stats.wallsDestroyed = (game.stats.wallsDestroyed || 0) + 1;
-      } else {
-        game.stats.buildingsDestroyed = (game.stats.buildingsDestroyed || 0) + 1;
-      }
-    }
-    if (typeof game !== 'undefined' && game && typeof game.emitEvent === 'function') {
+    _bumpBuildingStat(b, game, 'Destroyed');
+    if (game && typeof game.emitEvent === 'function') {
       game.emitEvent({
         t: EV.BUILDING_DESTROY,
         id: b.id,
@@ -761,32 +789,7 @@ function snapshotVolumetricBuildings(game) {
 // just a boolean (so the repair event can carry "you paid 50U + 0P +
 // 0T for 50 hp" detail).
 function consumeResourcesForRepair(player, totalRes) {
-  if (!player || !player.inventory) return null;
-  if (totalRes <= 0) return { uranium: 0, plutonium: 0, thorium: 0 };
-  // Snapshot the inventory so we can roll back on failure.
-  const before = {
-    uranium:   player.inventory.uranium   || 0,
-    plutonium: player.inventory.plutonium || 0,
-    thorium:   player.inventory.thorium   || 0,
-  };
-  // Track per-type delta (how much we actually took from each).
-  const paid = { uranium: 0, plutonium: 0, thorium: 0 };
-  let remaining = totalRes;
-  for (const t of RESOURCE_TYPES) {
-    if (remaining <= 0) break;
-    const have = before[t] || 0;
-    if (have <= 0) continue;
-    const take = Math.min(have, remaining);
-    before[t] = have - take;
-    paid[t] = take;
-    remaining -= take;
-  }
-  if (remaining !== 0) return null;  // not enough — leave inventory intact
-  // Commit: write the deducted values back.
-  player.inventory.uranium   = before.uranium;
-  player.inventory.plutonium = before.plutonium;
-  player.inventory.thorium   = before.thorium;
-  return paid;
+  return _takeFromInventory(player, totalRes);
 }
 
 // Repair a volumetric (L3) building. The owner of the building
@@ -842,17 +845,8 @@ function repairBuilding(game, player, buildingId, hpDelta) {
   // ghost's hp in sync with the live building's hp means the
   // restored wall has the correct state (no 0-hp wall restored
   // to 1000/1000).
-  if (b.kind === 'wall' && Array.isArray(game.ghostWalls)) {
-    const g = game.ghostWalls.find(x => x.tx === b.gridX && x.ty === b.gridY);
-    if (g) g.hp = b.hp;
-  }
-  if (game.stats) {
-    if (b.kind === 'wall') {
-      game.stats.wallsRepaired = (game.stats.wallsRepaired || 0) + 1;
-    } else {
-      game.stats.buildingsRepaired = (game.stats.buildingsRepaired || 0) + 1;
-    }
-  }
+  _mirrorGhostHp(b, game, b.hp);
+  _bumpBuildingStat(b, game, 'Repaired');
   // 8. emit event.
   if (typeof game.emitEvent === 'function') {
     game.emitEvent({
