@@ -105,10 +105,29 @@ export class HUD {
       .sort((a, b) => (b.score || 0) - (a.score || 0))
       .slice(0, 10);
     const meId = this.state.myId;
-    $('lb-list').innerHTML = lb.map(p => {
-      const cls = p.id === meId ? 'me' : '';
-      return `<li class="${cls}"><span style="color:${p.color}">${escape(p.name)}</span><span>${p.score}</span></li>`;
-    }).join('');
+    // v0.3.1-pre3 GLOW (BUG-2026-09-06-02 audit): build the leaderboard
+    // with DOM APIs (createElement + textContent) instead of innerHTML
+    // so `p.name` / `p.score` are inserted as text nodes — no chance
+    // of HTML injection from a malicious player name. `p.color` is
+    // also validated through a strict CSS-colour allowlist before
+    // being assigned to `style.color`, so even a hostile colour
+    // string can't break out of the style attribute.
+    const lbList = $('lb-list');
+    if (lbList) {
+      lbList.replaceChildren();
+      for (const p of lb) {
+        const li = document.createElement('li');
+        if (p.id === meId) li.className = 'me';
+        const nameSpan = document.createElement('span');
+        nameSpan.style.color = safeColor(p.color);
+        nameSpan.textContent = String(p.name == null ? '' : p.name);
+        const scoreSpan = document.createElement('span');
+        scoreSpan.textContent = String(p.score == null ? 0 : p.score);
+        li.appendChild(nameSpan);
+        li.appendChild(scoreSpan);
+        lbList.appendChild(li);
+      }
+    }
 
     // v0.3.0-pre14: глобальные координаты танка (32px = 1 ед.).
     // v0.3.0-pre34: show pixel coords + percent of world bounds (the
@@ -159,9 +178,36 @@ export class HUD {
           : (b === 'blue') ? '#29b6f6'
           : '#ff5252';
         const icon = (b === 'green') ? '🟢' : (b === 'blue') ? '🔵' : '🔴';
-        branchLine = `Branch: ${icon} <span style="color:${col}">${b}</span> [B]`;
+        // v0.3.1-pre3 GLOW (BUG-2026-09-06-02 audit): build the branch
+        // label as DOM nodes (textContent + safeColor) instead of a
+        // raw HTML string. Same XSS protection as the leaderboard
+        // rewrite — `b` is server-validated to one of green/blue/red
+        // already, but defence-in-depth: even a malformed server
+        // payload can't inject markup here.
+        branchLine = `Branch: ${icon} `;
       }
-      us.innerHTML = nextLine + (branchLine ? ` · ${branchLine}` : '');
+      // v0.3.1-pre3 GLOW (BUG-2026-09-06-02 audit): upgrade-status
+      // uses createElement instead of innerHTML. Plain text goes
+      // through textContent, the branch colour goes through safeColor.
+      us.replaceChildren();
+      if (nextLine) {
+        us.appendChild(document.createTextNode(nextLine));
+      }
+      if (branchLine) {
+        if (nextLine) us.appendChild(document.createTextNode(' · '));
+        us.appendChild(document.createTextNode(branchLine));
+        if (me.tier === 'light') {
+          const b = me.branch || 'green';
+          const col = (b === 'green') ? '#66bb6a'
+            : (b === 'blue') ? '#29b6f6'
+            : '#ff5252';
+          const branchSpan = document.createElement('span');
+          branchSpan.style.color = safeColor(col);
+          branchSpan.textContent = String(b);
+          us.appendChild(branchSpan);
+        }
+        us.appendChild(document.createTextNode(' [B]'));
+      }
     }
 
     // v0.3.0-pre14/17: ammo panel — update counts + active class.
@@ -255,7 +301,16 @@ export class HUD {
       const cl = $('chat-log');
       const div = document.createElement('div');
       div.className = 'msg';
-      div.innerHTML = `<b style="color:${ev.color || '#fff'}">${escape(ev.name)}</b>: ${escape(ev.text)}`;
+      // v0.3.1-pre3 GLOW (BUG-2026-09-06-02 audit): chat line built
+      // with DOM APIs (no innerHTML). Player name + chat text are
+      // text nodes; only the colour is applied via style.color and
+      // goes through safeColor() so a hostile payload can't inject
+      // markup or escape the style attribute.
+      const nameSpan = document.createElement('b');
+      nameSpan.style.color = safeColor(ev.color || '#fff');
+      nameSpan.textContent = String(ev.name == null ? '' : ev.name);
+      div.appendChild(nameSpan);
+      div.appendChild(document.createTextNode(': ' + String(ev.text == null ? '' : ev.text)));
       cl.appendChild(div);
       while (cl.children.length > 30) cl.removeChild(cl.firstChild);
       setTimeout(() => div.remove(), 12000);
@@ -272,6 +327,29 @@ export class HUD {
 
 function escape(s) {
   return String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
+}
+
+// v0.3.1-pre3 GLOW (BUG-2026-09-06-02 audit): strict CSS-colour
+// allowlist. Used wherever player-controlled or remote-controlled
+// colour strings are assigned to `element.style.color` — accepts
+// only #RGB / #RGBA / #RRGGBB / #RRGGBBAA hex literals and the
+// `rgb(...)` / `rgba(...)` functional notation. Anything else
+// (CSS keywords, var(), url(), expression(), etc.) falls back to
+// the safe default `#fff`. This is defence-in-depth — the server
+// is the source of truth for player colours and should already be
+// sending a hex literal — but if a future server bug or hostile
+// modification leaks through, the client can't be tricked into
+// evaluating arbitrary CSS.
+const SAFE_COLOR_DEFAULT = '#fff';
+const SAFE_COLOR_RE = /^(?:#[0-9a-f]{3,8}|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+function safeColor(c) {
+  if (typeof c !== 'string') return SAFE_COLOR_DEFAULT;
+  // Trim and reject control chars / quotes that could break out of
+  // a style attribute even if the regex matched.
+  const t = c.trim();
+  if (!SAFE_COLOR_RE.test(t)) return SAFE_COLOR_DEFAULT;
+  if (/["'<>`]/.test(t)) return SAFE_COLOR_DEFAULT;
+  return t;
 }
 
 // v0.3.0-pre21: total of all 3 resource counters in the player's

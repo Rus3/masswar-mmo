@@ -1,8 +1,16 @@
-// MassWar — render food / aid / powerups / coins
+// MassWar — render food / aid / powerups / coins / ammo pickups
 // Phase 2: coin items are { type, denom, x, y } from the server snapshot.
 // The renderer draws a filled circle of radius (denomSize/2) using the
 // per-type colour. Picked-up coins never reach the renderer — the server
 // filters them out in buildSnapshot().
+//
+// v0.3.1-pre3 GLOW (REQ-2026-09-06-01): ammo pickups are drawn as a
+// 14×14 coloured square with a one-letter type badge (U/P/T) inside.
+// Square (vs coin's circle) so the two item categories don't get
+// visually confused at a glance — coins = money, ammo boxes = ammo.
+// Colour matches RESOURCE_COLORS so the player learns "red box = red
+// ammo" instantly. A subtle rotation gives the boxes a "container"
+// feel rather than a flat disc.
 import { RESOURCE_COLORS, COIN_DENOM_SIZES_PX } from './constants.js';
 
 const POWERUP_COLORS = {
@@ -11,6 +19,7 @@ const POWERUP_COLORS = {
   damage: '#ef5350',
   rapid: '#ab47bc',
 };
+const AMMO_BADGE = { uranium: 'U', plutonium: 'P', thorium: 'T' };
 
 export function drawItems(ctx, camera, state) {
   const t = Date.now();
@@ -23,6 +32,40 @@ export function drawItems(ctx, camera, state) {
     if (it.size == null) continue;
     const sx = it.x - camera.x, sy = it.y - camera.y;
     if (sx < -20 || sy < -20 || sx > camera.viewW + 20 || sy > camera.viewH + 20) continue;
+    if (it.type === 'ammo') {
+      // v0.3.1-pre3 GLOW: ammo box. 14×14 square, gentle rotation,
+      // coloured by ammoType, one-letter badge inside. Drop shadow
+      // gives it depth so it doesn't blend into the dark map.
+      const sz = 14;
+      const c = RESOURCE_COLORS[it.ammoType] || '#fff';
+      const rot = (t * 0.0006 + it.id) % (Math.PI * 2);
+      const pulse = 0.85 + 0.15 * Math.sin(t * 0.005 + it.id * 1.3);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(rot);
+      ctx.globalAlpha = pulse;
+      // Drop shadow.
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(-sz / 2 + 1, -sz / 2 + 2, sz, sz);
+      // Box.
+      ctx.fillStyle = c;
+      ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
+      // Dark inner border so the box reads as a container.
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
+      ctx.globalAlpha = 1;
+      // Letter badge.
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const letter = AMMO_BADGE[it.ammoType] || '?';
+      ctx.fillText(letter, 0, 1);
+      // Restore rotation so future draws aren't affected.
+      ctx.restore();
+      continue;
+    }
     if (it.type && it.denom) {
       // Phase 2: coin. Denom → radius (1→2, 10→3, 100→4 px).
       const size = COIN_DENOM_SIZES_PX[it.denom] || 4;

@@ -198,10 +198,27 @@ function buildSnapshotForPlayer(game, player, opts) {
     }
   }
 
-  // ─── items[] (coins) ──────────────────────────────────────────────
+  // ─── items[] (coins / crystals / ammo pickups) ──────────────────────
   const items = [];
   for (const it of game.items || []) {
     if (it.pickedUpAt) continue;
+    // v0.3.1-pre3 GLOW (REQ-2026-09-06-01): ammo pickup wire shape.
+    // Sends the full {type, ammoType, amount} so the client can colour
+    // the box and show the refill count without a second roundtrip.
+    if (it.type === 'ammo') {
+      if (!filtering || !isInRadius(px, py, it, radius2)) {
+        if (!filtering) {
+          items.push({ id: it.id, type: 'ammo', ammoType: it.ammoType,
+                       amount: it.amount, x: Math.round(it.x), y: Math.round(it.y) });
+        } else {
+          items.push(partial(it, Math.round(it.x), Math.round(it.y)));
+        }
+      } else {
+        items.push({ id: it.id, type: 'ammo', ammoType: it.ammoType,
+                     amount: it.amount, x: Math.round(it.x), y: Math.round(it.y) });
+      }
+      continue;
+    }
     if (!filtering) {
       // Legacy non-filtered path: replicate the original block.
       if (it.type && it.denom) {

@@ -1,7 +1,8 @@
 // MassWar — server: coin pool + pickups (Phase 2: TZ v0.6 §5.2 +
-// v0.3.0-pre25: chromodynamics).
+// v0.3.0-pre25: chromodynamics + v0.3.1-pre3 GLOW ammo pickups).
 //
-// Two pickup paths:
+// Three pickup paths share the same `game.items` pool and the same
+// COIN_PICKUP_RADIUS_PX contact rule:
 //   1. Legacy U/P/T coins (`type` in {uranium,plutonium,thorium},
 //      `denom` in {1,10,100}) — these still add to
 //      `player.inventory` (U/P/T counters). They exist for
@@ -11,6 +12,11 @@
 //      split-or-damage logic runs: |Δθ| ≤ 120° → split into 3
 //      components and add to player.crystals; |Δθ| > 120° →
 //      apply toxic damage to player.hp.
+//   3. v0.3.1-pre3 ammo pickups (`type === 'ammo'`, `ammoType` in
+//      {uranium,plutonium,thorium}, `amount` in AMMO_PICKUP_AMOUNT).
+//      On pickup, `player.inventory[ammoType] += amount` and the
+//      server emits an EV.PICKUP event. This is what makes red ammo
+//      not a dead feature — the player can hunt for ammo boxes.
 //
 // v0.3.0-pre25: the top-up pool now uses crystals (not U/P/T
 // coins) — the new chromodynamics is the canonical currency.
@@ -20,9 +26,13 @@ const {
   COIN_POOL_TARGET, COIN_RESPAWN_DELAY_MS, COIN_SPAWN_INTERVAL_MS,
   COIN_PICKUP_RADIUS_PX, EV, BOT_MAX_TIER,
   COLOR_THRESHOLD_DEG, NO_COLOR_MATCH_DAMAGE_PCT,
+  AMMO_TYPES, AMMO_PICKUP_AMOUNT,
+  AMMO_POOL_TARGET,
+  AMMO_RESPAWN_DELAY_MS, AMMO_SPAWN_INTERVAL_MS,
+  AMMO_POOL_WEIGHT_URANIUM, AMMO_POOL_WEIGHT_PLUTONIUM, AMMO_POOL_WEIGHT_THORIUM,
 } = require('../constants');
 const { isWalkable } = require('../world');
-const { makeCoin, randomCoin, pickupCoin } = require('../coins');
+const { makeCoin, makeAmmoPickup, randomCoin, pickupCoin } = require('../coins');
 const { tryAutoUpgrade } = require('../player');
 // v0.3.0-pre25: chromodynamics crystal helpers (split / add /
 // canCollectCrystal / crystalDamage).
@@ -85,12 +95,68 @@ function maybeTopUpPool(game, now) {
   game.items.push(makeCoin(type, denom, x, y));
 }
 
+// ─── Ammo pickup pool (v0.3.1-pre3 GLOW, REQ-2026-09-06-01) ────────────────
+// Mirrors the coin pool: keep AMMO_POOL_TARGET alive ammo boxes on the
+// map, respawn at walkable cells after pickup, weighted random across
+// the three ammo types. Thorium is intentionally the rarest (weight 1
+// vs U=5 / P=3) — finding a red box should feel like a small win.
+const _AMMO_WEIGHTED = [
+  ['uranium',   AMMO_POOL_WEIGHT_URANIUM],
+  ['plutonium', AMMO_POOL_WEIGHT_PLUTONIUM],
+  ['thorium',   AMMO_POOL_WEIGHT_THORIUM],
+];
+const _AMMO_TOTAL_WEIGHT = _AMMO_WEIGHTED.reduce((s, [, w]) => s + w, 0);
+
+function weightedAmmoType() {
+  let r = Math.random() * _AMMO_TOTAL_WEIGHT;
+  for (const [t, w] of _AMMO_WEIGHTED) {
+    r -= w;
+    if (r <= 0) return t;
+  }
+  return _AMMO_WEIGHTED[_AMMO_WEIGHTED.length - 1][0];
+}
+
+function liveAmmoCount(game) {
+  if (!game || !game.items) return 0;
+  let n = 0;
+  for (const it of game.items) {
+    if (it.type === 'ammo' && !it.pickedUpAt) n++;
+  }
+  return n;
+}
+
+function seedAmmoPool(game, target) {
+  game.items = game.items || [];
+  const n = target || AMMO_POOL_TARGET;
+  for (let i = 0; i < n; i++) {
+    const ammoType = weightedAmmoType();
+    const { x, y } = randomWalkablePx(game.staticMap);
+    game.items.push(makeAmmoPickup(ammoType, x, y));
+  }
+  game.lastAmmoSpawnAt = Date.now();
+}
+
+function maybeTopUpAmmoPool(game, now) {
+  if (!game || !game.items) return;
+  if (liveAmmoCount(game) >= AMMO_POOL_TARGET) return;
+  if (!game.lastAmmoSpawnAt) game.lastAmmoSpawnAt = now;
+  if (now - game.lastAmmoSpawnAt < AMMO_SPAWN_INTERVAL_MS) return;
+  game.lastAmmoSpawnAt = now;
+  const ammoType = weightedAmmoType();
+  const { x, y } = randomWalkablePx(game.staticMap);
+  game.items.push(makeAmmoPickup(ammoType, x, y));
+}
+
 // Per-tick coin step. Called from Game.tick() at the existing
-// `tickPickups(this)` site. Three sub-steps:
-//   1. respawn picked-up coins whose delay has elapsed
-//   2. detect new pickups (coin within COIN_PICKUP_RADIUS_PX of any
-//      alive player) and emit an EV.PICKUP event per pickup
-//   3. top up the live pool to COIN_POOL_TARGET
+// `tickPickups(this)` site. Four sub-steps:
+//   1. respawn picked-up coins whose delay has elapsed (U/P/T coins
+//      use COIN_RESPAWN_DELAY_MS, ammo pickups use AMMO_RESPAWN_DELAY_MS)
+//   2. detect new pickups (item within COIN_PICKUP_RADIUS_PX of any
+//      alive player) and emit an EV.PICKUP event per pickup. Three
+//      branches: crystal (split-or-damage), ammo (refill), legacy U/P/T
+//      coin (inventory top-up + tier promotion)
+//   3. top up the live coin pool to COIN_POOL_TARGET
+//   4. top up the live ammo pool to AMMO_POOL_TARGET
 function tickPickups(game) {
   if (!game || !game.items) return;
   const now = Date.now();
@@ -98,7 +164,12 @@ function tickPickups(game) {
 
   // 1. respawn
   for (const coin of game.items) {
-    if (coin.pickedUpAt && now - coin.pickedUpAt >= COIN_RESPAWN_DELAY_MS) {
+    if (!coin.pickedUpAt) continue;
+    // v0.3.1-pre3 GLOW: per-type respawn delay. Ammo uses a longer
+    // delay (8000 ms vs coin 5000 ms) so a picked-up red box doesn't
+    // reappear instantly and break the "find" feel.
+    const delay = (coin.type === 'ammo') ? AMMO_RESPAWN_DELAY_MS : COIN_RESPAWN_DELAY_MS;
+    if (now - coin.pickedUpAt >= delay) {
       const { x, y } = randomWalkablePx(game.staticMap);
       coin.x = x; coin.y = y;
       coin.pickedUpAt = 0;
@@ -182,6 +253,41 @@ function tickPickups(game) {
               }
             }
           }
+        } else if (coin.type === 'ammo') {
+          // v0.3.1-pre3 GLOW (REQ-2026-09-06-01): ammo pickup. Add the
+          // pickup amount to the matching inventory counter. The
+          // inventory IS the ammo source (v0.3.0-pre17), so this
+          // directly refills the gun. Defensive: validate ammoType
+          // and ensure inventory exists.
+          const ammoType = coin.ammoType;
+          if (!ammoType || !AMMO_TYPES.includes(ammoType)) {
+            // Malformed item — drop it silently (mark picked-up so
+            // it respawns elsewhere on next tick).
+            coin.pickedUpAt = now;
+            break;
+          }
+          if (!player.inventory) {
+            // Shouldn't happen — makePlayer initialises it — but
+            // defensive against bot/legacy records.
+            player.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
+          }
+          const add = (typeof coin.amount === 'number' && coin.amount > 0)
+            ? coin.amount
+            : (AMMO_PICKUP_AMOUNT[ammoType] || 1);
+          player.inventory[ammoType] = (player.inventory[ammoType] || 0) + add;
+          coin.pickedUpAt = now;
+          if (typeof game.emitEvent === 'function') {
+            game.emitEvent({
+              t: EV.PICKUP,
+              id: coin.id,
+              type: 'ammo',
+              ammoType,
+              amount: add,
+              by: player.id,
+            });
+          }
+          // No tier promotion on ammo pickup — only resource coins
+          // (which add to a `denom` field) drive auto-upgrade.
         } else {
           // Legacy U/P/T coin path.
           pickupCoin(coin, player, now);
@@ -215,6 +321,13 @@ function tickPickups(game) {
 
   // 3. top-up
   maybeTopUpPool(game, now);
+
+  // 4. ammo top-up
+  maybeTopUpAmmoPool(game, now);
 }
 
-module.exports = { tickPickups, seedCoinPool, liveCoinCount, randomWalkablePx };
+module.exports = {
+  tickPickups, seedCoinPool, liveCoinCount, randomWalkablePx,
+  // v0.3.1-pre3 GLOW: ammo pool helpers.
+  seedAmmoPool, maybeTopUpAmmoPool, liveAmmoCount, weightedAmmoType,
+};

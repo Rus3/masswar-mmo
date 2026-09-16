@@ -3,9 +3,20 @@
 // (x, y) is the pixel centre. `pickedUpAt` is 0 while live; otherwise it
 // holds the Date.now() timestamp of the pickup so the items step can
 // respawn the coin at a new walkable cell after COIN_RESPAWN_DELAY_MS.
+//
+// v0.3.1-pre3 (GLOW sprint, REQ-2026-09-06-01): ammo pickups. New item
+// shape:
+//   { type: 'ammo', ammoType: 'uranium'|'plutonium'|'thorium', amount: N }
+// On pickup, `player.inventory[ammoType]` increases by `amount`. The
+// ammoType matches the AMMO_TYPES used by Game.tryFire, so a picked-up
+// ammo box refills the same counter that the gun costs. Visually the
+// ammo box is a coloured square (BRANCH_COLORS[ammoType]) — green/blue/red
+// mirrors the resource colour scheme so the player learns the mapping
+// instantly. Thorium is intentionally the rarest + smallest amount
+// (see AMMO_PICKUP_AMOUNT in constants.js) — it's the assault branch.
 const {
   RESOURCE_TYPES, EMPTY_INVENTORY, COIN_DENOMS, COIN_DENOM_WEIGHTS,
-  TILE, WORLD_W, WORLD_H,
+  TILE, WORLD_W, WORLD_H, AMMO_TYPES, AMMO_PICKUP_AMOUNT,
 } = require('./constants');
 const { isWalkable } = require('./world');
 
@@ -19,6 +30,31 @@ function makeCoin(type, denom, x, y) {
     denom,
     x,
     y,
+    pickedUpAt: 0,
+  };
+}
+
+// v0.3.1-pre3 (GLOW sprint, REQ-2026-09-06-01): ammo pickup factory.
+// Returns a world item with `type: 'ammo'`, the chosen `ammoType`
+// (uranium/plutonium/thorium), and a positive integer `amount` added to
+// the picker's inventory on contact. `amount` defaults to
+// AMMO_PICKUP_AMOUNT[ammoType] so callers can simply pass the type and
+// get the canonical refill. Caller (items.js) validates `ammoType` is in
+// AMMO_TYPES — invalid types throw here rather than silently spawn an
+// un-pickup-able ghost.
+function makeAmmoPickup(ammoType, x, y, amount) {
+  if (!AMMO_TYPES.includes(ammoType)) {
+    throw new Error(`makeAmmoPickup: invalid ammoType "${ammoType}" (expected one of ${AMMO_TYPES.join(', ')})`);
+  }
+  const n = (typeof amount === 'number' && amount > 0)
+    ? Math.floor(amount)
+    : (AMMO_PICKUP_AMOUNT[ammoType] || 1);
+  return {
+    id: nextId(),
+    type: 'ammo',
+    ammoType,
+    amount: n,
+    x, y,
     pickedUpAt: 0,
   };
 }
@@ -169,4 +205,6 @@ module.exports = {
   dropCoinsAt,
   // v0.3.0-pre25: chromodynamics crystal item.
   makeCrystal,
+  // v0.3.1-pre3 (GLOW sprint, REQ-2026-09-06-01): ammo pickup.
+  makeAmmoPickup,
 };

@@ -9,6 +9,8 @@ const {
   BRICK_HP,
   RECONNECT_GRACE_MS,
   COIN_POOL_TARGET, COIN_DEATH_DROP_FRACTION, COIN_DEATH_DROP_AREA_CELLS,
+  // v0.3.1-pre3 GLOW (REQ-2026-09-06-01): ammo pickup pool target.
+  AMMO_POOL_TARGET,
   RESOURCE_TYPES, EMPTY_INVENTORY,
   BUILDING_PLACE_RANGE_PX, BUILD,
   RESPAWN_DELAY_MS,
@@ -117,7 +119,7 @@ const {
   tickConveyors, tickTeleports, tickGuns,
   tickMines: tickMinesNew, tickBotFactories,
 } = require('./systems/building_ticks');
-const { tickPickups, seedCoinPool } = require('./systems/items');
+const { tickPickups, seedCoinPool, seedAmmoPool } = require('./systems/items');
 const { tickRegen } = require('./systems/regen');
 const { actualRespawn } = require('./systems/spawn');
 // v0.6: interest management — per-player snapshot filtering. The
@@ -213,6 +215,11 @@ class Game {
     // walkable cells. Pool top-up after pickups/respawns is handled
     // inside tickPickups() (see src/systems/items.js).
     seedCoinPool(this, COIN_POOL_TARGET);
+    // v0.3.1-pre3 GLOW (REQ-2026-09-06-01): seed ammo pickups.
+    // AMMO_POOL_TARGET is 30 (vs 200 coins) so ammo boxes feel like
+    // finds rather than background clutter. Top-up is rate-limited
+    // inside tickPickups → maybeTopUpAmmoPool.
+    seedAmmoPool(this, AMMO_POOL_TARGET);
     // Phase 8: spawn WORM_COUNT_DEFAULT worms on sand. Worms are
     // spawned AFTER coin seeding so a coin on a sand cell doesn't
     // accidentally count as a "tank on sand" (the rejection sampler
@@ -682,9 +689,25 @@ class Game {
     // type via resolveAmmoType (handles auto-switch on empty,
     // recover from black, "best resource" pick). Bots always
     // fire uranium and skip the inventory cost.
-    let ammoType = (player.bot || !player.inventory)
-      ? AMMO_DEFAULT_TYPE
-      : resolveAmmoType(player);
+    // v0.3.1-pre3 GLOW (REQ-2026-09-06-02): bots now use a weighted
+    // mix (60% U / 25% P / 15% T) so the bot side has the same
+    // colour variety as human players. Bots skip cost (infinite ammo)
+    // but the bullet's ammoType drives the visual + stats (dmgMult /
+    // rangeMult per AMMO_STATS), so a plutonium sniper bot is now
+    // genuinely more dangerous than a uranium one.
+    let ammoType;
+    if (player.bot || !player.inventory) {
+      // Weighted bot ammo mix — mirrors AMMO_POOL_WEIGHT_* but
+      // shifted toward uranium (bots fire often; the green default
+      // is the workhorse). Plutonium snipers appear ~25% of the
+      // time, thorium assaults ~15%.
+      const r = Math.random();
+      ammoType = (r < 0.60) ? 'uranium'
+               : (r < 0.85) ? 'plutonium'
+               : 'thorium';
+    } else {
+      ammoType = resolveAmmoType(player);
+    }
     if (!player.bot) {
       // Cost check. Bots don't pay; black is free.
       const inv = player.inventory;

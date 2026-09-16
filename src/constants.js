@@ -145,7 +145,16 @@ const MASS_SPEED_PENALTY_PER = 0.0005; // -0.05% per mass point above 50
 
 // ─── Combat ───────────────────────────────────────────────────────────────
 const BULLET_SPEED = 520;       // px/s
-const BULLET_LIFE_MS = 1400;
+// v0.3.1-pre3 (GLOW sprint, BUG-2026-09-06-05): hard-cap raised from 1400 ms
+// to 3000 ms. Heavy tank max range = 48 cells × 32 px = 1536 px / 520 px/s
+// ≈ 2954 ms flight time — the old 1400 ms cap killed heavy bullets at
+// ~728 px (less than half of their tier range), a clear P1 bug. The
+// hard-cap still exists as defence against a misconfigured `rangePx`
+// (see src/bullet.js:71 — `b.maxDist` is checked FIRST, BULLET_LIFE_MS
+// only kills bullets that would otherwise live forever). 3000 ms gives
+// ~46 ms safety margin above heavy's max range and is well below any
+// pathological case (e.g. max BULLET_SPEED × 3000 ms ≈ 1.5× heavy range).
+const BULLET_LIFE_MS = 3000;
 const BULLET_RADIUS = 3;
 const FIRE_RATE_HZ = 8;         // shots/s (fast!)
 const FIRE_COST_MASS = 1.0;     // mass per shot
@@ -196,6 +205,26 @@ const AMMO_STATS = {
 // §9.1) and fire uranium by default.
 const AMMO_INITIAL_INVENTORY = { uranium: 200, plutonium: 30, thorium: 1 };
 const AMMO_DEFAULT_TYPE = 'uranium';
+
+// v0.3.1-pre3 (GLOW sprint, REQ-2026-09-06-01): ammo pickups. The amount
+// added to `player.inventory[ammoType]` on contact. U/P give 5 — small
+// but noticeable (3 fire-rounds); thorium gives 1 (it's the rare
+// assault branch, intentionally stingy to keep red ammo a meaningful
+// resource rather than a default). Players get a fresh AMMO_INITIAL_INVENTORY
+// on spawn; pickups are the mid-game refill.
+const AMMO_PICKUP_AMOUNT = { uranium: 5, plutonium: 5, thorium: 1 };
+// Weighted random distribution for ammo spawns. U is most common (matches
+// AMMO_DEFAULT_TYPE — green is the baseline ammo), P is sniper, T is
+// rare assault. Total = 9, so probabilities are ~56% / 33% / 11%.
+const AMMO_POOL_WEIGHT_URANIUM = 5;
+const AMMO_POOL_WEIGHT_PLUTONIUM = 3;
+const AMMO_POOL_WEIGHT_THORIUM = 1;
+// Pool target = 30 ammo boxes alive at any time (vs COIN_POOL_TARGET=200
+// — ammo is rarer on purpose: finding a red box should feel like an
+// event, not background clutter).
+const AMMO_POOL_TARGET = 30;
+const AMMO_RESPAWN_DELAY_MS = 8000;  // longer than coins (5000) — ammo = find
+const AMMO_SPAWN_INTERVAL_MS = 2000; // slower than coins (1000) — same reason
 
 // ─── Walls / Build ────────────────────────────────────────────────────────
 const BRICK_HP = 200;      // v0.3.0-pre13: 200 HP/brick so a scout (dmg 40) takes 5 hits to destroy, showing the full crack progression (hairline → medium → vertical → horizontal → gone)
@@ -799,6 +828,8 @@ module.exports = {
   BULLET_DMG_BASE, BULLET_DMG_PER_MASS, BULLET_HP_DEFAULT, BULLET_HP_SHAPE,
   RECOIL_PUSH_PX, KNOCKBACK_PUSH_PX,
   AMMO_TYPES, AMMO_STATS, AMMO_INITIAL_INVENTORY, AMMO_DEFAULT_TYPE,
+  AMMO_PICKUP_AMOUNT, AMMO_POOL_WEIGHT_URANIUM, AMMO_POOL_WEIGHT_PLUTONIUM, AMMO_POOL_WEIGHT_THORIUM,
+  AMMO_POOL_TARGET, AMMO_RESPAWN_DELAY_MS, AMMO_SPAWN_INTERVAL_MS,
   BRICK_HP, STEEL_HP, WALL_PLACE_RANGE, BUILD_COST_BRICK, BUILD_COST_STEEL,
   BUILD_COST_MINE, MINE_ARM_MS, MINE_RADIUS_DMG, MINE_DMG,
   // Phase 4a (additive — exports for the new building system)
