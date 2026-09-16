@@ -8,13 +8,14 @@ const {
   TANK_TIERS, DEFAULT_TANK_TIER,
   BRANCH_DMG_MULT, BRANCH_RANGE_MULT, BRANCH_TYPES,
   BULLET_DMG_BASE_TIER, BULLET_DMG_PER_SIZE,
-  RESOURCE_TYPES, RESOURCE_PER_SHOT, EV,
+  RESOURCE_TYPES, EMPTY_INVENTORY, RESOURCE_PER_SHOT, EV,
   AMMO_INITIAL_INVENTORY, AMMO_DEFAULT_TYPE,
   // v0.3.0-pre25: chromodynamics v0.7. M_TANK_BY_SIZE drives the
   // tier-based color inertia; CRYSTAL_ANGULAR_EPSILON protects
   // splitCrystalByColor from division by zero; COLOR_THRESHOLD_DEG
   // is the 120° safe-pickup angle.
   M_TANK_BY_SIZE, CRYSTAL_ANGULAR_EPSILON, COLOR_THRESHOLD_DEG,
+  COLOR_BASES_RAD,
 } = require('./constants');
 
 let _id = 0;
@@ -135,7 +136,7 @@ function makePlayer(name, pid) {
     // (via addToInventory); firing deducts from it (via tryFire).
     // Vault is per-base stash (Phase 6 future); not used as ammo.
     inventory: { ...AMMO_INITIAL_INVENTORY },
-    vault:     { uranium: 0, plutonium: 0, thorium: 0 },
+    vault:     { ...EMPTY_INVENTORY },
     // Phase 4a (TZ v0.6 §6.3): building system bookkeeping.
     //   buildings           — id → building (for fast owner lookup, cap counting)
     //   spawnBuildingId    — 1 per player (the Spawn); null until first build
@@ -334,13 +335,13 @@ function totalResources(player) {
 
 function addToInventory(player, type, amount) {
   if (!player || !type) return;
-  if (!player.inventory) player.inventory = { uranium: 0, plutonium: 0, thorium: 0 };
+  if (!player.inventory) player.inventory = { ...EMPTY_INVENTORY };
   player.inventory[type] = (player.inventory[type] || 0) + (amount || 0);
 }
 
 function addToVault(player, type, amount) {
   if (!player || !type) return;
-  if (!player.vault) player.vault = { uranium: 0, plutonium: 0, thorium: 0 };
+  if (!player.vault) player.vault = { ...EMPTY_INVENTORY };
   player.vault[type] = (player.vault[type] || 0) + (amount || 0);
 }
 
@@ -349,7 +350,7 @@ function addToVault(player, type, amount) {
 // never hand out fractional coins) and decrements inventory by the
 // returned values. `fraction >= 1.0` returns and zeros everything.
 function takeInventoryFraction(player, fraction) {
-  const out = { uranium: 0, plutonium: 0, thorium: 0 };
+  const out = { ...EMPTY_INVENTORY };
   if (!player || !player.inventory) return out;
   const f = Math.max(0, Math.min(1, Number(fraction) || 0));
   for (const t of Object.keys(out)) {
@@ -370,7 +371,7 @@ function takeInventoryFraction(player, fraction) {
 // `{uranium, plutonium, thorium}` for logging / event emission.
 // Safe for null / missing players and missing vault / inventory bags.
 function transferVaultToInventory(player, rate) {
-  const out = { uranium: 0, plutonium: 0, thorium: 0 };
+  const out = { ...EMPTY_INVENTORY };
   if (!player || !player.vault || !player.inventory) return out;
   if (!Number.isFinite(rate) || rate <= 0) return out;
   const r = Math.min(1, rate);
@@ -453,6 +454,16 @@ function angularDistance(a, b) {
   return d;
 }
 
+// `normalizeAngle(a)` — wrap an angle to [0, 2π). Used by every
+// chromodynamics helper to keep the bag keys in a consistent range.
+// Non-finite inputs collapse to 0.
+function normalizeAngle(a) {
+  if (!Number.isFinite(a)) return 0;
+  let r = a % (2 * Math.PI);
+  if (r < 0) r += 2 * Math.PI;
+  return r;
+}
+
 // `recomputeColorAngle(player)` — sets player.colorAngle from the
 // current Sx/Sy vector. Called on every crystal add/remove. Safe
 // when totalMass is 0 (sets colorAngle to null).
@@ -462,9 +473,7 @@ function recomputeColorAngle(player) {
     player.colorAngle = null;
     return;
   }
-  let a = Math.atan2(player.colorSy || 0, player.colorSx || 0);
-  if (a < 0) a += 2 * Math.PI;
-  player.colorAngle = a;
+  player.colorAngle = normalizeAngle(Math.atan2(player.colorSy || 0, player.colorSx || 0));
 }
 
 // `addCrystalToInventory(player, angleRad, mass)` — adds `mass`
@@ -476,14 +485,12 @@ function recomputeColorAngle(player) {
 function addCrystalToInventory(player, angleRad, mass) {
   if (!player || !Number.isFinite(mass) || mass <= 0) return;
   if (!player.crystals) player.crystals = {};
-  if (!Number.isFinite(angleRad)) angleRad = 0;
-  let a = angleRad % (2 * Math.PI);
-  if (a < 0) a += 2 * Math.PI;
+  const a = normalizeAngle(angleRad);
   // Storage key: integer degrees. 0..359.
   const key = Math.round(a * 180 / Math.PI) % 360;
   player.crystals[key] = (player.crystals[key] || 0) + mass;
-  player.colorSx = (player.colorSx || 0) + mass * Math.cos(angleRad);
-  player.colorSy = (player.colorSy || 0) + mass * Math.sin(angleRad);
+  player.colorSx = (player.colorSx || 0) + mass * Math.cos(a);
+  player.colorSy = (player.colorSy || 0) + mass * Math.sin(a);
   player.colorTotalMass = (player.colorTotalMass || 0) + mass;
   recomputeColorAngle(player);
 }
@@ -494,16 +501,14 @@ function addCrystalToInventory(player, angleRad, mass) {
 // angle. Updates the incremental fields.
 function removeCrystalFromInventory(player, angleRad, mass) {
   if (!player || !player.crystals || !Number.isFinite(mass) || mass <= 0) return false;
-  if (!Number.isFinite(angleRad)) angleRad = 0;
-  let a = angleRad % (2 * Math.PI);
-  if (a < 0) a += 2 * Math.PI;
+  const a = normalizeAngle(angleRad);
   const key = Math.round(a * 180 / Math.PI) % 360;
   const have = player.crystals[key] || 0;
   if (have < mass) return false;
   player.crystals[key] = have - mass;
   if (player.crystals[key] === 0) delete player.crystals[key];
-  player.colorSx = (player.colorSx || 0) - mass * Math.cos(angleRad);
-  player.colorSy = (player.colorSy || 0) - mass * Math.sin(angleRad);
+  player.colorSx = (player.colorSx || 0) - mass * Math.cos(a);
+  player.colorSy = (player.colorSy || 0) - mass * Math.sin(a);
   player.colorTotalMass = (player.colorTotalMass || 0) - mass;
   if (player.colorTotalMass < 0) player.colorTotalMass = 0;
   recomputeColorAngle(player);
@@ -568,7 +573,7 @@ function splitCrystalByColor(thetaTankRad, crystalAngleRad, mass) {
   const d = angularDistance(thetaTankRad, crystalAngleRad);
   if (d > COLOR_THRESHOLD_DEG * Math.PI / 180) return null;
   // The 3 base color angles (radians). R=0, G=120°, B=240°.
-  const bases = [0, 2 * Math.PI / 3, 4 * Math.PI / 3];
+  const bases = COLOR_BASES_RAD;
   // Find the 2 bases nearest to θ_tank (CCW + CW).
   const sorted = bases
     .map((b) => ({ angle: b, d: angularDistance(thetaTankRad, b) }))
@@ -705,6 +710,16 @@ function tryAutoUpgrade(player, emitFn, opts) {
     } else {
       player.branch = BRANCH_TYPES[Math.floor(Math.random() * BRANCH_TYPES.length)];
     }
+  } else if (to !== 'light') {
+    // v0.3.0-pre30: branch is light-tier-only (TZ §4.2). A tank that
+    // upgrades past light (light→medium, medium→heavy) must clear its
+    // branch — otherwise the snapshot ships a medium/heavy tank with
+    // `branch: 'green'/'blue'/'red'`, which violates the
+    // `branch !== null ⇒ tier === 'light'` invariant the client uses
+    // to render the body tint. The previous code only set the branch
+    // on the scout→light path and never cleared it on the way out,
+    // so any bot that walked scout→light→medium kept a stale branch.
+    player.branch = null;
   }
 
   if (typeof emitFn === 'function') {
@@ -723,7 +738,7 @@ module.exports = {
   damageForTier, rangeForTierPx, consumeResourceForShot, tryAutoUpgrade,
   playerOwnsBuilding, addOwnedBot, removeOwnedBot,
   // v0.3.0-pre25: chromodynamics v0.7 — pure helpers (no Game/I/O).
-  angularDistance, recomputeColorAngle,
+  angularDistance, normalizeAngle, recomputeColorAngle,
   addCrystalToInventory, removeCrystalFromInventory,
   findDominantAngle, getShotCost,
   canCollectCrystal, crystalDamage, splitCrystalByColor,
