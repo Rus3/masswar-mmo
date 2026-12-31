@@ -313,6 +313,9 @@ function tickBotFSM(game, p) {
     // toward its target between re-plans.
     return true;
   }
+  // TZ v11 perf: Game.tick marks at most a few due bots per tick; all
+  // others wait for a free slot (direct callers leave the flag undefined).
+  if (p._aiAllowHeavy === false) return true;
   p.aiLastTickAt = now;
   // Dispatch by type.
   switch (p.botType) {

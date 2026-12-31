@@ -35,6 +35,13 @@ const { GRID, INPUT, BUILD, WORLD_W, WORLD_H,
   BOT_TYPE_BUILDER,
 } = require('../constants');
 const { findPath } = require('./pathfinding');
+// Late-bound (circular) require, cached on first call — require() per tick
+// was 80%+ of the 2000-bot tick CPU (module resolution on every call).
+let _botAiCache = null;
+function getBotAi() {
+  if (!_botAiCache) _botAiCache = require('./bot_ai');
+  return _botAiCache;
+}
 // v0.3.0-pre24: builder bot reads ghost walls via the
 // `Game.getGhostWallAt` / `Game.placeBuildingRestored` methods.
 // The methods are not imported here (would create a circular
@@ -49,7 +56,7 @@ const FIGHTER_FIRE_RANGE_PX = 6 * GRID;
 
 // ─── Scout tick ─────────────────────────────────────────────────────
 function tickScout(game, p) {
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   const fsm = bot_ai.ensureScoutFSM(p);
   // Factory-bots never consider their owner as a target (TZ §14.1).
   const skipId = p.botType === 'factory' ? p.ownerId : null;
@@ -127,7 +134,7 @@ function tickScout(game, p) {
 // when in range. Fighter's fire range = light tier = 6 cells × 32 px
 // = 192 px (matches the tier table).
 function tickFighter(game, p) {
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   const skipId = p.ownerId != null ? p.ownerId : null;  // factory-bot exclusion
   const target = bot_ai.pickFighterTarget(game, p, skipId);
   if (!target) {
@@ -167,7 +174,7 @@ function tickFighter(game, p) {
 // position (no movement flags). If no target in range, sets
 // `inputFlags = 0` (idle, no aim).
 function tickTurret(game, p) {
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   const skipId = p.ownerId != null ? p.ownerId : null;
   // We don't have a `skipId` variant of findTargetInRange (we want
   // turret-bots to fire at any tank including owner-allied bots, but
@@ -201,7 +208,7 @@ function tickTurret(game, p) {
 // non-empty, returns to its base cell and "deposits" by zeroing the
 // inventory and bumping the vault. Base = owner's Spawn or Factory.
 function tickHauler(game, p) {
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   const base = bot_ai.findBaseCell(game, p);
   // Decide: should we be returning to base or chasing coins?
   const totalInv = p.inventory
@@ -285,7 +292,7 @@ function tickFactory(game, p) {
 // minimal aim + move loop here keeps the bot on the same cadence
 // as the other 6 types.
 function tickTester(game, p) {
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   // Pick a target in detection range. pickFighterTarget already
   // includes any alive player (bot or human) within "the world",
   // but we additionally clamp to a reasonable engagement range
@@ -388,7 +395,7 @@ function tickBuilder(game, p, now) {
     // + buildMode = BUILD.DRIVE) so the next motion step aims
     // and fires. autoFire is the diep.io-style "keep firing"
     // bit that the existing combat step honours.
-    const bot_ai = require('./bot_ai');
+    const bot_ai = getBotAi();
     bot_ai.aimAt(p, enemy.px, enemy.py, false);
     p.autoFire = true;
     // Drop any build target — we're fighting now, not building.
@@ -476,7 +483,7 @@ function tickBuilder(game, p, now) {
 
   // ── 3. No target — idle patrol ─────────────────────────────────
   if (!p.builderTarget) {
-    const bot_ai = require('./bot_ai');
+    const bot_ai = getBotAi();
     // Drift toward a random walkable cell. Match the scout's
     // IDLE state: clear input flags (no movement), keep the
     // build mode at DRIVE so the next motion step doesn't try
@@ -578,7 +585,7 @@ function tickBuilder(game, p, now) {
   // Set inputMx/My to the target so the motion step drives
   // toward it. aimAt does the same thing with the proper
   // flag-bit mask; we use it here for consistency.
-  const bot_ai = require('./bot_ai');
+  const bot_ai = getBotAi();
   bot_ai.aimAt(p, targetCellX, targetCellY, false);
 }
 

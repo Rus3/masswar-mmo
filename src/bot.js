@@ -24,6 +24,7 @@ const {
   tickBuilder,
   pickTarget,
   findEmptySpawn,
+  AI_TICK_INTERVAL_MS,
 } = require('./ai/bot_ai');
 
-module.exports = { tickBotFSM, tickBuilder, pickTarget, findEmptySpawn };
+module.exports = { tickBotFSM, tickBuilder, pickTarget, findEmptySpawn, AI_TICK_INTERVAL_MS };

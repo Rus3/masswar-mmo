@@ -46,7 +46,8 @@ const { makePlayer, radiusForMass, addMass,
 const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL, TYPE_MINE } = require('./wall');
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
-const { tickBotFSM, findEmptySpawn } = require('./bot');
+const { tickBotFSM, findEmptySpawn, AI_TICK_INTERVAL_MS } = require('./bot');
+const AI_MAX_HEAVY_PER_TICK = 4;
 const { WormManager } = require('./worm');
 const { tickWorms, spawnWorms } = require('./systems/worm_ai');
 const { WORM_COUNT_DEFAULT } = require('./constants');
@@ -339,7 +340,9 @@ class Game {
       // throttle and waypoint buffer are initialised to safe empty
       // values; `tickBotFSM` will populate them on the first call.
       p.botType = 'scout';
-      p.aiLastTickAt = 0;
+      // TZ v11 perf: stagger the first heavy AI pass across the 500 ms window
+      // so 2000 bots don't all scan targets/paths on the same tick.
+      p.aiLastTickAt = Date.now() - AI_TICK_INTERVAL_MS + ((p.id * 131) % AI_TICK_INTERVAL_MS);
       p.botWaypoints = [];
       this.snapPlayerToGrid(p, this.findEmptyBaseSpawn());
       this.players.set(p.id, p);
@@ -367,7 +370,9 @@ class Game {
       p.maxHp = BUILDER_BOT_HP;
       p.hp = BUILDER_BOT_HP;
       // AI tick accumulators — first pass runs immediately.
-      p.aiLastTickAt = 0;
+      // TZ v11 perf: stagger the first heavy AI pass across the 500 ms window
+      // so 2000 bots don't all scan targets/paths on the same tick.
+      p.aiLastTickAt = Date.now() - AI_TICK_INTERVAL_MS + ((p.id * 131) % AI_TICK_INTERVAL_MS);
       p.botWaypoints = [];
       // Builder-only state. The tick handler reads/writes these;
       // the fields are also serialised via the player record but
@@ -422,7 +427,9 @@ class Game {
       p.bot = true;
       p.botType = BOT_TYPE_TESTER;
       p.ownerId = null;   // unallied — engages everyone
-      p.aiLastTickAt = 0;
+      // TZ v11 perf: stagger the first heavy AI pass across the 500 ms window
+      // so 2000 bots don't all scan targets/paths on the same tick.
+      p.aiLastTickAt = Date.now() - AI_TICK_INTERVAL_MS + ((p.id * 131) % AI_TICK_INTERVAL_MS);
       p.botWaypoints = [];
       this.snapPlayerToGrid(p, this.findEmptyBaseSpawn());
       this.players.set(p.id, p);
@@ -946,9 +953,19 @@ class Game {
     //    Bots first run tickBot which writes input flags as if they came
     //    over the wire; then updatePlayer handles the actual motion +
     //    fire + build the same way it does for human players.
+    // TZ v11 perf: cap heavy AI work per tick. With 2000 bots one heavy
+    // pass costs 2-9 ms (target scan + A*), so unbounded due bots blew the
+    // 33 ms tick budget. Bots become due every AI_TICK_INTERVAL_MS; at most
+    // AI_MAX_HEAVY_PER_TICK run per tick (served bots reset aiLastTickAt).
+    let _aiHeavySlots = AI_MAX_HEAVY_PER_TICK;
     for (const p of this.players.values()) {
       if (p.disconnected) continue;
-      if (p.bot) tickBotFSM(this, p);
+      if (p.bot) {
+        const due = (now - (p.aiLastTickAt || 0)) >= AI_TICK_INTERVAL_MS;
+        if (due && _aiHeavySlots > 0) { p._aiAllowHeavy = true; _aiHeavySlots--; }
+        else p._aiAllowHeavy = false;
+        tickBotFSM(this, p);
+      }
       updatePlayer(this, p, dt, now);
     }
     // 1b. Phase 4b — conveyor impulse FIRST, so a tank landing on a
@@ -1198,7 +1215,6 @@ class Game {
     // a ghost's `tx/ty`), so the fallback is just a no-op rename.
     const tx = (ghost.tx != null) ? ghost.tx : ghost.gridX;
     const ty = (ghost.ty != null) ? ghost.ty : ghost.gridY;
-    const { placeBuilding } = require('./systems/buildings');
     const result = placeBuilding(this, player, 'wall', tx, ty);
     if (result && result.ok && result.building) {
       // Overwrite the new wall's hp with the ghost's recorded value.

@@ -28,13 +28,13 @@ const {
   // is the per-tick throttle for the new crystal-drop logic (replaces
   // the legacy MINE_INCOME_INTERVAL_MS path; the legacy constant is
   // still imported for backward compat but unused).
-  MINE_DROP_INTERVAL_MS, BOT_STARTING_CRYSTALS,
+  MINE_DROP_INTERVAL_MS, MINE_ESCALATION_THRESHOLDS, BOT_STARTING_CRYSTALS,
   BOT_FACTORY_SPAWN_INTERVAL_MS, MAX_BOT_FACTORY_BOTS_PER_OWNER,
   EV, RESOURCE_TYPES, TANK_TIERS,
 } = require('../constants');
 const { isWalkable, canBuildOnCell } = require('../world');
 const { makeBullet, damageFromMass } = require('../bullet');
-const { makePlayer, addOwnedBot, playerOwnsBuilding } = require('../player');
+const { makePlayer, addOwnedBot, playerOwnsBuilding, addCrystalToInventory, initChromodynamics } = require('../player');
 const { findEmptySpawn } = require('../bot');
 
 // Resolve a conveyor direction string ('N' / 'S' / 'E' / 'W') to a
@@ -252,14 +252,7 @@ function tickMines(game) {
   if (!game || !game.volumetricBuildings || !game.players) return 0;
   const now = Date.now();
   let generated = 0;
-  // Lazy import of MINE_ESCALATION_THRESHOLDS so this file
-  // remains a single import group.
-  let thresholds;
-  try {
-    thresholds = require('../constants').MINE_ESCALATION_THRESHOLDS;
-  } catch (e) {
-    thresholds = [];
-  }
+  const thresholds = MINE_ESCALATION_THRESHOLDS || [];
   for (const b of game.volumetricBuildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'mine') continue;
@@ -441,7 +434,6 @@ function tickBotFactories(game) {
     // is "frozen" at its initial color (the user spec: «if the
     // owner shifts color later, existing bots keep their
     // initial color»).
-    const { addCrystalToInventory, initChromodynamics } = require('../player');
     if (typeof owner.colorAngle === 'number') {
       initChromodynamics(bot, /* cornerId */ 0, /* startingCrystals */ 0);
       bot.colorAngle = owner.colorAngle;

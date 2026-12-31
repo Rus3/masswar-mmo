@@ -62,7 +62,7 @@ const {
   serializeBuilding, isBuildingBlocking, isFootprintBuildable,
   BUILDING_KINDS,
 } = require('../building');
-const { totalResources } = require('../player');
+const { totalResources, removeCrystalFromInventory } = require('../player');
 
 // ─── Placement preconditions ──────────────────────────────────────────
 
@@ -642,7 +642,6 @@ function bulletsVsBuildings(game) {
             ? game.players.get(bul.owner) : null;
           let consumed = false;
           if (shooter && shooter.crystals) {
-            const { removeCrystalFromInventory } = require('../player');
             consumed = removeCrystalFromInventory(shooter, bldColor, 1);
           }
           if (consumed) {

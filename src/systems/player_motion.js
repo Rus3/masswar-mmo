@@ -43,7 +43,9 @@ const {
   GRID, TURRET_TURN_RATE, TANK_BASE_SPEED, TANK_SPEED_MULT, TANK_TIERS,
   INPUT, BUILD, BUILDING_LAYER, SAND_SPEED_MULT,
 } = require('../constants');
-const { isWater, isSandCell } = require('../world');
+const { isWater, isSandCell, isWalkable } = require('../world');
+const { isDoorPassable } = require('./doors');
+const { isWallPassableForPlayer } = require('../building');
 
 // Snap `p` one cell in (dx, dy). Kept exported as a thin test helper
 // (tests/walls.js still exercises the 1-cell-snap primitive directly).
@@ -56,7 +58,7 @@ const { isWater, isSandCell } = require('../world');
 function tryGridMove(game, p, dx, dy, size) {
   const newX = p.gridX + dx;
   const newY = p.gridY + dy;
-  if (!require('../world').isWalkable(game.staticMap, newX, newY, size)) return false;
+  if (!isWalkable(game.staticMap, newX, newY, size)) return false;
   if (firstBlockingBuilding(game, p, newX, newX + size - 1, newY, newY + size - 1)) return false;
   if (firstBlockingLegacyWall(game, newX, newX + size - 1, newY, newY + size - 1)) return false;
   p.gridX = newX;
@@ -74,7 +76,7 @@ function firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCe
   if (!game || !game.staticMap) return null;
   for (let cy = topCell; cy <= bottomCell; cy++) {
     for (let cx = leftCell; cx <= rightCell; cx++) {
-      if (!require('../world').isWalkable(game.staticMap, cx, cy, 1, baseIdx)) {
+      if (!isWalkable(game.staticMap, cx, cy, 1, baseIdx)) {
         return { x: cx, y: cy };
       }
     }
@@ -94,8 +96,6 @@ function firstBlockingCell(game, baseIdx, leftCell, rightCell, topCell, bottomCe
 // is delegated to `isWallPassableForPlayer` in src/building.js.
 function firstBlockingBuilding(game, p, leftCell, rightCell, topCell, bottomCell) {
   if (!game || !game.buildings) return null;
-  const { isDoorPassable } = require('./doors');
-  const { isWallPassableForPlayer } = require('../building');
   for (const b of game.buildings) {
     if (b.destroyedAt) continue;
     if (BUILDING_LAYER[b.kind] !== 1) continue;
@@ -135,7 +135,6 @@ function firstBlockingLegacyWall(game, leftCell, rightCell, topCell, bottomCell)
 // `firstBlockingBuilding` covers doors too, so this just delegates.
 function firstBlockingDoor(game, p, leftCell, rightCell, topCell, bottomCell) {
   if (!game || !game.buildings) return null;
-  const { isDoorPassable } = require('./doors');
   for (const b of game.buildings) {
     if (b.destroyedAt) continue;
     if (b.kind !== 'door') continue;

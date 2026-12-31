@@ -177,9 +177,29 @@ function tickPickups(game) {
   }
 
   // 2. pickups
+  // TZ v11 perf: spatial hash of alive players (cell = pickup radius * 2)
+  // instead of coins × players (230 × 2000 = 460k checks/tick).
+  const CELL = COIN_PICKUP_RADIUS_PX * 2;
+  const playerGrid = new Map();
+  for (const player of game.players.values()) {
+    if (!player || !player.alive) continue;
+    const key = Math.floor(player.px / CELL) * 73856093 ^ Math.floor(player.py / CELL) * 19349663;
+    let bucket = playerGrid.get(key);
+    if (!bucket) { bucket = []; playerGrid.set(key, bucket); }
+    bucket.push(player);
+  }
   for (const coin of game.items) {
     if (coin.pickedUpAt) continue; // already picked up
-    for (const player of game.players.values()) {
+    const cx = Math.floor(coin.x / CELL), cy = Math.floor(coin.y / CELL);
+    let nearby = null;
+    for (let gx = cx - 1; gx <= cx + 1; gx++) {
+      for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const b = playerGrid.get(gx * 73856093 ^ gy * 19349663);
+        if (b) { if (!nearby) nearby = b; else nearby = nearby.concat(b); }
+      }
+    }
+    if (!nearby) continue;
+    for (const player of nearby) {
       if (!player || !player.alive) continue;
       const dx = player.px - coin.x;
       const dy = player.py - coin.y;
