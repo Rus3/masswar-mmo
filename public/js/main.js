@@ -144,7 +144,9 @@ state.getDisplayY = (p) => {
 
 // TZ v10 M1: локальный предикт своего танка. Отключается флагом ?nopredict=1.
 const PREDICT_SPEED_PX_S = 140 * 1.5; // TANK_BASE_SPEED * TANK_SPEED_MULT
-const PREDICT_ON = (typeof location !== 'undefined' && /[?&]predict=1/.test(location.search));
+// TZ v11 F5: own-tank prediction is ON by default; camera/muzzle/aim read the
+// same predicted render position, so there is no crosshair desync. ?nopredict=1 disables it.
+const PREDICT_ON = !(typeof location !== 'undefined' && /[?&]nopredict=1/.test(location.search));
 const localPredictor = new LocalPredictor({ speed: PREDICT_SPEED_PX_S });
 let localPredictorActive = false;
 let localInputSeq = 0;
@@ -609,7 +611,9 @@ function inputLoop() {
         // so the flash and the bullet come out of the same world coord.
         const halfSize = ((me.size || 2) * 32) / 2;
         const muzzleR = halfSize * BARREL_TIP_FACTOR + MUZZLE_GAP_PX;
-        muzzleFlash(me.x + Math.cos(me.turret) * muzzleR, me.y + Math.sin(me.turret) * muzzleR, me.turret);
+        const mfx = (state.getDisplayX ? state.getDisplayX(me) : me.x);
+        const mfy = (state.getDisplayY ? state.getDisplayY(me) : me.y);
+        muzzleFlash(mfx + Math.cos(me.turret) * muzzleR, mfy + Math.sin(me.turret) * muzzleR, me.turret);
       }
     }
   }
@@ -865,7 +869,12 @@ function gl2Frame() {
   gl2Renderer.map = getMap(state.worldSeed || 42);
   const me = state.me();
   if (me) {
-    gl2Camera.follow(me.x, me.y, cssW / zoom, cssH / zoom);
+    let fx = me.x, fy = me.y;
+    if (PREDICT_ON && localPredictorActive) {
+      const rp = localPredictor.getRenderPos(performance.now());
+      fx = rp.x; fy = rp.y;
+    }
+    gl2Camera.follow(fx, fy, cssW / zoom, cssH / zoom);
   }
   const camX = gl2Camera.x, camY = gl2Camera.y;
   const rect = { x: camX, y: camY, w: cssW / zoom, h: cssH / zoom };

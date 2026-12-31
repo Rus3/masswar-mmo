@@ -220,7 +220,10 @@ export class PixiRenderer {
       }
       const vw = this.camera.viewW || 0;
       const vh = this.camera.viewH || 0;
-      this.camera.follow(target.x, target.y, vw, vh);
+      // TZ v11 F5: follow the displayed (predicted) position, not raw server x/y.
+      const dxT = (state.getDisplayX ? state.getDisplayX(target) : target.x);
+      const dyT = (state.getDisplayY ? state.getDisplayY(target) : target.y);
+      this.camera.follow(dxT, dyT, vw, vh);
     }
     this._applyCameraTransform();
 
