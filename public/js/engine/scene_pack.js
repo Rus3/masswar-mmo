@@ -56,19 +56,21 @@ export function packDynamic(state, cam, out) {
   };
   const inView = (x, y) => x >= rx0 && x <= rx1 && y >= ry0 && y <= ry1;
 
-  const packPlayer = (p) => {
+  const packPlayer = (p, isMe) => {
     if (!p || !p.alive || !inView(p.x, p.y)) return;
     const c = BRANCH_COLORS[p.branch] || DEFAULT_COLOR;
     const body = (p.size || 2) * 32;
-    push(p.x, p.y, body, p.facing || 0, c[0], c[1], c[2], 0);
-    push(p.x, p.y, 12, p.turret || 0, 0.86, 0.86, 0.82, 2);
+    const facing = (isMe && typeof state._localFacing === 'number') ? state._localFacing : (p.facing || 0);
+    const aim = (isMe && typeof state._aimAngle === 'number') ? state._aimAngle : (p.turret || 0);
+    push(p.x, p.y, body, facing, c[0], c[1], c[2], 0);
+    push(p.x, p.y, 12, aim, 0.86, 0.86, 0.82, 2);
   };
 
   if (state && state.players) {
     const me = state.myId != null ? state.players.get(state.myId) : null;
-    if (me) packPlayer(me);
+    if (me) packPlayer(me, true);
     for (const p of state.players.values()) {
-      if (p !== me) packPlayer(p);
+      if (p !== me) packPlayer(p, false);
     }
   }
   if (state && state.bullets) {

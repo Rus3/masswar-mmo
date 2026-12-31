@@ -28,6 +28,9 @@ export class LocalPredictor {
     this.speed = opts.speed != null ? opts.speed : 210;
     this.snapThreshold = opts.snapThreshold != null ? opts.snapThreshold : SNAP_THRESHOLD_PX;
     this.errorHalfLifeMs = opts.errorHalfLifeMs != null ? opts.errorHalfLifeMs : ERROR_HALF_LIFE_MS;
+    // TZ v11 F5b: optional collision callback (x,y)->bool. Prediction and
+    // replay respect walls so the tank never runs into a wall and snaps back.
+    this.canStand = typeof opts.canStand === 'function' ? opts.canStand : null;
     this.pred = { x: 0, y: 0 };
     this.offset = { x: 0, y: 0 };
     this.offsetAt = 0;
@@ -55,8 +58,10 @@ export class LocalPredictor {
     const dt = Math.max(0, Number(dtMs) || 0);
     const inp = input || this._lastInput;
     const next = predictStep(this.pred, inp, dt / 1000, this.speed);
-    this.pred.x = next.x;
-    this.pred.y = next.y;
+    if (!this.canStand || this.canStand(next.x, next.y)) {
+      this.pred.x = next.x;
+      this.pred.y = next.y;
+    }
     if (this.pending.length > 0) {
       this.pending[this.pending.length - 1].dtMs += dt;
     }
@@ -73,8 +78,7 @@ export class LocalPredictor {
     let ry = Number(snap.y) || 0;
     for (const p of this.pending) {
       const n = predictStep({ x: rx, y: ry }, p.input, p.dtMs / 1000, this.speed);
-      rx = n.x;
-      ry = n.y;
+      if (!this.canStand || this.canStand(n.x, n.y)) { rx = n.x; ry = n.y; }
     }
     const oldPred = { x: this.pred.x, y: this.pred.y };
     const errX = oldPred.x - rx;

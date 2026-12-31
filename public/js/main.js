@@ -149,7 +149,29 @@ const PREDICT_SPEED_PX_S = 140 * 1.5; // TANK_BASE_SPEED * TANK_SPEED_MULT
 // TZ v11 F5: own-tank prediction is ON by default; camera/muzzle/aim read the
 // same predicted render position, so there is no crosshair desync. ?nopredict=1 disables it.
 const PREDICT_ON = !(typeof location !== 'undefined' && /[?&]nopredict=1/.test(location.search));
-const localPredictor = new LocalPredictor({ speed: PREDICT_SPEED_PX_S });
+// TZ v11 F5b: collision-aware prediction against the client seed map +
+// known world patches (broken bricks become passable, built walls block).
+const _canStand = (x, y) => {
+  const m = getMap(state.worldSeed || 42);
+  if (!m || !m.tiles) return true;
+  const me = state.me();
+  const half = (((me && me.size) || 2) * TILE) / 2;
+  const tx0 = Math.floor((x - half) / TILE), tx1 = Math.floor((x + half - 0.0001) / TILE);
+  const ty0 = Math.floor((y - half) / TILE), ty1 = Math.floor((y + half - 0.0001) / TILE);
+  const broken = state._brokenBricks, volBlocked = state._volBlocked;
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      if (tx < 0 || ty < 0 || tx >= m.tilesX || ty >= m.tilesY) continue;
+      const idx = ty * m.tilesX + tx;
+      if (volBlocked && volBlocked.has(idx)) return false;
+      const v = m.tiles.get(idx) || 0;
+      if (v === 1 && broken && broken.has(idx)) continue;
+      if (v === 1 || v === 2) return false;
+    }
+  }
+  return true;
+};
+const localPredictor = new LocalPredictor({ speed: PREDICT_SPEED_PX_S, canStand: _canStand });
 let localPredictorActive = false;
 let localInputSeq = 0;
 let localLastFrameAt = 0;
@@ -459,6 +481,14 @@ net.on('snapshot', (msg) => {
   // TZ v11 F4: lite snapshot carries cell patches (broken bricks, built
   // buildings) for the layered gl2 world; forward them to the renderer.
   if (Array.isArray(msg.patches) && msg.patches.length > 0) {
+    if (!state._brokenBricks) state._brokenBricks = new Set();
+    if (!state._volBlocked) state._volBlocked = new Set();
+    for (const c of msg.patches) {
+      const idx = c.ty * Math.floor(WORLD_W / TILE) + c.tx;
+      if (c.flat === 0) state._brokenBricks.add(idx);
+      else if (c.flat && c.flat < 20) state._brokenBricks.delete(idx);
+      if (c.vol !== undefined) { if (c.vol > 0) state._volBlocked.add(idx); else state._volBlocked.delete(idx); }
+    }
     if (gl2Renderer) gl2Renderer.applyServerPatches(msg.patches);
     else {
       if (!state._pendingPatches) state._pendingPatches = [];
@@ -475,7 +505,8 @@ net.on('snapshot', (msg) => {
       localPredictor.reset(me.x, me.y);
       localPredictorActive = true;
     } else {
-      localPredictor.reconcile({ x: me.x, y: me.y, ackSeq: msg.ack });
+      const _rr = localPredictor.reconcile({ x: me.x, y: me.y, ackSeq: msg.ack });
+      if (typeof window !== 'undefined') window.__msw_pred = _rr || { err: -1, snapped: false };
     }
   } else {
     localPredictorActive = false;
@@ -894,6 +925,16 @@ function gl2Frame() {
     gl2Camera.follow(fx, fy, cssW / zoom, cssH / zoom);
   }
   const camX = gl2Camera.x, camY = gl2Camera.y;
+  // TZ v11 F5b: instant local aim + facing — turret points at the cursor in
+  // the same frame (no 15 Hz server turret lag), body turns to the input dir.
+  if (state.myId != null && state.players.has(state.myId)) {
+    const mm = input.mouse();
+    const wmx = mm.x / zoom + camX, wmy = mm.y / zoom + camY;
+    const disp = localPredictorActive ? localPredictor.getRenderPos(performance.now()) : { x: me ? me.x : 0, y: me ? me.y : 0 };
+    state._aimAngle = Math.atan2(wmy - disp.y, wmx - disp.x);
+    const d = inputDirFromFlags(input.flags());
+    if (d.dx || d.dy) state._localFacing = Math.atan2(d.dy, d.dx);
+  }
   const rect = { x: camX, y: camY, w: cssW / zoom, h: cssH / zoom };
   const tilesX = Math.floor(WORLD_W / TILE), tilesY = Math.floor(WORLD_H / TILE);
   const chunks = gl2VisibleChunks(rect, tilesX, tilesY);

@@ -52,7 +52,7 @@ export class Camera {
     }
     this.targetX = tx;
     this.targetY = ty;
-    const k = 0.15;
+    const k = 0.3; // TZ v11 F5b: snappier follow (was 0.15 — camera lag ~23px at 210px/s)
     this.x += (this.targetX - this.x) * k;
     this.y += (this.targetY - this.y) * k;
     if (this.shake > 0.01) {
