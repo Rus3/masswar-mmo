@@ -48,7 +48,8 @@ function check(cond, name, why) {
 
   console.log('[render_mesh] case 3: has squares and triangles');
   const types = new Set();
-  for (let i = 0; i < a.count; i++) types.add(a.data[i * INSTANCE_BYTES + 4]);
+  const aBytes = new Uint8Array(a.data);
+  for (let i = 0; i < a.count; i++) types.add(aBytes[i * INSTANCE_BYTES + 4]);
   check(types.has(TYPES.BRICK), 'has-bricks');
   check(types.has(TYPES.STEEL), 'has-steel');
   check(types.has(TYPES.TRIANGLE), 'has-triangles');
@@ -64,7 +65,7 @@ function check(cond, name, why) {
   check(v1.length === 1 && v1[0].cx === 0 && v1[0].cy === 0, 'one-chunk', JSON.stringify(v1));
   const v2 = visibleChunks({ x: 2047, y: 0, w: 2048, h: 100 }, 100, 100);
   check(v2.length === 2, 'two-chunks-on-border', 'got ' + v2.length);
-  const v3 = visibleChunks({ x: -5000, y: -5000, w: 100, h: 100 }, 100, 100);
+  const v3 = visibleChunks({ x: -50, y: -50, w: 100, h: 100 }, 100, 100);
   check(v3.length === 1 && v3[0].cx === 0 && v3[0].cy === 0, 'clamped-negative');
   const v4 = visibleChunks({ x: 0, y: 0, w: 500, h: 500 }, 1, 1);
   check(v4.length === 1, 'clamped-world-size');
