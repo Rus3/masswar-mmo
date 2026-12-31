@@ -11,7 +11,7 @@ export const TILE = 32;
 export const CHUNK_PX = 1024;
 
 const ATLAS_LAYERS = ATLAS_SLOTS * 3;
-const UPLOAD_PER_FRAME = 4;
+const UPLOAD_PER_FRAME = 8;
 
 const VS_STATIC = `#version 300 es
 precision highp float;
@@ -23,10 +23,10 @@ out vec2 vWorld;
 flat out float vSlot;
 void main() {
   int vid = gl_VertexID;
-  vec2 c = vec2(float(vid == 1 || vid == 4 || vid == 5), float(vid == 2 || vid == 4));
+  vec2 c = vec2(float(vid == 1 || vid == 4 || vid == 5), float(vid == 2 || vid == 3 || vid == 5));
   vec2 wp = a_origin + c * ${CHUNK_PX.toFixed(1)};
   vec2 n = (wp - uCam) * uScale;         // -1..1, y down
-  gl_Position = vec4(n.x, -n.y, 0.0, 1.0);
+  gl_Position = vec4(n.x * 2.0 - 1.0, 1.0 - n.y * 2.0, 0.0, 1.0);
   vWorld = wp;
   vSlot = a_slot;
 }`;
@@ -79,7 +79,7 @@ uniform vec2 uScale;
 out vec4 vColor;
 void main() {
   int vid = gl_VertexID;
-  vec2 c = vec2(float(vid == 1 || vid == 4 || vid == 5), float(vid == 2 || vid == 4)) - 0.5;
+  vec2 c = vec2(float(vid == 1 || vid == 4 || vid == 5), float(vid == 2 || vid == 3 || vid == 5)) - 0.5;
   float shape = a1.w;
   vec2 l = c * a0.z;
   if (shape > 1.5) { l.x = c.x * a0.z * 2.4; l.y = c.y * a0.z * 0.45; }
@@ -87,7 +87,7 @@ void main() {
   vec2 r = vec2(l.x * cs - l.y * sn, l.x * sn + l.y * cs);
   vec2 wp = a0.xy + r;
   vec2 n = (wp - uCam) * uScale;
-  gl_Position = vec4(n.x, -n.y, 0.0, 1.0);
+  gl_Position = vec4(n.x * 2.0 - 1.0, 1.0 - n.y * 2.0, 0.0, 1.0);
   vColor = vec4(a1.xyz, 1.0);
 }`;
 
@@ -239,8 +239,8 @@ export class LayerRenderer {
     const sx = (zoom * dpr) / Math.max(1, (viewW * dpr) / 2);
     const sy = (zoom * dpr) / Math.max(1, (viewH * dpr) / 2);
     // uScale: world px → clip (-1..1): clip = (world - cam) * zoom * 2 / view - 1.
-    const usx = 2 * zoom / Math.max(1, viewW);
-    const usy = 2 * zoom / Math.max(1, viewH);
+    const usx = zoom / Math.max(1, viewW);
+    const usy = zoom / Math.max(1, viewH);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(0.07, 0.06, 0.05, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);

@@ -6,7 +6,11 @@ import { Renderer } from './render.js';
 import { PixiRenderer } from './pixi-renderer.js';
 import { HUD } from './hud.js';
 import { audio } from './audio.js';
-import { OP, EV, INPUT, BRANCH_TYPES, BARREL_TIP_FACTOR, MUZZLE_GAP_PX } from './constants.js';
+import { OP, EV, INPUT, BRANCH_TYPES, BARREL_TIP_FACTOR, MUZZLE_GAP_PX, WORLD_W, WORLD_H, TILE } from './constants.js';
+import { Camera } from './camera.js';
+import { getMap } from './world.js';
+import { LayerRenderer } from './engine/layer_renderer.js';
+import { visibleChunks as gl2VisibleChunks, packDynamic as gl2PackDynamic } from './engine/scene_pack.js';
 import { getOrCreatePid, createReconnectController } from './reconnect.js';
 import { applyEventFx } from './event_fx.js';
 import { muzzleFlash } from './particle.js';
@@ -26,7 +30,8 @@ import { LocalPredictor } from './prediction.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
-const ctx = canvas.getContext('2d', { alpha: false });
+let GL2_MODE = typeof location !== 'undefined' && /[?&]renderer=gl2/.test(location.search);
+const ctx = GL2_MODE ? null : canvas.getContext('2d', { alpha: false });
 canvas.focus();
 
 // ─── State (shared container) ────────────────────────────────────────
@@ -213,14 +218,31 @@ hud.wireLowFps(() => {
 // renderers take the same `state` object — the active one is
 // whichever won the async init race. The Canvas2D path will be
 // removed in v0.3.0-pre31 once Pixi is validated.
-let renderer = new Renderer(ctx, state);
-const pixiRenderer = new PixiRenderer();
-pixiRenderer.init(canvas).then(() => {
-  // Pixi won. Replace the Canvas2D Renderer for future frames.
-  renderer = pixiRenderer;
-}).catch((e) => {
-  console.warn('[v0.3.0-pre30] Pixi init failed, falling back to Canvas2D:', e);
-});
+let renderer;
+let pixiRenderer = null;
+// TZ v11 F3: layered WebGL2 renderer (?renderer=gl2). Owns the canvas
+// context, so no Canvas2D ctx and no Pixi in this mode.
+let gl2Renderer = null;
+let gl2Camera = null;
+let gl2CanvasObj = null;
+if (GL2_MODE) {
+  gl2Camera = new Camera();
+  gl2Camera.setWorldBounds(WORLD_W, WORLD_H);
+  gl2Camera.worldScale = 0.5;
+  renderer = gl2Camera;
+  renderer.worldScale = 0.5;
+  renderer.camera = gl2Camera;
+  renderer.lastDraw = { total: 0 };
+} else {
+  renderer = new Renderer(ctx, state);
+  pixiRenderer = new PixiRenderer();
+  pixiRenderer.init(canvas).then(() => {
+    // Pixi won. Replace the Canvas2D Renderer for future frames.
+    renderer = pixiRenderer;
+  }).catch((e) => {
+    console.warn('[v0.3.0-pre30] Pixi init failed, falling back to Canvas2D:', e);
+  });
+}
 const persistentPid = getOrCreatePid();
 const reconnect = createReconnectController({ net, state, persistentPid, $ });
 
@@ -238,7 +260,8 @@ function resize() {
   canvas.height = Math.floor(window.innerHeight * dpr);
   canvas.style.width = window.innerWidth + 'px';
   canvas.style.height = window.innerHeight + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (gl2Renderer) gl2Renderer.resize(window.innerWidth, window.innerHeight, dpr);
 }
 window.addEventListener('resize', resize);
 resize();
@@ -815,6 +838,56 @@ const PERF = (() => {
   return { frame, parts };
 })();
 
+// TZ v11 F3: layered WebGL2 frame (static layers cached in atlas + dynamic batch).
+let _gl2Dyn = new Float32Array(8 * 2048);
+function gl2Frame() {
+  const cssW = Math.max(1, window.innerWidth);
+  const cssH = Math.max(1, window.innerHeight);
+  const zoom = 0.5;
+  if (!gl2Renderer) {
+    try {
+      gl2Renderer = new LayerRenderer(canvas, state.worldSeed || 42, getMap(state.worldSeed || 42));
+      gl2Renderer.resize(cssW, cssH, Math.min(window.devicePixelRatio || 1, 2));
+      renderer.gl2 = gl2Renderer;
+      if (typeof window !== 'undefined') window.__msw_gl2 = gl2Renderer;
+    } catch (e) {
+      console.warn('[v11] LayerRenderer init failed:', e && e.message);
+      if (typeof window !== 'undefined') window.__msw_gl2_err = (e && (e.stack || e.message)) || String(e);
+      GL2_MODE = false;
+      return;
+    }
+  }
+  if (gl2Renderer.viewW !== cssW || gl2Renderer.viewH !== cssH) {
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+    gl2Renderer.resize(cssW, cssH, Math.min(window.devicePixelRatio || 1, 2));
+  }
+  gl2Renderer.map = getMap(state.worldSeed || 42);
+  const me = state.me();
+  if (me) {
+    gl2Camera.follow(me.x, me.y, cssW / zoom, cssH / zoom);
+  }
+  const camX = gl2Camera.x, camY = gl2Camera.y;
+  const rect = { x: camX, y: camY, w: cssW / zoom, h: cssH / zoom };
+  const tilesX = Math.floor(WORLD_W / TILE), tilesY = Math.floor(WORLD_H / TILE);
+  const chunks = gl2VisibleChunks(rect, tilesX, tilesY);
+  const packed = gl2PackDynamic(state, rect, _gl2Dyn);
+  _gl2Dyn = packed.data;
+  const t0 = performance.now();
+  gl2Renderer.render({ camX, camY, viewW: cssW, viewH: cssH, zoom, chunks, dynData: _gl2Dyn, dynCount: packed.count });
+  const _ms = performance.now() - t0;
+  renderer.lastDraw = { total: _ms, ch: chunks.length, si: gl2Renderer.instancesStatic | 0, di: gl2Renderer.instancesDynamic | 0 };
+  if (typeof window !== 'undefined') {
+    window.__msw_gl2_info = { camX: camX | 0, camY: camY | 0, chunks: chunks.length, si: gl2Renderer.instancesStatic | 0, di: gl2Renderer.instancesDynamic | 0, me: me ? { x: me.x | 0, y: me.y | 0 } : null };
+    if (typeof window.__msw_gl2_debug === 'undefined') window.__msw_gl2_debug = /[?&]debug=1/.test(location.search);
+    if (window.__msw_gl2_debug) {
+      let dbg = document.getElementById('gl2dbg');
+      if (!dbg) { dbg = document.createElement('div'); dbg.id = 'gl2dbg'; dbg.style.cssText = 'position:fixed;left:4px;top:110px;z-index:99999;color:#0f0;font:11px monospace;background:rgba(0,0,0,.6);padding:2px;pointer-events:none;white-space:pre'; document.body.appendChild(dbg); }
+      dbg.textContent = 'cam ' + (camX | 0) + ',' + (camY | 0) + ' ch ' + chunks.length + ' si ' + (gl2Renderer.instancesStatic | 0) + ' di ' + (gl2Renderer.instancesDynamic | 0) + ' me ' + (me ? ((me.x | 0) + ',' + (me.y | 0)) : '-') + ' cw ' + canvas.width + 'x' + canvas.height + ' iw ' + window.innerWidth + 'x' + window.innerHeight;
+    }
+  }
+}
+
 function renderLoop() {
   const t0 = performance.now();
   pumpPredictor();
@@ -823,7 +896,9 @@ function renderLoop() {
   // Pixi's ticker runs on its own RAF, so we only need to call
   // `sync(state)` here — Pixi draws automatically. The Canvas2D
   // path uses `draw()` for everything.
-  if (renderer === pixiRenderer) {
+  if (GL2_MODE) {
+    gl2Frame();
+  } else if (renderer === pixiRenderer) {
     // Push the latest snapshot into the sprite pools. The pre-
     // rendered static map sprite is rebuilt lazily from
     // `state.staticMapCanvas` once the first snapshot arrives.
