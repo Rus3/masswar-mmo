@@ -466,7 +466,10 @@ setInterval(() => {
         let snap = perPlayerBin.get(playerId);
         if (snap === undefined) {
           const player = playerId != null ? isl.game.players.get(playerId) : null;
-          snap = bin.encodeFrame(OP.SNAPSHOT, isl.game.buildSnapshot(player));
+          const snapObj = isl.game.buildSnapshot(player);
+          // TZ v10 M1: ack — последний обработанный seq ввода игрока.
+          if (player && Number.isInteger(player.inputSeq)) snapObj.ack = player.inputSeq;
+          snap = bin.encodeFrame(OP.SNAPSHOT, snapObj);
           perPlayerBin.set(playerId, snap);
         }
         ws.send(snap);
@@ -475,7 +478,10 @@ setInterval(() => {
         let snap = perPlayerJson.get(playerId);
         if (snap === undefined) {
           const player = playerId != null ? isl.game.players.get(playerId) : null;
-          snap = JSON.stringify(isl.game.buildSnapshot(player));
+          const snapObj = isl.game.buildSnapshot(player);
+          // TZ v10 M1: ack — последний обработанный seq ввода игрока.
+          if (player && Number.isInteger(player.inputSeq)) snapObj.ack = player.inputSeq;
+          snap = JSON.stringify(snapObj);
           perPlayerJson.set(playerId, snap);
         }
         ws.send(snap);

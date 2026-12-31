@@ -611,6 +611,8 @@ class Game {
   applyInput(player, input) {
     if (!player || !player.alive) return;
     player.lastInputAt = Date.now();
+    // TZ v10 M1: эхо последнего обработанного seq ввода (ack в снапшоте).
+    if (Number.isInteger(input.seq)) player.inputSeq = input.seq;
     player.inputFlags = input.flags || 0;
     player.inputMx = input.mx;
     player.inputMy = input.my;

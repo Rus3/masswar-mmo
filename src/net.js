@@ -79,6 +79,7 @@ function attach(game, ws) {
           flags: msg.f | 0,
           mx: msg.mx, my: msg.my,
           buildMode: msg.b ?? player.buildMode ?? BUILD.DRIVE,
+          seq: msg.seq,
         });
         break;
       }

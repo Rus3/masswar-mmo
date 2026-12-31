@@ -21,6 +21,8 @@ import { pushSample, sampleAt, renderTimeMs } from './interpolator.js';
 // Node test harness). See public/js/workers/predictor.worker.js for
 // the protocol and public/js/workers/PredictorHost.js for the API.
 import { PredictorHost } from './workers/PredictorHost.js';
+// TZ v10 M1: локальный предикт своего танка + реконсиляция по ack.
+import { LocalPredictor } from './prediction.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -133,6 +135,29 @@ state.getDisplayY = (p) => {
   const dt = performance.now() - (state.lastSnapshotAt || 0);
   const alpha = Math.min(1, Math.max(0, dt / SNAPSHOT_MS));
   return p._prev.y + (p.y - p._prev.y) * alpha;
+};
+
+// TZ v10 M1: локальный предикт своего танка. Отключается флагом ?nopredict=1.
+const PREDICT_SPEED_PX_S = 140 * 1.5; // TANK_BASE_SPEED * TANK_SPEED_MULT
+const PREDICT_ON = !(typeof location !== 'undefined' && /[?&]nopredict=1/.test(location.search));
+const localPredictor = new LocalPredictor({ speed: PREDICT_SPEED_PX_S });
+let localPredictorActive = false;
+let localInputSeq = 0;
+let localLastFrameAt = 0;
+state.localPredictor = localPredictor;
+const _baseGetDisplayX = state.getDisplayX;
+const _baseGetDisplayY = state.getDisplayY;
+state.getDisplayX = (p) => {
+  if (PREDICT_ON && localPredictorActive && p && p.id === state.myId && p.alive) {
+    return localPredictor.getRenderPos(performance.now()).x;
+  }
+  return _baseGetDisplayX(p);
+};
+state.getDisplayY = (p) => {
+  if (PREDICT_ON && localPredictorActive && p && p.id === state.myId && p.alive) {
+    return localPredictor.getRenderPos(performance.now()).y;
+  }
+  return _baseGetDisplayY(p);
 };
 
 // v0.6 "Web Worker for client prediction" — main-thread host +
@@ -250,6 +275,8 @@ function startLogin() {
 // ─── Network handlers ───────────────────────────────────────────────
 net.on('welcome', (msg) => {
   state.myId = msg.id;
+  localPredictorActive = false;
+  localInputSeq = 0;
   state.myName = msg.name;
   state.myColor = msg.color;
   if (msg.pid) state.myPid = msg.pid;
@@ -406,6 +433,17 @@ net.on('snapshot', (msg) => {
   if (me && me.ammoType && me.ammoType !== input.ammoType) {
     input.ammoType = me.ammoType;
   }
+  // TZ v10 M1: реконсиляция предикта по ack последнего обработанного seq.
+  if (me && me.alive && PREDICT_ON) {
+    if (!localPredictorActive) {
+      localPredictor.reset(me.x, me.y);
+      localPredictorActive = true;
+    } else {
+      localPredictor.reconcile({ x: me.x, y: me.y, ackSeq: msg.ack });
+    }
+  } else {
+    localPredictorActive = false;
+  }
   hud.update();
   // v0.3.0-pre26: corner-modal state machine. Show the modal
   // when the server reports no chosen corner (the player is
@@ -473,6 +511,21 @@ let _lastMuzzleAt = 0;
 // Flush the current input frame immediately to the server. Used by toggle
 // hotkeys (e.g. auto-fire E, ammo-type G/H/J) so the new state reaches the
 // server without waiting for the next RAF tick.
+function inputDirFromFlags(flags) {
+  return {
+    dx: ((flags & INPUT.RIGHT) ? 1 : 0) - ((flags & INPUT.LEFT) ? 1 : 0),
+    dy: ((flags & INPUT.DOWN) ? 1 : 0) - ((flags & INPUT.UP) ? 1 : 0),
+  };
+}
+
+// TZ v10 M1: каждый INPUT несёт монотонный seq; локальный предикт
+// запоминает направление, чтобы переиграть неподтверждённые входы.
+function sendInputFrame(flags, wx, wy) {
+  const seq = ++localInputSeq;
+  net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode, a: input.ammoType, seq });
+  if (PREDICT_ON) localPredictor.onInput(seq, inputDirFromFlags(flags));
+}
+
 function sendInputNow() {
   const me = state.me();
   if (!me || !me.alive) return;
@@ -483,13 +536,19 @@ function sendInputNow() {
   // the server receives the same world pixel as before pre14.
   const wx = m.x / renderer.worldScale + renderer.camera.x;
   const wy = m.y / renderer.worldScale + renderer.camera.y;
-  net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode, a: input.ammoType });
+  sendInputFrame(flags, wx, wy);
   me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
   me.lastAmmoType = input.ammoType;
 }
 
 function inputLoop() {
+  const frameNow = performance.now();
+  const frameDtMs = localLastFrameAt ? Math.min(100, frameNow - localLastFrameAt) : 0;
+  localLastFrameAt = frameNow;
   const me = state.me();
+  if (PREDICT_ON && localPredictorActive && me && me.alive) {
+    localPredictor.step(frameDtMs, inputDirFromFlags(input.flags()), frameNow);
+  }
   if (me && me.alive) {
     const flags = input.flags();
     const m = input.mouse();
@@ -497,7 +556,7 @@ function inputLoop() {
     const wy = m.y / renderer.worldScale + renderer.camera.y;
     if (flags !== me.lastFlags || wx !== me.lastMx || wy !== me.lastMy
         || input.ammoType !== me.lastAmmoType) {
-      net.send({ op: OP.INPUT, f: flags, mx: wx, my: wy, b: input.buildMode, a: input.ammoType });
+      sendInputFrame(flags, wx, wy);
       me.lastFlags = flags; me.lastMx = wx; me.lastMy = wy;
       me.lastAmmoType = input.ammoType;
     }

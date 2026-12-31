@@ -8,9 +8,10 @@
 // when the document has `(pointer: coarse)` matches (i.e. the
 // device is a phone or tablet).
 import { INPUT, BUILD, AMMO_DEFAULT_TYPE } from './constants.js';
+import { actionForCode, ammoForKey, buildMenuItems } from './controls.js';
 
 export class Input {
-  constructor(canvas, { onToggle, onAmmo } = {}) {
+  constructor(canvas, { onToggle, onAmmo, onContext } = {}) {
     this.canvas = canvas;
     this.keys = new Set();
     this.mouseX = 0; this.mouseY = 0;
@@ -35,6 +36,7 @@ export class Input {
     // for the next RAF tick (~16 ms).
     this.onToggle = typeof onToggle === 'function' ? onToggle : null;
     this.onAmmo = typeof onAmmo === 'function' ? onAmmo : null;
+    this.onContext = typeof onContext === 'function' ? onContext : null;
     this._bound = {
       keydown: this._onKeyDown.bind(this),
       keyup: this._onKeyUp.bind(this),
@@ -282,7 +284,7 @@ export class Input {
       return;
     }
     // chat
-    if (k === 'KeyT') {
+    if (actionForCode(k) === 'chat') {
       e.preventDefault();
       const inp = document.getElementById('chat-input');
       inp.classList.add('active');
@@ -290,29 +292,13 @@ export class Input {
       this.enabled = false;
       return;
     }
-    // v0.3.0-pre14/17: ammo-type hotkeys (G/H/J on the home row).
-    // v0.3.0-pre17: G→uranium, H→plutonium, J→thorium (the
-    // colour names are now aliases: green→uranium, blue→plutonium,
-    // red→thorium). Flush an immediate INPUT frame via onAmmo.
-    if (k === 'KeyG') { e.preventDefault(); this.setAmmoType('uranium');  return; }
-    if (k === 'KeyH') { e.preventDefault(); this.setAmmoType('plutonium'); return; }
-    if (k === 'KeyJ') { e.preventDefault(); this.setAmmoType('thorium');  return; }
-    // build mode toggle (Tab)
-    if (k === 'Tab') {
-      e.preventDefault();
-      this.buildMode = this.buildMode === BUILD.DRIVE ? BUILD.WALL_BRICK : BUILD.DRIVE;
-      const menu = document.getElementById('build-menu');
-      if (this.buildMode !== BUILD.DRIVE) {
-        menu.classList.remove('hidden');
-      } else {
-        menu.classList.add('hidden');
-      }
-      return;
-    }
-    if (k === 'Digit1') { this.buildMode = BUILD.DRIVE; }
-    if (k === 'Digit2') { this.buildMode = BUILD.WALL_BRICK; document.getElementById('build-menu')?.classList.remove('hidden'); }
-    if (k === 'Digit3') { this.buildMode = BUILD.WALL_STEEL; document.getElementById('build-menu')?.classList.remove('hidden'); }
-    if (k === 'Digit4') { this.buildMode = BUILD.MINE; document.getElementById('build-menu')?.classList.remove('hidden'); }
+    // TZ v10: 1/2/3 — боеприпас; G/H/J оставлены алиасами.
+    const ammo = ammoForKey(k);
+    if (ammo) { e.preventDefault(); this.setAmmoType(ammo); return; }
+    // TZ v10: Tab — радиальное меню стройки (циклический выбор).
+    if (actionForCode(k) === 'build_menu') { e.preventDefault(); this.cycleBuildMode(); return; }
+    if (actionForCode(k) === 'close') { e.preventDefault(); this.setBuildMode(BUILD.DRIVE); return; }
+    if (k === 'Digit4') { this.setBuildMode(BUILD.MINE); }
     if (k === 'KeyB') { this.buildMode = BUILD.WALL_BRICK; }
     if (k === 'KeyN') { this.buildMode = BUILD.WALL_STEEL; }
     if (k === 'KeyM') { this.buildMode = BUILD.MINE; }
@@ -347,6 +333,27 @@ export class Input {
   }
   _onMouseDown(e) {
     if (e.button === 0) this.mouseDown = true;
+    if (e.button === 2) {
+      // TZ v10: ПКМ — контекст/отмена. Вне стройки просто сбрасывает режим.
+      if (this.buildMode !== BUILD.DRIVE) this.setBuildMode(BUILD.DRIVE);
+      if (this.onContext) this.onContext();
+    }
+  }
+  setBuildMode(mode) {
+    this.buildMode = mode;
+    const menu = document.getElementById('build-menu');
+    if (!menu) return;
+    if (mode !== BUILD.DRIVE) menu.classList.remove('hidden');
+    else menu.classList.add('hidden');
+  }
+  // TZ v10: Tab открывает радиальное меню стройки и листает его пункты,
+  // после последнего возвращает в DRIVE. Раньше Tab просто переключал
+  // DRIVE <-> WALL_BRICK.
+  cycleBuildMode() {
+    const items = buildMenuItems();
+    const idx = items.findIndex((it) => it.build === this.buildMode);
+    const next = idx < 0 || idx === items.length - 1 ? BUILD.DRIVE : items[idx + 1].build;
+    this.setBuildMode(next);
   }
   _onMouseUp(e) {
     if (e.button === 0) this.mouseDown = false;
