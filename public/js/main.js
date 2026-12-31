@@ -30,7 +30,9 @@ import { LocalPredictor } from './prediction.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
-let GL2_MODE = typeof location !== 'undefined' && /[?&]renderer=gl2/.test(location.search);
+// TZ v11 F3: layered WebGL2 renderer is the default; ?renderer=pixi / ?renderer=canvas2d are fallbacks.
+const _renderParam = (typeof location !== 'undefined') ? (new URLSearchParams(location.search).get('renderer') || '') : '';
+let GL2_MODE = _renderParam !== 'pixi' && _renderParam !== 'canvas2d';
 const ctx = GL2_MODE ? null : canvas.getContext('2d', { alpha: false });
 canvas.focus();
 
@@ -857,7 +859,12 @@ function gl2Frame() {
     } catch (e) {
       console.warn('[v11] LayerRenderer init failed:', e && e.message);
       if (typeof window !== 'undefined') window.__msw_gl2_err = (e && (e.stack || e.message)) || String(e);
+      // WebGL2 unavailable → try the Canvas2D fallback on the same canvas.
       GL2_MODE = false;
+      try {
+        const ctx2 = canvas.getContext('2d', { alpha: false });
+        if (ctx2) { renderer = new Renderer(ctx2, state); const dpr2 = Math.min(window.devicePixelRatio || 1, 2); canvas.width = Math.floor(cssW * dpr2); canvas.height = Math.floor(cssH * dpr2); }
+      } catch (_) {}
       return;
     }
   }
