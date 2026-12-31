@@ -139,7 +139,7 @@ state.getDisplayY = (p) => {
 
 // TZ v10 M1: локальный предикт своего танка. Отключается флагом ?nopredict=1.
 const PREDICT_SPEED_PX_S = 140 * 1.5; // TANK_BASE_SPEED * TANK_SPEED_MULT
-const PREDICT_ON = !(typeof location !== 'undefined' && /[?&]nopredict=1/.test(location.search));
+const PREDICT_ON = (typeof location !== 'undefined' && /[?&]predict=1/.test(location.search));
 const localPredictor = new LocalPredictor({ speed: PREDICT_SPEED_PX_S });
 let localPredictorActive = false;
 let localInputSeq = 0;
