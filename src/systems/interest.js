@@ -33,6 +33,7 @@
 // ~2× world scale at 0.5× zoom, so a 20-cell radius covers ~1.5
 // screen-heights of map — plenty for a single tick's interpolation).
 const { GRID, TILE, TILES_X, AMMO_DEFAULT_TYPE, BRICK_HP, EMPTY_INVENTORY } = require('../constants');
+const { listPatches } = require('./chunk_patches');
 const {
   snapshotBuildings, snapshotFlatBuildings, snapshotVolumetricBuildings,
 } = require('./buildings');
@@ -380,6 +381,7 @@ function buildSnapshotForPlayer(game, player, opts) {
     ghostWalls: lite ? [] : (game.ghostWalls || []).slice(),
     stats: { ...(game.stats || {}) },
     lite: lite ? 1 : 0,
+    patches: lite ? listPatches(game) : undefined,
   };
 }
 

@@ -456,6 +456,15 @@ net.on('snapshot', (msg) => {
   // INPUT frame that re-applies the old selection. Syncing here
   // makes the next INPUT carry the resolved type (or 'black' if
   // all empty), so the client HUD always matches the server state.
+  // TZ v11 F4: lite snapshot carries cell patches (broken bricks, built
+  // buildings) for the layered gl2 world; forward them to the renderer.
+  if (Array.isArray(msg.patches) && msg.patches.length > 0) {
+    if (gl2Renderer) gl2Renderer.applyServerPatches(msg.patches);
+    else {
+      if (!state._pendingPatches) state._pendingPatches = [];
+      for (const c of msg.patches) state._pendingPatches.push(c);
+    }
+  }
   const me = state.me();
   if (me && me.ammoType && me.ammoType !== input.ammoType) {
     input.ammoType = me.ammoType;
@@ -853,6 +862,7 @@ function gl2Frame() {
   if (!gl2Renderer) {
     try {
       gl2Renderer = new LayerRenderer(canvas, state.worldSeed || 42, getMap(state.worldSeed || 42));
+      if (state._pendingPatches && state._pendingPatches.length) { gl2Renderer.applyServerPatches(state._pendingPatches); state._pendingPatches = null; }
       gl2Renderer.resize(cssW, cssH, Math.min(window.devicePixelRatio || 1, 2));
       renderer.gl2 = gl2Renderer;
       if (typeof window !== 'undefined') window.__msw_gl2 = gl2Renderer;

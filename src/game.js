@@ -47,6 +47,7 @@ const { makeWall, buildGrid, damageWall, pruneDeadWalls, TYPE_BRICK, TYPE_STEEL,
 const { makeBullet, damageFromMass } = require('./bullet');
 const { buildInitialMap, isSolid, isWalkable, canBuildOnCell, applySandLayer } = require('./world');
 const { tickBotFSM, findEmptySpawn, AI_TICK_INTERVAL_MS } = require('./bot');
+const { recordBrickBroken, recordBuildingChange, listPatches } = require('./systems/chunk_patches');
 const AI_MAX_HEAVY_PER_TICK = 4;
 const { WormManager } = require('./worm');
 const { tickWorms, spawnWorms } = require('./systems/worm_ai');
@@ -176,6 +177,7 @@ class Game {
     //   _lastBrokenCleanupMs — ms timestamp of the last
     //                      BROKEN_BRICK_MEMORY_MS sweep.
     this.brokenBricks = [];
+    this.tilePatches = new Map();
     this.builderBots = new Map();
     this._lastBrokenCleanupMs = 0;
     // v0.3.0-pre24: ghost-wall memory. Each entry is
@@ -458,7 +460,13 @@ class Game {
   // event type and ignore it. New builder bots read
   // `game.brokenBricks` directly from the snapshot's
   // `brokenBricks[]` field.
+  // TZ v11 F4: cell-level patch log for the layered gl2 client.
+  recordBuildingPatch(b, added) {
+    recordBuildingChange(this, b, !!added);
+  }
+
   onBrokenBrick(tx, ty, x, y) {
+    recordBrickBroken(this, tx, ty);
     if (!this.brokenBricks) this.brokenBricks = [];
     this.brokenBricks.push({ tx, ty, x, y, brokenAt: Date.now() });
     if (this.brokenBricks.length > BROKEN_BRICK_MAX) {

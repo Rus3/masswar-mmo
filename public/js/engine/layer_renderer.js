@@ -4,7 +4,7 @@
 // Dynamic entities = one instanced buffer (8 floats per instance), ONE draw call.
 // ESM, depends only on ./layers.js and ./lru_slots.js.
 
-import { buildChunkLayers } from './layers.js';
+import { buildChunkLayers, applyPatch } from './layers.js';
 import { LruSlots, ATLAS_SLOTS } from './lru_slots.js';
 
 export const TILE = 32;
@@ -126,6 +126,7 @@ export class LayerRenderer {
     this.slots = new LruSlots(ATLAS_SLOTS);
     this.chunks = new Map(); // key -> { cx, cy, slot, layers, dirty: {flats:boolean, vol:boolean} }
     this._uploadQueue = [];
+    this._pendingPatches = new Map(); // chunkKey -> cells waiting for the chunk to load
 
     this._static = program(gl, VS_STATIC, FS_STATIC);
     this._dyn = program(gl, VS_DYN, FS_DYN);
@@ -193,6 +194,31 @@ export class LayerRenderer {
     this.dpr = dpr || 1;
   }
 
+  // TZ v11 F4: server patch stream { tx, ty, flat?, vol? } → dirty layers.
+  applyServerPatches(cells) {
+    if (!Array.isArray(cells) || cells.length === 0) return;
+    const byChunk = new Map();
+    for (const c of cells) {
+      const cx = Math.floor(c.tx / 32), cy = Math.floor(c.ty / 32);
+      const key = cx + ',' + cy;
+      let arr = byChunk.get(key);
+      if (!arr) { arr = []; byChunk.set(key, arr); }
+      arr.push(c);
+    }
+    for (const [key, list] of byChunk) {
+      const e = this.chunks.get(key);
+      if (!e) {
+        const p = this._pendingPatches.get(key) || [];
+        for (const c of list) p.push(c);
+        this._pendingPatches.set(key, p);
+        continue;
+      }
+      applyPatch(e.layers, { cells: list });
+      this._uploadLayer(e, 1);
+      this._uploadLayer(e, 2);
+    }
+  }
+
   markDirty(cx, cy, which) {
     const key = cx + ',' + cy;
     const e = this.chunks.get(key);
@@ -225,7 +251,13 @@ export class LayerRenderer {
     for (const [k, old] of this.chunks) {
       if (old.slot === slot && k !== key) { this.chunks.delete(k); break; }
     }
-    e = { cx, cy, slot, layers: buildChunkLayers(this.map, cx, cy) };
+    const layers = buildChunkLayers(this.map, cx, cy);
+    const pending = this._pendingPatches.get(key);
+    if (pending && pending.length) {
+      applyPatch({ cx, cy, ground: layers.ground, flats: layers.flats, volumetric: layers.volumetric }, { cells: pending });
+      this._pendingPatches.delete(key);
+    }
+    e = { cx, cy, slot, layers };
     this.chunks.set(key, e);
     this._uploadEntry(e);
     this._uploadsThisFrame++;

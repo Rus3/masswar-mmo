@@ -406,6 +406,7 @@ function placeBuilding(game, player, kind, gridX, gridY) {
     game.volumetricBuildings.push(b);
   }
   game.buildings.push(b);
+  if (typeof game.recordBuildingPatch === 'function') game.recordBuildingPatch(b, true);
   player.buildings.set(b.id, b);
   if (kind === 'spawn')       player.spawnBuildingId = b.id;
   if (kind === 'key_flag')    player.keyFlagBuildingId = b.id;
@@ -541,6 +542,7 @@ function removeBuilding(game, b) {
   const idx = game.buildings.indexOf(b);
   if (idx < 0) return false;
   b.destroyedAt = Date.now();
+  if (typeof game.recordBuildingPatch === 'function') game.recordBuildingPatch(b, false);
   game.buildings.splice(idx, 1);
   // v0.3.0-pre22: also splice from the layer-specific array. Use
   // indexOf — the building record is the same object in all three.
