@@ -53,7 +53,7 @@ function check(cond, name, why) {
   check(c0.flats[1] === 1 && c0.flats[2] === 2, 'brick-steel-flats');
   check(c0.volumetric.every(v => v === 0), 'vol-empty-initially');
   const c1 = buildChunkLayers(map, 1, 0);
-  check(c1.flats[0] === 1, 'neighbor-chunk-brick');
+  check(c1.flats[1] === 1 && c1.flats[0] === 0, 'neighbor-chunk-brick');
   const c0b = buildChunkLayers(map, 0, 0);
   let same = true; for (let i = 0; i < LAYER_BYTES; i++) if (c0.ground[i] !== c0b.ground[i] || c0.flats[i] !== c0b.flats[i]) same = false;
   check(same, 'deterministic');

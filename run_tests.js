@@ -13,7 +13,7 @@ const tests = [
   'buildings', 'bots', 'bots_v2', 'worms', 'migration',
   'builder_bots', 'upgrade', 'building_layers', 'buildLocalMap',
   'ghost_walls', 'bot_tester', 'stress_bots', 'chromodynamics',
-  'controls', 'prediction', 'render_mesh',
+  'controls', 'prediction', 'render_mesh', 'engine_layers',
 ];
 let pass = 0, fail = 0;
 for (const t of tests) {
