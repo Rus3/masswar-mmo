@@ -313,6 +313,8 @@ wss.on('connection', (ws, req, island) => {
   // snapshot / welcome / event senders below.
   const protocolVersion = parseProtocolVersion(req.url);
   ws.binaryMode = protocolVersion >= 2;
+  // TZ v11 F4: lite snapshots (no full static arrays) for the gl2 client.
+  ws.liteMode = /[?&]lite=1/.test(req.url || '');
   // initial: client sends 'join' with name (and optional pid)
   let joined = false;
   ws.on('message', (raw, isBinary) => {
@@ -462,27 +464,28 @@ setInterval(() => {
     const perPlayerBin = new Map();
     for (const [ws, playerId] of sockets.entries()) {
       if (ws.readyState !== ws.OPEN) continue;
+      const ckey = (playerId == null ? 'null' : playerId) + (ws.liteMode ? 'L' : 'N');
       if (ws.binaryMode) {
-        let snap = perPlayerBin.get(playerId);
+        let snap = perPlayerBin.get(ckey);
         if (snap === undefined) {
           const player = playerId != null ? isl.game.players.get(playerId) : null;
-          const snapObj = isl.game.buildSnapshot(player);
+          const snapObj = isl.game.buildSnapshot(player, ws.liteMode ? { lite: true } : undefined);
           // TZ v10 M1: ack — последний обработанный seq ввода игрока.
           if (player && Number.isInteger(player.inputSeq)) snapObj.ack = player.inputSeq;
           snap = bin.encodeFrame(OP.SNAPSHOT, snapObj);
-          perPlayerBin.set(playerId, snap);
+          perPlayerBin.set(ckey, snap);
         }
         ws.send(snap);
         if (evsBin) ws.send(evsBin);
       } else {
-        let snap = perPlayerJson.get(playerId);
+        let snap = perPlayerJson.get(ckey);
         if (snap === undefined) {
           const player = playerId != null ? isl.game.players.get(playerId) : null;
-          const snapObj = isl.game.buildSnapshot(player);
+          const snapObj = isl.game.buildSnapshot(player, ws.liteMode ? { lite: true } : undefined);
           // TZ v10 M1: ack — последний обработанный seq ввода игрока.
           if (player && Number.isInteger(player.inputSeq)) snapObj.ack = player.inputSeq;
           snap = JSON.stringify(snapObj);
-          perPlayerJson.set(playerId, snap);
+          perPlayerJson.set(ckey, snap);
         }
         ws.send(snap);
         if (evsJson && evsJson.length > 30) ws.send(evsJson);

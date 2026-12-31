@@ -31,7 +31,8 @@ export class Net {
   emit(type, payload) {
     for (const fn of this.listeners.get(type) || []) fn(payload);
   }
-  connect(host) {
+  connect(host, opts) {
+    if (opts && opts.lite !== undefined) this.lite = !!opts.lite;
     if (this.connectPromise) return this.connectPromise;
     this.connectPromise = new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -40,7 +41,7 @@ export class Net {
       // WELCOME back confirms the negotiated version. A server
       // that doesn't understand `v=` treats unknown query
       // strings as harmless and falls back to v1 (text JSON).
-      const ver = PROTOCOL_VERSION_DEFAULT >= 2 ? '?v=2' : '';
+      const ver = (PROTOCOL_VERSION_DEFAULT >= 2 ? '?v=2' : '?') + (this.lite ? (PROTOCOL_VERSION_DEFAULT >= 2 ? '&' : '') + 'lite=1' : '');
       const url = `${proto}://${host}/ws${ver}`;
       const ws = new WebSocket(url);
       ws.binaryType = 'arraybuffer';

@@ -283,7 +283,7 @@ function startLogin() {
   go.onclick = () => doJoin(nameInput.value.trim());
   nameInput.onkeydown = (e) => { if (e.key === 'Enter') doJoin(nameInput.value.trim()); };
   info.textContent = `подключаюсь к ws://${location.host}/ws…`;
-  net.connect(location.host).then(() => {
+  net.connect(location.host, { lite: GL2_MODE }).then(() => {
     info.textContent = 'соединено — жми «В БОЙ»';
   }).catch((e) => {
     info.textContent = 'нет связи: ' + e.message;
@@ -1079,7 +1079,7 @@ async function requestMigration(to) {
     // param. The Net.connect helper is patched below to allow the
     // explicit path form.
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const wsUrl = `${proto}://${location.host}/ws?island=${encodeURIComponent(newTarget)}`;
+    const wsUrl = `${proto}://${location.host}/ws?island=${encodeURIComponent(newTarget)}${GL2_MODE ? '&lite=1' : ''}`;
     await new Promise((resolve, reject) => {
       try { net.abortCurrent(); } catch {}
       // Manually open the socket so we can pin the URL.

@@ -351,6 +351,10 @@ function buildSnapshotForPlayer(game, player, opts) {
   // ghost-wall restore targets, kill stats) that the client needs
   // regardless of camera position. They're small (≤ a few KB
   // total at the cap values), so we send them in full.
+  // TZ v11 F4: lite snapshot for the layered WebGL2 client — the static
+  // arrays are generated from seed / patched separately, so they are not
+  // repeated in every 15 Hz snapshot. Additive `lite` flag on the wire.
+  const lite = !!opts.lite;
   return {
     op: 2,            // OP.SNAPSHOT — keeps the wire op the same
     t: Date.now(),
@@ -367,14 +371,15 @@ function buildSnapshotForPlayer(game, player, opts) {
     items,
     walls,
     bullets,
-    staticBricks,
-    buildings,
-    flatBuildings,
-    volumetricBuildings,
+    staticBricks: lite ? [] : staticBricks,
+    buildings: lite ? [] : buildings,
+    flatBuildings: lite ? [] : flatBuildings,
+    volumetricBuildings: lite ? [] : volumetricBuildings,
     worms,
-    brokenBricks: (game.brokenBricks || []).slice(),
-    ghostWalls: (game.ghostWalls || []).slice(),
+    brokenBricks: lite ? [] : (game.brokenBricks || []).slice(),
+    ghostWalls: lite ? [] : (game.ghostWalls || []).slice(),
     stats: { ...(game.stats || {}) },
+    lite: lite ? 1 : 0,
   };
 }
 
